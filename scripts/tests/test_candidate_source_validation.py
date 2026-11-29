@@ -82,13 +82,12 @@ class CandidateSourceValidationTests(unittest.TestCase):
             "status": "completed",
             "conclusion": "success",
         }
-        head_ref = PR["head"]["ref"]
-        self.assertEqual(MODULE.select_latest_ci_run([good], 40, SHA, head_ref)["id"], 101)
+        self.assertEqual(MODULE.select_latest_ci_run([good], 40, SHA)["id"], 101)
         newer_pending = {**good, "id": 102, "run_number": 11, "status": "in_progress", "conclusion": None}
         with self.assertRaises(MODULE.SourceValidationError):
-            MODULE.select_latest_ci_run([good, newer_pending], 40, SHA, head_ref)
+            MODULE.select_latest_ci_run([good, newer_pending], 40, SHA)
 
-    def test_manual_full_ci_for_exact_trusted_pr_head_is_accepted(self):
+    def test_workflow_dispatch_cannot_substitute_for_pull_request_ci(self):
         run = {
             "id": 103,
             "run_number": 12,
@@ -99,31 +98,44 @@ class CandidateSourceValidationTests(unittest.TestCase):
             "status": "completed",
             "conclusion": "success",
         }
+        with self.assertRaises(MODULE.SourceValidationError):
+            MODULE.select_latest_ci_run([run], 40, SHA)
+
+    def test_newer_manual_run_does_not_override_successful_pr_ci(self):
+        pr_run = {
+            "id": 101, "run_number": 10, "run_attempt": 1, "head_sha": SHA,
+            "event": "pull_request", "pull_requests": [{"number": 40}],
+            "status": "completed", "conclusion": "success",
+        }
+        manual_run = {
+            "id": 104, "run_number": 13, "run_attempt": 1, "head_sha": SHA,
+            "event": "workflow_dispatch", "head_branch": PR["head"]["ref"],
+            "status": "completed", "conclusion": "success",
+        }
         self.assertEqual(
-            MODULE.select_latest_ci_run([run], 40, SHA, PR["head"]["ref"])["id"],
-            103,
+            MODULE.select_latest_ci_run([pr_run, manual_run], 40, SHA)["id"], 101
         )
 
-    def test_runs_for_wrong_pr_branch_sha_or_event_do_not_qualify(self):
+    def test_runs_for_wrong_pr_number_sha_or_event_do_not_qualify(self):
         run = {
             "head_sha": SHA,
-            "event": "workflow_dispatch",
-            "head_branch": "codex/unrelated",
+            "event": "pull_request",
+            "pull_requests": [{"number": 41}],
             "status": "completed",
             "conclusion": "success",
         }
         with self.assertRaises(MODULE.SourceValidationError):
-            MODULE.select_latest_ci_run([run], 40, SHA, PR["head"]["ref"])
+            MODULE.select_latest_ci_run([run], 40, SHA)
 
-        run["head_branch"] = PR["head"]["ref"]
+        run["pull_requests"] = [{"number": 40}]
         run["head_sha"] = "b" * 40
         with self.assertRaises(MODULE.SourceValidationError):
-            MODULE.select_latest_ci_run([run], 40, SHA, PR["head"]["ref"])
+            MODULE.select_latest_ci_run([run], 40, SHA)
 
         run["head_sha"] = SHA
         run["event"] = "push"
         with self.assertRaises(MODULE.SourceValidationError):
-            MODULE.select_latest_ci_run([run], 40, SHA, PR["head"]["ref"])
+            MODULE.select_latest_ci_run([run], 40, SHA)
 
 
 if __name__ == "__main__":

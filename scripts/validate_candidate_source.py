@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed trust and CI gate for a manually requested 2.8 source SHA."""
+"""Fail-closed trust and pull-request CI gate for a candidate source SHA."""
 
 from __future__ import annotations
 
@@ -61,9 +61,7 @@ def select_trusted_pull_request(pulls: list[dict], source_sha: str) -> dict:
     return matches[0]
 
 
-def select_latest_ci_run(
-    runs: list[dict], pull_number: int, source_sha: str, head_ref: str
-) -> dict:
+def select_latest_ci_run(runs: list[dict], pull_number: int, source_sha: str) -> dict:
     matches = []
     for run in runs:
         pull_numbers = {
@@ -71,18 +69,14 @@ def select_latest_ci_run(
             for item in (run.get("pull_requests") or [])
             if isinstance(item, dict)
         }
-        event = run.get("event")
-        belongs_to_pr = event == "pull_request" and pull_number in pull_numbers
-        manually_dispatched_for_pr_head = (
-            event == "workflow_dispatch" and run.get("head_branch") == head_ref
-        )
         if (
             run.get("head_sha") == source_sha
-            and (belongs_to_pr or manually_dispatched_for_pr_head)
+            and run.get("event") == "pull_request"
+            and pull_number in pull_numbers
         ):
             matches.append(run)
     if not matches:
-        raise SourceValidationError("no accepted CI run exists for the exact source SHA and PR head")
+        raise SourceValidationError("no pull_request CI run exists for the exact source SHA and PR")
     latest = max(matches, key=lambda item: (item.get("run_number", 0), item.get("run_attempt", 0)))
     if latest.get("status") != "completed" or latest.get("conclusion") != "success":
         raise SourceValidationError("latest full CI run for the exact source SHA is not successful")
@@ -135,11 +129,8 @@ def verify_source(source_sha: str, token: str) -> tuple[int, int]:
         raise SourceValidationError("GitHub returned an invalid pull request response")
     pull = select_trusted_pull_request(pulls, source_sha)
     pull_number = pull.get("number")
-    head_ref = (pull.get("head") or {}).get("ref")
     if not isinstance(pull_number, int):
         raise SourceValidationError("trusted pull request has no valid number")
-    if not isinstance(head_ref, str) or not head_ref:
-        raise SourceValidationError("trusted pull request has no valid head branch")
 
     workflow_runs = _get_json(
         f"/repos/{TRUSTED_REPOSITORY}/actions/workflows/ci.yml/runs",
@@ -149,7 +140,7 @@ def verify_source(source_sha: str, token: str) -> tuple[int, int]:
     runs = workflow_runs.get("workflow_runs") if isinstance(workflow_runs, dict) else None
     if not isinstance(runs, list):
         raise SourceValidationError("GitHub returned an invalid CI runs response")
-    run = select_latest_ci_run(runs, pull_number, source_sha, head_ref)
+    run = select_latest_ci_run(runs, pull_number, source_sha)
     run_id = run.get("id")
     if not isinstance(run_id, int):
         raise SourceValidationError("successful CI run has no valid ID")

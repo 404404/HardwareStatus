@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed GHCR state machine for HardwareStatus 2.8 image pairs.
+"""Fail-closed GHCR state machine for immutable HardwareStatus candidate pairs.
 
 Only the two fixed HardwareStatus package names are inspected. Raw registry,
 Docker inspect, and image environment output is never printed or persisted.
@@ -23,6 +23,7 @@ from urllib.request import Request, urlopen
 
 
 VERSION = "2.8"
+SUPPORTED_VERSIONS = frozenset({"2.8", "3.0"})
 SOURCE_URL = "https://github.com/404404/HardwareStatus"
 IMAGE_REPOSITORIES = {
     "server": "ghcr.io/404404/hardwarestatus-server",
@@ -47,21 +48,31 @@ class Observation:
     created: str | None = None
 
 
-def validate_inputs(source_sha: str, catalog_revision: str, catalog_schema_version: int, catalog_sha256: str) -> None:
+def validate_inputs(
+    source_sha: str,
+    catalog_revision: str,
+    catalog_schema_version: int,
+    catalog_sha256: str,
+    version: str = VERSION,
+) -> None:
+    if version not in SUPPORTED_VERSIONS:
+        raise CandidateStateError("unsupported candidate version")
     if not SHA_PATTERN.fullmatch(source_sha):
         raise CandidateStateError("source SHA is not a full lowercase Git SHA")
     if not SHA_PATTERN.fullmatch(catalog_revision):
         raise CandidateStateError("Catalog revision is not a full lowercase Git SHA")
     if catalog_schema_version != 2:
-        raise CandidateStateError("2.8 candidate requires Catalog schema version 2")
+        raise CandidateStateError("candidate requires Catalog schema version 2")
     if not CATALOG_SHA_PATTERN.fullmatch(catalog_sha256):
         raise CandidateStateError("Catalog bundle SHA256 is malformed")
 
 
-def candidate_tag(source_sha: str) -> str:
+def candidate_tag(source_sha: str, version: str = VERSION) -> str:
     if not SHA_PATTERN.fullmatch(source_sha):
         raise CandidateStateError("source SHA is not a full lowercase Git SHA")
-    return f"{VERSION}-{source_sha}"
+    if version not in SUPPORTED_VERSIONS:
+        raise CandidateStateError("unsupported candidate version")
+    return f"{version}-{source_sha}"
 
 
 def _environment(config: dict[str, Any]) -> dict[str, str]:
@@ -147,6 +158,7 @@ def validate_image_metadata(
     catalog_schema_version: int,
     catalog_sha256: str,
     expected_created: str | None = None,
+    version: str = VERSION,
 ) -> tuple[bool, str]:
     if metadata.get("component") != component:
         return False, "component"
@@ -169,7 +181,7 @@ def validate_image_metadata(
             if component == "server"
             else "HardwareStatus host and optional Hermes Agent collector"
         ),
-        "org.opencontainers.image.version": VERSION,
+        "org.opencontainers.image.version": version,
         "org.opencontainers.image.revision": source_sha,
         "org.opencontainers.image.source": SOURCE_URL,
         "org.opencontainers.image.licenses": "MIT",
@@ -193,7 +205,7 @@ def validate_image_metadata(
     if component == "client":
         runtime = metadata.get("runtime") or {}
         expected_runtime = {
-            "HARDWARESTATUS_CLIENT_VERSION": VERSION,
+            "HARDWARESTATUS_CLIENT_VERSION": version,
             "HARDWARESTATUS_CLIENT_REVISION": source_sha,
             "HARDWARESTATUS_CLIENT_BUILD_TIME": created,
             "HARDWARESTATUS_UNIFI_CATALOG_REVISION": catalog_revision,
@@ -214,8 +226,9 @@ def classify_pair(
     catalog_revision: str,
     catalog_schema_version: int,
     catalog_sha256: str,
+    version: str = VERSION,
 ) -> dict[str, Any]:
-    validate_inputs(source_sha, catalog_revision, catalog_schema_version, catalog_sha256)
+    validate_inputs(source_sha, catalog_revision, catalog_schema_version, catalog_sha256, version)
     observations = {"server": server, "client": client}
     for component, observation in observations.items():
         if observation.state == "UNKNOWN":
@@ -232,6 +245,7 @@ def classify_pair(
                 catalog_revision=catalog_revision,
                 catalog_schema_version=catalog_schema_version,
                 catalog_sha256=catalog_sha256,
+                version=version,
             )
             if not valid:
                 raise CandidateStateError(f"existing {component} image provenance mismatch: {reason}")
@@ -261,7 +275,7 @@ def classify_pair(
         "created": created,
         "server_digest": server.digest if server_present else "",
         "client_digest": client.digest if client_present else "",
-        "candidate_tag": candidate_tag(source_sha),
+        "candidate_tag": candidate_tag(source_sha, version),
     }
 
 
@@ -363,6 +377,7 @@ def probe_component(
     catalog_schema_version: int,
     catalog_sha256: str,
     expected_created: str | None = None,
+    version: str = VERSION,
 ) -> Observation:
     if component not in IMAGE_REPOSITORIES:
         raise CandidateStateError("unknown image component")
@@ -370,9 +385,9 @@ def probe_component(
     github_token = os.environ.get("GITHUB_TOKEN", "")
     if not actor or not github_token:
         return Observation("UNKNOWN")
-    reference = f"{IMAGE_REPOSITORIES[component]}:{candidate_tag(source_sha)}"
+    reference = f"{IMAGE_REPOSITORIES[component]}:{candidate_tag(source_sha, version)}"
     registry_state, registry_digest = _registry_manifest_state(
-        component, candidate_tag(source_sha), actor, github_token
+        component, candidate_tag(source_sha, version), actor, github_token
     )
     if registry_state == "ABSENT":
         return Observation("ABSENT")
@@ -397,6 +412,7 @@ def probe_component(
         catalog_schema_version=catalog_schema_version,
         catalog_sha256=catalog_sha256,
         expected_created=expected_created,
+        version=version,
     )
     if metadata.get("digest") != registry_digest:
         valid = False
@@ -425,22 +441,26 @@ def main() -> int:
     parser.add_argument("--catalog-revision", required=True)
     parser.add_argument("--catalog-schema-version", type=int, required=True)
     parser.add_argument("--catalog-sha256", required=True)
+    parser.add_argument("--version", choices=sorted(SUPPORTED_VERSIONS), default=VERSION)
     parser.add_argument("--created")
     args = parser.parse_args()
     try:
-        validate_inputs(args.source_sha, args.catalog_revision, args.catalog_schema_version, args.catalog_sha256)
+        validate_inputs(args.source_sha, args.catalog_revision, args.catalog_schema_version, args.catalog_sha256, args.version)
         if args.mode == "plan":
             server = probe_component(
                 "server", source_sha=args.source_sha, catalog_revision=args.catalog_revision,
                 catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
+                version=args.version,
             )
             client = probe_component(
                 "client", source_sha=args.source_sha, catalog_revision=args.catalog_revision,
                 catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
+                version=args.version,
             )
             _emit_plan(classify_pair(
                 server, client, source_sha=args.source_sha, catalog_revision=args.catalog_revision,
                 catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
+                version=args.version,
             ))
             return 0
 
@@ -450,15 +470,18 @@ def main() -> int:
             "server", source_sha=args.source_sha, catalog_revision=args.catalog_revision,
             catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
             expected_created=args.created,
+            version=args.version,
         )
         client = probe_component(
             "client", source_sha=args.source_sha, catalog_revision=args.catalog_revision,
             catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
             expected_created=args.created,
+            version=args.version,
         )
         plan = classify_pair(
             server, client, source_sha=args.source_sha, catalog_revision=args.catalog_revision,
             catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
+            version=args.version,
         )
         if plan["action"] != "ALREADY_PUBLISHED" or not server.digest or not client.digest:
             raise CandidateStateError("both images were not verified after publication")
