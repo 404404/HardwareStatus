@@ -22,7 +22,14 @@ CREATED = "2026-11-24T00:00:00Z"
 DIGEST = "sha256:" + "d" * 64
 
 
-def metadata(component, *, source_sha=SOURCE_SHA, catalog_revision=CATALOG_REVISION, catalog_sha=CATALOG_SHA):
+def metadata(
+    component,
+    *,
+    source_sha=SOURCE_SHA,
+    catalog_revision=CATALOG_REVISION,
+    catalog_sha=CATALOG_SHA,
+    version="2.8",
+):
     labels = {
         "org.opencontainers.image.title": f"HardwareStatus {component.title()}",
         "org.opencontainers.image.description": (
@@ -30,7 +37,7 @@ def metadata(component, *, source_sha=SOURCE_SHA, catalog_revision=CATALOG_REVIS
             if component == "server"
             else "HardwareStatus host and optional Hermes Agent collector"
         ),
-        "org.opencontainers.image.version": "2.8",
+        "org.opencontainers.image.version": version,
         "org.opencontainers.image.revision": source_sha,
         "org.opencontainers.image.created": CREATED,
         "org.opencontainers.image.source": MODULE.SOURCE_URL,
@@ -44,7 +51,7 @@ def metadata(component, *, source_sha=SOURCE_SHA, catalog_revision=CATALOG_REVIS
     env = []
     if component == "client":
         env = [
-            "HARDWARESTATUS_CLIENT_VERSION=2.8",
+            "HARDWARESTATUS_CLIENT_VERSION=" + version,
             "HARDWARESTATUS_CLIENT_REVISION=" + source_sha,
             "HARDWARESTATUS_CLIENT_BUILD_TIME=" + CREATED,
             "HARDWARESTATUS_UNIFI_CATALOG_REVISION=" + catalog_revision,
@@ -72,7 +79,7 @@ def present(component, value=None, created=CREATED):
     )
 
 
-def classify(server, client):
+def classify(server, client, version=MODULE.VERSION):
     return MODULE.classify_pair(
         server,
         client,
@@ -80,6 +87,7 @@ def classify(server, client):
         catalog_revision=CATALOG_REVISION,
         catalog_schema_version=2,
         catalog_sha256=CATALOG_SHA,
+        version=version,
     )
 
 
@@ -88,6 +96,18 @@ class CandidatePublishStateTests(unittest.TestCase):
         self.assertEqual(MODULE.candidate_tag(SOURCE_SHA), "2.8-" + SOURCE_SHA)
         with self.assertRaises(MODULE.CandidateStateError):
             MODULE.candidate_tag("a" * 12)
+
+    def test_three_zero_uses_separate_immutable_tag_and_provenance(self):
+        self.assertEqual(MODULE.candidate_tag(SOURCE_SHA, "3.0"), "3.0-" + SOURCE_SHA)
+        plan = classify(MODULE.Observation("ABSENT"), MODULE.Observation("ABSENT"), "3.0")
+        self.assertEqual(plan["candidate_tag"], "3.0-" + SOURCE_SHA)
+        server = present("server", metadata("server", version="3.0"))
+        client = present("client", metadata("client", version="3.0"))
+        self.assertEqual(classify(server, client, "3.0")["action"], "ALREADY_PUBLISHED")
+        with self.assertRaisesRegex(MODULE.CandidateStateError, "provenance mismatch"):
+            classify(present("server"), MODULE.Observation("ABSENT"), "3.0")
+        with self.assertRaisesRegex(MODULE.CandidateStateError, "unsupported"):
+            MODULE.candidate_tag(SOURCE_SHA, "3.1")
 
     def test_first_publish_builds_both_images(self):
         plan = classify(MODULE.Observation("ABSENT"), MODULE.Observation("ABSENT"))
@@ -265,6 +285,23 @@ class CandidatePublishStateTests(unittest.TestCase):
         self.assertIn("refs/heads/codex/2.7-", publish_27)
         self.assertNotIn("github.event_name == 'pull_request'", publish_27)
         self.assertNotIn("github.event_name != 'pull_request'", publish_27)
+
+    def test_three_zero_bootstrap_is_dispatch_only_and_keeps_publish_boundary(self):
+        workflow = (ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml").read_text(encoding="utf-8")
+        self.assertIn("name: Publish HardwareStatus 3.0 Candidate", workflow)
+        self.assertIn("group: hardwarestatus-3.0-candidate-${{ inputs.source_sha }}", workflow)
+        self.assertIn('ref: "2.0"', workflow)
+        self.assertIn("--version 3.0", workflow)
+        self.assertIn("Require locked Catalog revision on its trusted default branch", workflow)
+        self.assertIn("merge-base --is-ancestor", workflow)
+        self.assertIn("org.opencontainers.image.version=3.0", workflow)
+        self.assertIn("VERSION=3.0", workflow)
+        self.assertEqual(workflow.count("packages: write"), 1)
+        publish_section = workflow.split("\n  publish:\n", 1)[1]
+        self.assertIn("environment:\n      name: hardwarestatus-3.0-candidate-publish", publish_section)
+        self.assertNotIn(":latest", workflow)
+        self.assertNotIn("io.hermesstatus.", workflow)
+        self.assertNotIn("push:", workflow.split("\non:", 1)[1].split("\nconcurrency:", 1)[0])
 
 
 if __name__ == "__main__":

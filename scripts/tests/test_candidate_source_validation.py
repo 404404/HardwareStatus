@@ -115,23 +115,20 @@ class CandidateSourceValidationTests(unittest.TestCase):
         }
         with self.assertRaises(MODULE.SourceValidationError):
             MODULE.select_latest_ci_run([run], 40, SHA)
-
     def test_newer_manual_run_does_not_override_successful_pr_ci(self):
         pr_run = {
             "id": 101, "run_number": 10, "run_attempt": 1, "head_sha": SHA,
             "event": "pull_request", "pull_requests": [{"number": 40}],
             "status": "completed", "conclusion": "success",
         }
-        run = {
-            "id": 104,
-            "run_number": 13,
-            "run_attempt": 1,
-            "head_sha": SHA,
-            "event": "workflow_dispatch",
-            "status": "completed",
-            "conclusion": "success",
+        manual_run = {
+            "id": 104, "run_number": 13, "run_attempt": 1, "head_sha": SHA,
+            "event": "workflow_dispatch", "head_branch": PR["head"]["ref"],
+            "status": "completed", "conclusion": "success",
         }
-        self.assertEqual(MODULE.select_latest_ci_run([pr_run, run], 40, SHA)["id"], 101)
+        self.assertEqual(
+            MODULE.select_latest_ci_run([pr_run, manual_run], 40, SHA)["id"], 101
+        )
 
     def test_runs_for_wrong_pr_number_sha_or_event_do_not_qualify(self):
         run = {
@@ -155,4 +152,3 @@ class CandidateSourceValidationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
