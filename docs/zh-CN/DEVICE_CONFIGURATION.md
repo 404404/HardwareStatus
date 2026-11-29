@@ -42,9 +42,12 @@ mapping；文件系统 probe 只需要它实际使用的窄范围只读 host pat
 Hermes/Lucky/EasyTier/UniFi 的可选故障仅属于各自 domain，不会重命名、去认证或让宿主 Device
 v2 Client 离线。
 
-UniFi 的 profile、target、credential file、严格 `known_hosts`、可选 API-key file 和 TLS pin 都
-是有界字段。profile 只选择固定 source；经过验证的 Catalog 身份控制静态能力。任何字段都不能
-增加远程命令、任意路径或任意 controller URL。
+UniFi 的 profile 是可选有界配置提示，省略表示 `auto`；旧 `udw`、`ucg-max` 与安全格式的
+未来机型 slug 均复用固定通用采集。提示不建立身份、不选择文件/命令，也不授予静态能力。目标需由
+API Gateway 角色或 verified Catalog alias 唯一确认；静态能力只由 runtime Catalog 身份投影。
+target、credential file、严格 `known_hosts`、可选 API-key file 和 TLS pin 仍严格校验。任何字段都
+不能增加远程命令、任意路径或任意 controller URL。使用新提示前先升级 Server，旧 Server 只接受
+历史两个 profile 值。
 
 ## 预检清单
 

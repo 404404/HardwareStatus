@@ -52,8 +52,9 @@ field/source/reason 与受影响资源身份，因此不同磁盘、文件系统
 
 ## UniFi 权威边界
 
-Client 仅通过显式 profile 选择固定只读 SSH/API source。profile 选择采集来源，并非硬件
-身份。API/SSH 运行时身份必须匹配 `clients/unifi_catalog/` 固定 bundle 中的 verified alias，
+Client 始终使用固定只读通用 SSH/API source；可选 adapter 仅在 runtime identity 解析后选择。
+配置中的 profile/model hint 不是硬件身份，也不选择 source 文件。API/SSH 运行时身份必须匹配
+`clients/unifi_catalog/` 固定 bundle 中的 verified alias，
 才会投影端口、PoE、存储、电源或处理器静态事实。未知或候选 alias 仍可保留有界运行时
 观测，但绝不会获得推测的静态能力。
 

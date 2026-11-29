@@ -14,7 +14,12 @@ CORE_SOURCES = frozenset({
 
 REMOTE_CORE_SCRIPT = r'''set -eu
 printf '%s\n' '__HS_CPU_TEMP__'
-/sbin/ubnt-systool cputemp
+cpu_temp=unknown
+if [ -x /sbin/ubnt-systool ]; then
+  cpu_temp=$(/sbin/ubnt-systool cputemp 2>/dev/null | head -n 1) || cpu_temp=unknown
+  [ -n "$cpu_temp" ] || cpu_temp=unknown
+fi
+printf '%s\n' "$cpu_temp"
 printf '%s\n' '__HS_PROC_STAT__'
 awk '/^cpu / {print; exit}' /proc/stat
 printf '%s\n' '__HS_MEMINFO__'

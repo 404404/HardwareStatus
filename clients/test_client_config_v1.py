@@ -1,9 +1,12 @@
 import json
+import io
 import os
+import runpy
 import stat
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -74,6 +77,46 @@ class UnifiedClientConfigTests(unittest.TestCase):
         value["unexpected"] = True
         with self.assertRaises(ClientContractError):
             parse_config_json(json.dumps(value))
+
+    def test_unifi_profile_hint_is_optional_and_accepts_safe_future_model_slug(self):
+        value = document()
+        value["collectors"]["unifi"] = {
+            "enabled": True, "host": "192.0.2.1", "port": 22, "interval_seconds": 60,
+            "ssh": {"enabled": True, "username": "root", "password": "synthetic-password",
+                    "known_hosts": ["192.0.2.1 ssh-ed25519 AAAATEST"], "port": 22},
+            "api": {"enabled": False},
+        }
+        parsed = parse_config_json(json.dumps(value))
+        self.assertEqual(parsed["unified_collectors"]["unifi"]["profile"], "auto")
+        self.assertEqual(parsed["unified_collectors"]["unifi"]["profile"], "auto")
+
+        value["collectors"]["unifi"]["profile"] = "udm-se"
+        parsed = parse_config_json(json.dumps(value))
+        self.assertEqual(parsed["unified_collectors"]["unifi"]["profile"], "udm-se")
+
+        value["collectors"]["unifi"]["profile"] = "../udm-se"
+        with self.assertRaises(ClientContractError) as ctx:
+            parse_config_json(json.dumps(value))
+        self.assertEqual(ctx.exception.code, "invalid_unifi_profile")
+
+    def test_entrypoint_reports_sanitized_unifi_profile_error_code(self):
+        value = document()
+        value["collectors"]["unifi"] = {
+            "enabled": True, "profile": "UDM-SE", "host": "192.0.2.1", "port": 22,
+            "interval_seconds": 60, "ssh": {"enabled": False}, "api": {"enabled": False},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "client-config.json"
+            path.write_text(json.dumps(value), encoding="utf-8")
+            path.chmod(0o600)
+            stderr = io.StringIO()
+            with patch.dict(os.environ, {"HARDWARESTATUS_CONFIG_FILE": str(path)}, clear=True), \
+                    patch.object(sys, "argv", ["client-linux.py"]), redirect_stderr(stderr):
+                with self.assertRaises(SystemExit) as exit_status:
+                    runpy.run_path(str(CLIENT_DIR / "client-linux.py"), run_name="__main__")
+        self.assertEqual(exit_status.exception.code, 2)
+        self.assertEqual(stderr.getvalue().strip(), "Client configuration error: invalid_unifi_profile")
+        self.assertNotIn("UDM-SE", stderr.getvalue())
         value = document()
         value["collectors"]["filesystem"]["probes"][0]["probe_path"] = "/tmp/../etc"
         with self.assertRaises(ClientContractError):

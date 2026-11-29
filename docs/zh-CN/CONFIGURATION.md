@@ -50,7 +50,8 @@ Docker API 或 Docker CLI 配置字段。
 - **Hermes**：可选 profile 观测；`not_installed` 不是设备故障。
 - **Lucky**：固定 loopback HTTP(S) target 与文件 token；不支持任意 URL、redirect 或环境变量 token。
 - **EasyTier**：固定只读 CLI 与 loopback RPC 策略；管理预期只诊断观测结果，不认证或注册设备。
-- **UniFi**：显式启用状态、profile、固定 target/SSH/API 策略、受保护的 password/API-key/
-  known_hosts 文件及 API TLS pin。profile 不会授予任意命令、host、path 或静态硬件能力。
+- **UniFi**：显式启用状态、可选 profile 提示（省略为 `auto`）、固定 target/SSH/API 策略、受保护的
+  password/API-key/known_hosts 文件及 API TLS pin。提示不代表硬件身份，不授予任意命令、host、path
+  或静态能力；必须先升级兼容 Server，因为旧 Server 可能拒绝新提示或不可用的 null CPU 温度。
 
 示例和挂载规则见[统一 Client 配置](../UNIFIED_CLIENT_CONFIG.md)与[设备配置](DEVICE_CONFIGURATION.md)。

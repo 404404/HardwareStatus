@@ -585,7 +585,7 @@ def _device_v2_extension_collector(config, arguments):
                     site_id=api_values.get("site_id"),
                 )
             unifi_collector = UniFiDomainCollector(UniFiConfig(
-                profile_id=unifi_values["profile"],
+                profile_hint=unifi_values["profile"],
                 host=unifi_values["host"],
                 port=ssh.get("port", unifi_values["port"]),
                 username=ssh.get("username") or "root",
@@ -620,8 +620,9 @@ def _device_v2_extension_collector(config, arguments):
 if __name__ == '__main__':
     try:
         client_selection = load_client_selection(sys.argv[1:])
-    except ClientContractError:
-        print("Client configuration error: invalid_device_v2_configuration", file=sys.stderr)
+    except ClientContractError as exc:
+        code = exc.code if exc.code == "invalid_unifi_profile" else "invalid_device_v2_configuration"
+        print("Client configuration error: " + code, file=sys.stderr)
         sys.exit(2)
     if client_selection.mode is ClientMode.DEVICE_V2:
         try:
@@ -629,8 +630,9 @@ if __name__ == '__main__':
                 client_selection.device_v2,
                 _device_v2_extension_collector(client_selection.device_v2, sys.argv[1:]),
             )
-        except ClientContractError:
-            print("Client configuration error: invalid_device_v2_configuration", file=sys.stderr)
+        except ClientContractError as exc:
+            code = exc.code if exc.code == "invalid_unifi_profile" else "invalid_device_v2_configuration"
+            print("Client configuration error: " + code, file=sys.stderr)
             sys.exit(2)
         sys.exit(0)
 

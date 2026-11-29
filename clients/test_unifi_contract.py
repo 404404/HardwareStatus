@@ -17,18 +17,27 @@ def fixture(name):
 
 
 class _Config:
+    profile_hint = "ucg-max"
     profile_id = "ucg-max"
 
 
 class _Raw:
-    def __init__(self, results):
+    def __init__(self, results, *, diagnostic_payload=None, filesystem_result=None):
         self.results = iter(results)
         self.diagnostics_calls = 0
+        self.expected_hwmon_names = []
+        self.filesystem_calls = 0
+        self.diagnostic_payload = diagnostic_payload or {"collection_status": "ok"}
+        self.filesystem_result = filesystem_result or {"status": "unavailable", "mountpoint": "/ssd1"}
     def collect(self):
         return next(self.results)
-    def diagnostics(self):
+    def diagnostics(self, expected_hwmon_name=None):
         self.diagnostics_calls += 1
-        return {"collection_status": "ok"}
+        self.expected_hwmon_names.append(expected_hwmon_name)
+        return copy.deepcopy(self.diagnostic_payload)
+    def filesystem(self):
+        self.filesystem_calls += 1
+        return copy.deepcopy(self.filesystem_result)
 
 
 class UniFiContractTests(unittest.TestCase):
@@ -148,9 +157,12 @@ class UniFiContractTests(unittest.TestCase):
         self.assertIsNone(result["system"])
         self.assertEqual(result["error"]["code"], "parse_failure")
 
-    def test_non_finite_core_metrics_are_rejected(self):
+    def test_invalid_optional_temperature_is_unavailable_but_other_core_metrics_fail(self):
+        raw = fixture("ucg-max-raw.json")
+        raw["generic"]["cpu_temperature_raw"] = "nan"
+        result = normalize(self.ucg, raw)
+        self.assertIsNone(result["system"]["cpu_temperature_c"])
         cases = (
-            ("cpu_temperature_raw", "nan"),
             ("uptime_raw", "inf 0"),
             ("loadavg_raw", "0.1 -inf 0.3 1/1 1"),
         )
@@ -167,6 +179,84 @@ class UniFiContractTests(unittest.TestCase):
         result = UniFiDomainCollector(_Config(), raw_collector=raw).collect()
         self.assertEqual(raw.diagnostics_calls, 0)
         self.assertEqual(result["diagnostics"]["collection_status"], "unavailable")
+
+    def test_unknown_runtime_model_uses_generic_collection_without_static_claims(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        class FakeAPI:
+            def __init__(self, *_args, **_kwargs):
+                pass
+            def collect(self):
+                return {"telemetry": {"identity": {"model": "Future Gateway"}}}
+
+        config = SimpleNamespace(
+            profile_hint="udm-se", profile_id="udm-se", host="192.0.2.1",
+            api=SimpleNamespace(enabled=True),
+        )
+        raw = _Raw([fixture("ucg-max-raw.json")], diagnostic_payload={"collection_status": "available", "fans": {"fan1": 0}})
+        with patch("unifi_collector.UniFiAPICollector", FakeAPI):
+            result = UniFiDomainCollector(config, raw_collector=raw).collect()
+        self.assertFalse(result["stale"])
+        self.assertEqual(result["profile"], "udm-se")
+        self.assertIsNone(result["power"])
+        self.assertIsNone(result["poe"])
+        self.assertEqual(result["storage"]["nvme"]["supported"], "unknown")
+        self.assertEqual(result["fans"][0]["supported"], "unknown")
+        self.assertEqual(raw.expected_hwmon_names, [None])
+        self.assertEqual(raw.filesystem_calls, 0)
+
+    def test_api_failure_keeps_generic_ssh_observation(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        class FailedAPI:
+            def __init__(self, *_args, **_kwargs):
+                pass
+            def collect(self):
+                return {
+                    "enabled": True, "status": "unavailable", "last_attempt": "2026-11-29T00:00:00Z",
+                    "last_success": None, "endpoints": [], "summary": None, "telemetry": None,
+                    "error": {"code": "api_transport_failure", "message": "safe", "source": "unifi-api", "retryable": True, "http_status": None},
+                }
+
+        config = SimpleNamespace(
+            profile_hint="auto", host="192.0.2.1", api=SimpleNamespace(enabled=True),
+        )
+        raw = _Raw([fixture("ucg-max-raw.json")], diagnostic_payload={"collection_status": "available"})
+        with patch("unifi_collector.UniFiAPICollector", FailedAPI):
+            result = UniFiDomainCollector(config, raw_collector=raw).collect()
+        self.assertFalse(result["stale"])
+        self.assertEqual(result["api"]["status"], "unavailable")
+        self.assertEqual(result["system"]["uptime_seconds"], 23456.78)
+        self.assertIsNone(result["power"])
+        self.assertEqual(result["profile"], "auto")
+
+    def test_verified_runtime_model_selects_adapter_not_configured_hint(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        class FakeAPI:
+            def __init__(self, *_args, **_kwargs):
+                pass
+            def collect(self):
+                return {"telemetry": {"identity": {"model": "UniFi Dream Wall"}}}
+
+        config = SimpleNamespace(
+            profile_hint="ucg-max", profile_id="ucg-max", host="192.0.2.1",
+            api=SimpleNamespace(enabled=True),
+        )
+        raw = _Raw(
+            [fixture("udw-raw.json")],
+            diagnostic_payload={"collection_status": "available", "hardware_cache_status": "available", "hardware_cache": {"thermal": {}}},
+            filesystem_result={"status": "available", "mountpoint": "/ssd1", "filesystem_total_bytes": 100, "used_bytes": 60, "available_bytes": 40, "usage_percent": 60},
+        )
+        with patch("unifi_collector.UniFiAPICollector", FakeAPI):
+            result = UniFiDomainCollector(config, raw_collector=raw).collect()
+        self.assertEqual(result["profile"], "ucg-max")
+        self.assertEqual(result["storage"]["sata_ssd"]["supported"], "supported")
+        self.assertEqual(raw.expected_hwmon_names, [None])
+        self.assertEqual(raw.filesystem_calls, 1)
 
 
 if __name__ == "__main__":

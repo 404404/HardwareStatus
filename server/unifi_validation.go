@@ -5,7 +5,29 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 )
+
+func validUniFiProfileHint(value string) bool {
+	if len(value) < 1 || len(value) > 64 || strings.HasPrefix(value, "-") || strings.HasSuffix(value, "-") {
+		return false
+	}
+	previousHyphen := false
+	for _, r := range value {
+		if r == '-' {
+			if previousHyphen {
+				return false
+			}
+			previousHyphen = true
+			continue
+		}
+		if !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') {
+			return false
+		}
+		previousHyphen = false
+	}
+	return true
+}
 
 func DecodeUniFiStatsJSON(data []byte) (*UniFiStats, error) {
 	if len(data) > MaxUniFiPayloadBytes {
@@ -211,11 +233,8 @@ func ValidateUniFiStats(stats *UniFiStats) error {
 			return validationError(validationCodeInvalidValue, "unifi", "disabled telemetry must not claim a collection result")
 		}
 	} else {
-		if stats.Profile == nil || (*stats.Profile != "udw" && *stats.Profile != "ucg-max" && *stats.Profile != "unknown") {
-			return validationError(validationCodeInvalidValue, "unifi.profile", "must be an explicitly supported profile or a decode-safe unknown marker")
-		}
-		if *stats.Profile == "unknown" && (!stats.Stale || stats.Error == nil) {
-			return validationError(validationCodeInvalidValue, "unifi.profile", "unknown profile is only valid for a degraded decode-safe observation")
+		if stats.Profile == nil || !validUniFiProfileHint(*stats.Profile) {
+			return validationError(validationCodeInvalidValue, "unifi.profile", "must be a bounded lowercase configured hint")
 		}
 		if stats.Transport.Status == UniFiTransportDisabled {
 			return validationError(validationCodeInvalidValue, "unifi.transport.status", "configured telemetry cannot be disabled")
@@ -880,11 +899,10 @@ func validateUniFiSystem(value *UniFiSystemStats) error {
 	if value.CPUUsagePercent != nil && value.CPUUsageReason != nil {
 		return validationError(validationCodeInvalidValue, "unifi.system.cpu_usage", "numeric CPU usage cannot include a reason")
 	}
-	if value.CPUTemperatureC == nil {
-		return validationError(validationCodeInvalidValue, "unifi.system.cpu_temperature_c", "is required")
-	}
-	if err := validateTemperature("unifi.system.cpu_temperature_c", *value.CPUTemperatureC); err != nil {
-		return err
+	if value.CPUTemperatureC != nil {
+		if err := validateTemperature("unifi.system.cpu_temperature_c", *value.CPUTemperatureC); err != nil {
+			return err
+		}
 	}
 	if value.UptimeSeconds == nil || math.IsNaN(*value.UptimeSeconds) || math.IsInf(*value.UptimeSeconds, 0) || *value.UptimeSeconds < 0 || *value.UptimeSeconds > float64(MaxSafeInteger) {
 		return validationError(validationCodeInvalidValue, "unifi.system.uptime_seconds", "is invalid")

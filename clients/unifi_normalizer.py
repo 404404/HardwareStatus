@@ -1,4 +1,4 @@
-"""Profile-driven, bounded UniFi normalization for Device v2 telemetry."""
+"""Generic, bounded UniFi normalization for Device v2 telemetry."""
 import copy
 import math
 from datetime import datetime, timezone
@@ -492,13 +492,14 @@ def _normalize_rps(raw):
     }
 
 
-def normalize(profile, raw, previous=None, model=None):
+def normalize(profile, raw, previous=None, model=None, *, profile_hint=None):
     now = _timestamp(raw)
+    configured_hint = profile_hint or profile.get("profile_hint", "auto")
     api_observation, rps_observation = _api_and_rps_observation(raw, previous)
     transport = raw.get("transport", {})
     if not transport.get("ok"):
         return {
-            "profile": profile["profile_id"],
+            "profile": configured_hint,
             "transport": {"status": "unavailable", "last_attempt": now,
                           "last_success": previous.get("updated_at") if previous else None},
             "api": api_observation,
@@ -519,16 +520,20 @@ def normalize(profile, raw, previous=None, model=None):
     total, idle = _parse_cpu(generic["proc_stat_cpu"])
     cpu_pct, cpu_reason = _cpu_delta(total, idle, previous)
     try:
-        temperature = float(generic["cpu_temperature_raw"])
         uptime = float(generic["uptime_raw"].split()[0])
         load = [float(value) for value in generic["loadavg_raw"].split()[:3]]
     except (TypeError, ValueError, IndexError) as exc:
         raise ValueError("invalid generic observation") from exc
+    temperature = None
+    try:
+        candidate_temperature = float(generic.get("cpu_temperature_raw"))
+    except (TypeError, ValueError):
+        candidate_temperature = None
+    if (candidate_temperature is not None and math.isfinite(candidate_temperature)
+            and -100 <= candidate_temperature <= 250):
+        temperature = candidate_temperature
     if (
         len(load) != 3
-        or not math.isfinite(temperature)
-        or temperature < -100
-        or temperature > 250
         or not math.isfinite(uptime)
         or uptime < 0
         or any(not math.isfinite(value) or value < 0 for value in load)
@@ -536,16 +541,13 @@ def normalize(profile, raw, previous=None, model=None):
         raise ValueError("invalid generic observation")
     diagnostics_raw = raw.get("diagnostics", {}) if isinstance(raw.get("diagnostics", {}), dict) else {}
     hardware_cache = diagnostics_raw.get("hardware_cache") if isinstance(diagnostics_raw.get("hardware_cache"), (dict, list)) else None
-    target_id = raw.get("target_id")
-    profile_id = raw.get("profile_id")
-    target_matches_profile = target_id in (None, profile["profile_id"]) and profile_id in (None, profile["profile_id"])
-    fan_observations = diagnostics_raw.get("fans", {}) if target_matches_profile else {}
-    fans, ignored = _fans(fan_observations, hardware_cache if target_matches_profile else None, model)
+    fan_observations = diagnostics_raw.get("fans", {})
+    fans, ignored = _fans(fan_observations, hardware_cache, model)
     diagnostic_status = "available" if raw.get("diagnostics") else "not_collected"
     if raw.get("diagnostics", {}).get("collection_status") == "unavailable":
         diagnostic_status = "unavailable"
     return {
-        "profile": profile["profile_id"],
+        "profile": configured_hint,
         "transport": {"status": "available", "last_attempt": now, "last_success": now},
         "api": api_observation,
         "rps": rps_observation,

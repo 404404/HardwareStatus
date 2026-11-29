@@ -22,7 +22,7 @@ def _sections(text):
         raise ValueError("invalid fixed SSH section framing")
     return found
 
-def parse_core(text, target_id="ucg-max", profile_id="ucg-max"):
+def parse_core(text, target_id=None, profile_id=None):
     sections = _sections(text)
     cpu_temp = sections["__HS_CPU_TEMP__"]
     proc_stat = sections["__HS_PROC_STAT__"]
@@ -148,8 +148,8 @@ def parse_udw_filesystem(text):
 class RawCollector:
     def __init__(self, config, target_id=None, hwmon_expected_name=None):
         self.config = config
-        self.target_id = target_id or config.profile_id
-        self.profile_id = config.profile_id
+        self.target_id = target_id
+        self.profile_id = getattr(config, "profile_hint", getattr(config, "profile_id", None))
         self.hwmon_expected_name = hwmon_expected_name
 
     def collect(self):
@@ -160,15 +160,16 @@ class RawCollector:
         except ValueError:
             return {"target_id": self.target_id, "profile_id": self.profile_id, "collected_at": datetime.now(timezone.utc).isoformat(), "transport": {"ok": False, "error": "parse_failure"}}
 
-    def diagnostics(self):
+    def diagnostics(self, expected_hwmon_name=None):
         try:
-            return parse_diagnostics(collect_diagnostics(self.config), self.hwmon_expected_name)
+            return parse_diagnostics(
+                collect_diagnostics(self.config),
+                self.hwmon_expected_name if expected_hwmon_name is None else expected_hwmon_name,
+            )
         except (TransportError, ValueError):
             return {"collection_status": "unavailable"}
 
     def filesystem(self):
-        if self.profile_id != "udw":
-            return {"status": "not_configured", "mountpoint": "/ssd1"}
         try:
             return parse_udw_filesystem(collect_udw_filesystem(self.config))
         except (TransportError, ValueError):

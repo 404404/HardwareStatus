@@ -1,6 +1,6 @@
 # UniFi 监控设计
 
-UniFi 是 profile 驱动的只读远端观测域；不是 controller manager、设备发现服务、资产数据库、
+UniFi 是通用只读远端观测域，并可按 runtime identity 选择可选 adapter；不是 controller manager、设备发现服务、资产数据库、
 remote shell 或配置通道。
 
 ```text
@@ -12,9 +12,18 @@ remote shell 或配置通道。
 ## 权威性与归属
 
 `clients/unifi_catalog/` 中随镜像固定的 deterministic bundle 是已维护静态硬件事实的唯一权威。
-collection profile 只选择固定 source，不是硬件 identity。API/SSH identity 必须通过 verified Catalog
+配置提示不选择 source，也不是硬件 identity。API runtime identity 必须通过 verified Catalog
 alias resolve，才可投影静态 port、connector、PoE、storage、power 或 processor 数据。未知/候选
 identity 仍可保留运行时观测，但不会获得推测静态事实。
+
+配置字段 `profile` 只是受限提示：省略等价于 `auto`；旧值 `udw`、`ucg-max` 与安全格式的
+未来机型 slug（如 `udm-se`）均加载同一固定通用策略。提示不会被拼成文件路径、模块、命令或
+目标评分。API Gateway 目标仅由明确 Gateway 角色或 verified Catalog gateway alias 识别；排除
+明确离线项，并要求候选唯一。多个在线 Gateway 只有在配置 SSH/API IP 精确匹配唯一目标时才能绑定；
+否则保持歧义；若所有候选 IP 均已观察且均不匹配，则报告 `api_target_identity_mismatch`。设备名称
+不参与匹配，也不对 DNS 名称做模糊解析。API 不可用时，通用 SSH 采集仍继续，但不选择专属
+adapter，也不投影静态能力。当前内部 adapter 仅有经验证的 UDW 与 UCG Max。升级顺序必须先 Server
+后 Client：旧 Server 只接受两个旧提示值，且可能拒绝新 Client 的 null CPU 温度观测。
 
 物理端口归属键为 `(device_id, port_idx)`。运行时 port record、static row、WAN、uplink、fan、
 storage 和 power 都必须附着于它们所属的 verified device/interface。numeric management-IP 排序独立

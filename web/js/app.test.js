@@ -1106,6 +1106,8 @@ async function run(){
   assert.equal((appSource.match(/setIntervalImplementation\(/g) || []).length, 1);
   assert.equal((appSource.match(/fetchStats\(\)/g) || []).length, 1);
   assert.equal((appSource.match(/currentStats:/g) || []).length, 1);
+  assert.match(appSource, /配置提示：/);
+  assert.doesNotMatch(appSource, /Profile：\$\{textOrDash\(unifi\.profile\)\}/);
   assert.doesNotMatch(appSource, /lastDocument/);
   const selectorSource = appSource.slice(
     appSource.indexOf('function renderDeviceSelector'),

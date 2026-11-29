@@ -1,6 +1,7 @@
 package main
 
-// UniFi telemetry is an optional, profile-selected remote observation domain.
+// UniFi telemetry is an optional generic remote observation domain with
+// capabilities projected only from verified runtime Catalog identity.
 // It never participates in Device v2 identity or device online/offline status.
 type UniFiTransportStatus string
 

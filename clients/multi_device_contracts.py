@@ -77,7 +77,8 @@ RFC3339_UTC_RE = re.compile(
 )
 SMART_DEVICE_PATH_RE = re.compile(r"^/dev/[A-Za-z0-9][A-Za-z0-9._+-]{0,126}$")
 SMART_DEVICE_TYPE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9,._+-]{0,63}$")
-UNIFI_PROFILE_IDS = frozenset({"udw", "ucg-max"})
+UNIFI_PROFILE_HINT_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+MAX_UNIFI_PROFILE_HINT_LENGTH = 64
 UNIFI_USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 UNIFI_API_FINGERPRINT_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
@@ -129,6 +130,10 @@ FORBIDDEN_AMBIGUOUS_KEYS = {"DOMAIN", "TOKEN", "PASSWORD", "AUTHORIZATION"}
 class ClientContractError(ValueError):
     """A sanitized configuration or envelope contract failure."""
 
+    def __init__(self, message: str, *, code: str | None = None):
+        super().__init__(message)
+        self.code = code
+
 
 @dataclass(frozen=True)
 class SmartDeviceConfig:
@@ -160,7 +165,7 @@ class UniFiAPIConfig:
 class UniFiConfig:
     """Explicit, file-backed, read-only SSH target configuration."""
 
-    profile_id: str
+    profile_hint: str
     host: str
     port: int
     username: str
@@ -169,6 +174,11 @@ class UniFiConfig:
     connect_timeout_seconds: int
     interval_seconds: int
     api: UniFiAPIConfig | None = None
+
+    @property
+    def profile_id(self) -> str:
+        """Compatibility accessor; this value is a config hint, never identity."""
+        return self.profile_hint
 
 
 @dataclass(frozen=True)
@@ -573,15 +583,17 @@ def _unifi_config_value(value: Any) -> UniFiConfig | None:
             raise ClientContractError("disabled unifi configuration must not contain target fields")
         return None
     required = {
-        "enabled", "profile", "host", "port", "username", "credential_file",
+        "enabled", "host", "port", "username", "credential_file",
         "known_hosts_file", "connect_timeout_seconds", "interval_seconds",
     }
-    allowed = required | {"api"}
+    allowed = required | {"profile", "api"}
     if set(config) - allowed or not required <= set(config):
         raise ClientContractError("unifi contains unknown or missing fields")
-    profile_id = config["profile"]
-    if not isinstance(profile_id, str) or profile_id not in UNIFI_PROFILE_IDS:
-        raise ClientContractError("unifi.profile is invalid")
+    profile_hint = config.get("profile", "auto")
+    if (not isinstance(profile_hint, str) or not profile_hint
+            or len(profile_hint) > MAX_UNIFI_PROFILE_HINT_LENGTH
+            or not UNIFI_PROFILE_HINT_RE.fullmatch(profile_hint)):
+        raise ClientContractError("unifi.profile is invalid", code="invalid_unifi_profile")
     host = config["host"]
     if not isinstance(host, str) or host != host.strip() or not _safe_network_host(host.lower()):
         raise ClientContractError("unifi.host is invalid")
@@ -595,7 +607,7 @@ def _unifi_config_value(value: Any) -> UniFiConfig | None:
     interval = _int_range(config["interval_seconds"], "unifi.interval_seconds", 30, 180)
     api = _unifi_api_config_value(config.get("api"), host) if "api" in config else None
     return UniFiConfig(
-        profile_id=profile_id,
+        profile_hint=profile_hint,
         host=host,
         port=port,
         username=username,
