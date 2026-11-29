@@ -357,12 +357,14 @@ def _verify_unifi_fixture_projection(unifi, scenario):
         raise SmokeFailure("RPS DC outputs leaked into Ethernet port records")
     if scenario == "ucg-max":
         promax = [port for port in ports if isinstance(port, dict) and port.get("device_id") == "fixture-promax24"]
+        udw_ports = [port for port in ports if isinstance(port, dict) and port.get("model_id") == "UDW"]
         if (unifi.get("profile") != "ucg-max"
                 or rps_device.get("total_output_power_w") != 101
                 or len(promax) != 26
                 or {port.get("model_id") for port in promax} != {"USW-Pro-Max-24-PoE"}
+                or len(udw_ports) != 20
                 or telemetry.get("port_summary", {}).get("poe_total_power_w") != 3.25):
-            raise SmokeFailure("Server changed the RC3 RPS or Pro Max 24 PoE projection")
+            raise SmokeFailure("Server changed the RC3 RPS, UDW, or Pro Max 24 PoE projection")
         return
     if (unifi.get("profile") != "auto"
             or telemetry.get("identity", {}).get("model") != "UniFi Dream Machine PRO SE"
@@ -383,7 +385,7 @@ def _verify_unifi_fixture_projection(unifi, scenario):
             by_sku[sku] = by_sku.get(sku, 0) + 1
     if any(by_sku.get(sku) != count for sku, count in (
         ("UDM-SE", 11), ("USW-Pro-HD-24", 28),
-        ("USW-Pro-Max-24-PoE", 26), ("UDW", 20),
+        ("USW-Pro-Max-24-PoE", 26),
     )):
         raise SmokeFailure("Server changed UDM SE or mixed-site physical port projection")
     mapped = {port.get("index"): port for port in rps_device["ports"]}

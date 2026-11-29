@@ -60,6 +60,60 @@ def validate(payload):
 
 
 class ImageProvenanceTests(unittest.TestCase):
+    def test_server_image_smoke_checks_udw_only_in_site_fixture_that_contains_it(self):
+        def port_records(device_id, model_id, count):
+            return [
+                {"device_id": device_id, "model_id": model_id, "port_idx": index}
+                for index in range(1, count + 1)
+            ]
+
+        ucg_ports = (
+            port_records("fixture-promax24", "USW-Pro-Max-24-PoE", 26)
+            + port_records("fixture-udw", "UDW", 20)
+        )
+        ucg_projection = {
+            "profile": "ucg-max", "stale": False,
+            "transport": {"status": "available"},
+            "api": {"status": "available", "telemetry": {
+                "ports": ucg_ports, "port_summary": {"poe_total_power_w": 3.25},
+            }},
+            "rps": {"devices": [{
+                "device_id": "fixture-rps", "total_output_power_w": 101,
+                "ports": [{}] * 6,
+            }]},
+        }
+        SMOKE._verify_unifi_fixture_projection(ucg_projection, "ucg-max")
+
+        udm_ports = (
+            port_records("fixture-udm", "UDM-SE", 11)
+            + port_records("fixture-prohd", "USW-Pro-HD-24", 28)
+            + port_records("fixture-promax", "USW-Pro-Max-24-PoE", 26)
+        )
+        udm_projection = {
+            "profile": "auto", "stale": False,
+            "transport": {"status": "available"},
+            "api": {"status": "available", "telemetry": {
+                "identity": {"model": "UniFi Dream Machine PRO SE"},
+                "ports": udm_ports,
+            }},
+            "rps": {"devices": [{
+                "device_id": "fixture-rps", "total_output_power_w": 126,
+                "ports": [
+                    {"index": 3, "measured_power_w": 24,
+                     "protected_device_model": "UniFi Dream Machine PRO SE"},
+                    {"index": 5, "measured_power_w": 23,
+                     "protected_device_model": "USW Pro HD 24"},
+                    {"index": 6, "measured_power_w": 79,
+                     "protected_device_model": "USW Pro Max 24 PoE"},
+                    {}, {}, {},
+                ],
+            }]},
+            "system": {"cpu_temperature_c": 48.2, "cpu_usage_percent": None},
+            "fans": [{"supported": "unknown"}] * 4,
+            "storage": {"hdd": {"present": "unknown"}},
+        }
+        SMOKE._verify_unifi_fixture_projection(udm_projection, "udm-se")
+
     def test_publisher_preserves_component_metadata(self):
         workflow = (
             pathlib.Path(__file__).resolve().parents[2]
