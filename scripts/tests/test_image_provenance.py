@@ -131,6 +131,19 @@ class ImageProvenanceTests(unittest.TestCase):
         self.assertIn("rps_port_counts=[1]", message)
         self.assertNotIn(secret, message)
 
+    def test_rc3_smoke_contract_diagnostic_reports_only_safe_match_flags(self):
+        secret = "private-build-value"
+        mismatch = SMOKE._rc3_report_contract_mismatch({
+            "protocol_mode": "legacy",
+            "stale": True,
+            "client_build": {"version": secret, "revision": secret},
+            "unifi": {"profile": secret},
+        })
+        self.assertIn("mode=no", mismatch)
+        self.assertIn("version=no", mismatch)
+        self.assertIn("profile_value=other", mismatch)
+        self.assertNotIn(secret, mismatch)
+
     def test_publisher_preserves_component_metadata(self):
         workflow = (
             pathlib.Path(__file__).resolve().parents[2]

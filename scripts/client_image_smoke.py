@@ -587,19 +587,39 @@ def _wait_for_rc3_accepted_report(server_name, client_name, device_id):
                     continue
                 build = device.get("client_build")
                 unifi = device.get("unifi")
-                if (
-                    device.get("protocol_mode") != "device_v2"
-                    or device.get("stale") is not False
-                    or not isinstance(build, dict)
-                    or build.get("version") != "2.8"
-                    or build.get("revision") != "2060edf3963002236a6cc333b8f856ffffbae37c"
-                    or not isinstance(unifi, dict)
-                    or unifi.get("profile") != "udw"
-                ):
-                    raise SmokeFailure("3.0 Server did not preserve the RC3 Client report contract")
+                mismatch = _rc3_report_contract_mismatch(device)
+                if mismatch:
+                    raise SmokeFailure(
+                        "3.0 Server did not preserve the RC3 Client report contract: "
+                        + mismatch
+                    )
                 return device
         time.sleep(2)
     raise SmokeFailure("3.0 Server did not accept an actual RC3 Client report")
+
+
+def _rc3_report_contract_mismatch(device):
+    build = device.get("client_build") if isinstance(device, dict) else None
+    unifi = device.get("unifi") if isinstance(device, dict) else None
+    profile = unifi.get("profile") if isinstance(unifi, dict) else None
+    profile = profile if isinstance(profile, str) and profile in {
+        "udw", "ucg-max", "auto", "unknown",
+    } else "other"
+    checks = {
+        "mode": isinstance(device, dict) and device.get("protocol_mode") == "device_v2",
+        "fresh_device": isinstance(device, dict) and device.get("stale") is False,
+        "build_present": isinstance(build, dict),
+        "version": isinstance(build, dict) and build.get("version") == "2.8",
+        "revision": isinstance(build, dict) and build.get("revision") == "2060edf3963002236a6cc333b8f856ffffbae37c",
+        "unifi_present": isinstance(unifi, dict),
+        "profile": profile == "udw",
+    }
+    if all(checks.values()):
+        return None
+    return ", ".join(
+        key + "=" + ("yes" if value else "no")
+        for key, value in checks.items()
+    ) + ", profile_value=" + profile
 
 
 def _run_rc3_client_compatibility_smoke(
