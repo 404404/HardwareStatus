@@ -117,9 +117,9 @@
     "unifi": {
       "oneOf": [
         {"type": "object", "required": ["enabled"], "properties": {"enabled": {"const": false}}, "additionalProperties": false},
-        {"type": "object", "required": ["enabled", "profile", "host", "port", "interval_seconds", "ssh", "api"], "properties": {
+        {"type": "object", "required": ["enabled", "host", "port", "interval_seconds", "ssh", "api"], "properties": {
           "enabled": {"const": true},
-          "profile": {"enum": ["udw", "ucg-max"]},
+          "profile": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "default": "auto", "description": "Optional configured hint only; omitted means auto and does not establish hardware identity."},
           "host": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$"},
           "port": {"type": "integer", "minimum": 1, "maximum": 65535},
           "interval_seconds": {"type": "integer", "minimum": 30, "maximum": 180},

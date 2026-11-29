@@ -69,10 +69,11 @@ general Docker API or Docker CLI configuration field.
 - **EasyTier**: fixed read-only CLI path and loopback RPC policy. Administrative
   expectations diagnose observed state; they do not authenticate or register a
   device.
-- **UniFi**: explicit enabled state, profile, fixed target/SSH/API policy,
+- **UniFi**: explicit enabled state, optional configured profile hint (omitted means `auto`), fixed target/SSH/API policy,
   protected password/API-key/known-hosts files, and TLS pinning when API is
-  enabled. A profile never grants an arbitrary command, host, path, or static
-  hardware capability.
+  enabled. A hint never selects a hardware identity, arbitrary command, host,
+  path, or static capability. Upgrade the compatible Server first because
+  older Servers may reject new hints or an unavailable (null) CPU temperature.
 
 See [Unified Client configuration](UNIFIED_CLIENT_CONFIG.md) and
 [Device configuration](DEVICE_CONFIGURATION.md) for examples and mount rules.

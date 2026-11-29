@@ -41,10 +41,10 @@ _USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 _FINGERPRINT_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
-def _error(message: str):
+def _error(message: str, *, code: str | None = None):
     from multi_device_contracts import ClientContractError
 
-    raise ClientContractError(message)
+    raise ClientContractError(message, code=code)
 
 
 def _obj(value: Any, field: str) -> dict[str, Any]:
@@ -249,10 +249,13 @@ def _validate_unifi(value: Any) -> tuple[dict[str, Any], bool]:
         if set(value) != {"enabled"}:
             _error("disabled collectors.unifi must not contain target fields")
         return {"enabled": False}, False
-    _fields(value, {"enabled", "profile", "host", "port", "interval_seconds", "ssh", "api"}, set(), "collectors.unifi")
-    profile = _string(value["profile"], "collectors.unifi.profile", 32)
-    if profile not in {"udw", "ucg-max"}:
-        _error("collectors.unifi.profile is invalid")
+    _fields(value, {"enabled", "host", "port", "interval_seconds", "ssh", "api"}, {"profile"}, "collectors.unifi")
+    profile = value.get("profile", "auto")
+    from multi_device_contracts import MAX_UNIFI_PROFILE_HINT_LENGTH, UNIFI_PROFILE_HINT_RE
+    if (not isinstance(profile, str) or not profile
+            or len(profile) > MAX_UNIFI_PROFILE_HINT_LENGTH
+            or not UNIFI_PROFILE_HINT_RE.fullmatch(profile)):
+        _error("collectors.unifi.profile is invalid", code="invalid_unifi_profile")
     host = _string(value["host"], "collectors.unifi.host", 253)
     from multi_device_contracts import _safe_network_host
     if not _safe_network_host(host.lower()):

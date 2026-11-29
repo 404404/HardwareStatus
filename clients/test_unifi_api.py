@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from unifi_api import API_COLLECTION_MAX_SECONDS, API_ENDPOINTS, APIError, MODEL_CATALOG, UniFiAPICollector, _annotate_wan_payload, _context, _read_key, _request, _port_record, _ports, _device_descriptor, _device_summary, _merge_wans, _network_groups, _statistics_wans, _site_records, _v2_site_path, _legacy_site_path, _rps_projection, _rps_state
+from unifi_api import API_COLLECTION_MAX_SECONDS, API_ENDPOINTS, APIError, MODEL_CATALOG, UniFiAPICollector, _annotate_wan_payload, _context, _read_key, _request, _port_record, _ports, _device_descriptor, _device_summary, _merge_wans, _network_groups, _statistics_wans, _site_records, _target_device, _v2_site_path, _legacy_site_path, _rps_projection, _rps_state
 from unifi_model_catalog import resolve_model
 
 
@@ -107,7 +107,7 @@ class UniFiAPITests(unittest.TestCase):
         self.assertNotIn("ports", rps_model)
         target = {"id": "ucg-max-target", "model": "UCG Max", "name": "UCG Max", "type": "gateway", "state": "ONLINE"}
         ethernet_devices = [
-            {"id": "udw-device", "model": "UniFi Dream Wall", "name": "Dream Wall", "type": "gateway", "state": "ONLINE"},
+            {"id": "udw-device", "model": "UniFi Dream Wall", "name": "Dream Wall", "type": "gateway", "state": "OFFLINE"},
             {"id": "pro-hd-device", "model": "USW Pro HD 24", "name": "Pro HD", "type": "switch", "state": "ONLINE"},
             {"id": "promax24-device", "model": "USW Pro Max 24 PoE", "name": "Pro Max 24", "type": "switch", "state": "ONLINE"},
             {"id": "u6-mesh-device", "model": "U6 Mesh", "name": "Mesh AP", "type": "ap", "state": "ONLINE"},
@@ -321,7 +321,7 @@ class UniFiAPITests(unittest.TestCase):
         devices = devices or [
             {"id": "ap-1", "model": "U6-Pro", "name": "Access Point", "state": "ONLINE"},
             {"id": "switch-1", "model": "USW", "name": "Switch", "state": "ONLINE"},
-            {"id": "udw-1", "model": "UDW", "name": "UDW", "firmwareVersion": "5.0", "state": "ONLINE"},
+            {"id": "udw-1", "model": "UDW", "name": "UDW", "type": "gateway", "firmwareVersion": "5.0", "state": "ONLINE"},
         ]
 
         def request(config, path, key):
@@ -341,7 +341,7 @@ class UniFiAPITests(unittest.TestCase):
                         "wans": [{"id": "wan1", "status": {"state": "ONLINE", "isp": "Example ISP", "linkSpeedMbps": 2500},
                                   "metrics": {"latencyMs": 2.5, "packetLossPercent": 0.0, "jitterMs": 0.1}}]}, 200
             if "/devices/" in path:
-                return {"id": "udw-1", "model": "UDW", "name": "UDW", "firmwareVersion": "5.0", "state": "ONLINE",
+                return {"id": "udw-1", "model": "UDW", "name": "UDW", "type": "gateway", "firmwareVersion": "5.0", "state": "ONLINE",
                         "interfaces": {"ports": [{"idx": 1, "state": "UP", "speedMbps": 2500, "maxSpeedMbps": 2500}, {"idx": 2, "state": "DOWN", "maxSpeedMbps": 1000}]}}, 200
             if path.endswith("/devices"):
                 return {"data": devices}, 200
@@ -553,7 +553,7 @@ class UniFiAPITests(unittest.TestCase):
 
     def test_udw_wan_speed_uses_explicit_wan_record_not_target_ports(self):
         from unifi_api import _wans_and_uplinks
-        devices = [{"id": "udw-1", "model": "UDW", "name": "UDW", "state": "ONLINE"}]
+        devices = [{"id": "udw-1", "model": "UDW", "name": "UDW", "type": "gateway", "state": "ONLINE"}]
         target_detail = {"id": "udw-1", "interfaces": {"ports": [{"idx": 1, "speedMbps": 2500, "maxSpeedMbps": 10000}]}}
         wans, _ = _wans_and_uplinks(
             devices,
@@ -708,7 +708,7 @@ class UniFiAPITests(unittest.TestCase):
         devices = [
             {"id": "ap-1", "model": "U6 Mesh", "name": "AP", "state": "ONLINE"},
             {"id": "switch-1", "model": "USW", "name": "Switch", "state": "OFFLINE"},
-            {"id": "udw-1", "model": "UDW", "name": "UDW", "state": "ONLINE"},
+            {"id": "udw-1", "model": "UDW", "name": "UDW", "type": "gateway", "state": "ONLINE"},
         ]
         legacy = {"data": [
             {"device_id": "switch-1", "port_table": [{"port_idx": 8, "up": False}]},
@@ -863,13 +863,85 @@ class UniFiAPITests(unittest.TestCase):
         calls = []
         devices = [
             {"id": "ap-1", "model": "U6", "name": "AP", "state": "ONLINE"},
-            {"id": "udw-1", "model": "UDW", "name": "UDW", "state": "ONLINE"},
+            {"id": "udw-1", "model": "UDW", "name": "UDW", "type": "gateway", "state": "ONLINE"},
             {"id": "switch-1", "model": "USW", "name": "Switch", "state": "ONLINE"},
         ]
         result = UniFiAPICollector(self.config, request=self._fixture_request(calls, devices=devices), target_profile="udw").collect()
         self.assertEqual(result["status"], "available")
         self.assertIsNone(result["error"])
         self.assertEqual(result["telemetry"]["identity"]["model"], "UDW")
+
+    def test_target_uses_runtime_gateway_evidence_not_hint_or_name(self):
+        historical_name_only = {"id": "old", "model": "unknown", "name": "UDW", "state": "OFFLINE"}
+        observed_gateway = {"id": "current", "model": "UCG Max", "type": "gateway", "state": "ONLINE"}
+        for devices in ([historical_name_only, observed_gateway], [observed_gateway, historical_name_only]):
+            selected = _target_device(devices, "udw")
+            self.assertEqual(selected["id"], "current")
+
+    def test_catalog_gateway_alias_can_qualify_role_but_multiple_live_gateways_are_ambiguous(self):
+        selected = _target_device([{"id": "gw", "model": "UniFi Dream Wall", "state": "ONLINE"}])
+        self.assertEqual(selected["id"], "gw")
+        with self.assertRaisesRegex(APIError, "api_target_ambiguity"):
+            _target_device([
+                {"id": "gw1", "model": "UCG Max", "state": "ONLINE"},
+                {"id": "gw2", "type": "gateway", "model": "Future Console", "state": "ONLINE"},
+            ])
+
+    def test_multiple_live_gateways_require_exact_configured_ip_match(self):
+        devices = [
+            {"id": "old", "model": "UCG Max", "managementIp": "192.0.2.10", "state": "ONLINE"},
+            {"id": "current", "type": "gateway", "model": "Future Gateway", "managementIp": "192.0.2.11", "state": "ONLINE"},
+        ]
+        self.assertEqual(_target_device(devices, "ucg-max", target_host="192.0.2.11")["id"], "current")
+        with self.assertRaisesRegex(APIError, "api_target_identity_mismatch"):
+            _target_device(devices, target_host="192.0.2.12")
+
+    def test_exact_target_ip_disambiguates_live_and_unknown_state_gateways(self):
+        selected = _target_device([
+            {"id": "live-other", "type": "gateway", "model": "Future Gateway", "managementIp": "192.0.2.10", "state": "ONLINE"},
+            {"id": "ssh-target", "type": "gateway", "model": "Future Gateway", "managementIp": "192.0.2.11"},
+        ], target_host="192.0.2.11")
+        self.assertEqual(selected["id"], "ssh-target")
+
+    def test_offline_historical_gateway_does_not_beat_one_live_gateway(self):
+        selected = _target_device([
+            {"id": "old", "model": "UCG Max", "state": "OFFLINE"},
+            {"id": "current", "type": "gateway", "model": "Future Gateway", "state": "ONLINE"},
+        ], "ucg-max")
+        self.assertEqual(selected["id"], "current")
+
+    def test_api_gateway_address_mismatch_is_explicit_and_does_not_bind_identity(self):
+        calls = []
+        devices = [{"id": "gateway", "type": "gateway", "model": "UCG Max", "managementIp": "192.0.2.99", "state": "ONLINE"}]
+        collector = UniFiAPICollector(
+            self.config, request=self._fixture_request(calls, devices=devices),
+            target_profile="udw", ssh_target_host="192.0.2.1",
+        )
+        result = collector.collect()
+        self.assertEqual(result["status"], "partial")
+        endpoint = next(item for item in result["endpoints"] if item["name"] == "devices")
+        self.assertEqual(endpoint["error"]["code"], "api_target_identity_mismatch")
+        self.assertFalse(any("/statistics/latest" in path for path in calls))
+        self.assertNotIn("model", result["telemetry"]["identity"] or {})
+
+    def test_detail_model_conflict_is_diagnosed_and_inventory_identity_is_retained(self):
+        calls = []
+        devices = [{"id": "udw-1", "model": "UCG Max", "type": "gateway", "state": "ONLINE"}]
+        request = self._fixture_request(calls, devices=devices)
+
+        def mismatched_detail(config, path, key):
+            payload, status = request(config, path, key)
+            if path.endswith("/devices/udw-1"):
+                payload = dict(payload)
+                payload["model"] = "UniFi Dream Wall"
+            return payload, status
+
+        result = UniFiAPICollector(
+            self.config, request=mismatched_detail,
+        ).collect()
+        endpoint = next(item for item in result["endpoints"] if item["name"] == "device_detail")
+        self.assertEqual(endpoint["error"]["code"], "api_target_identity_mismatch")
+        self.assertEqual(result["telemetry"]["identity"]["model"], "UCG Max")
 
     def test_missing_target_is_explicit_error(self):
         calls = []

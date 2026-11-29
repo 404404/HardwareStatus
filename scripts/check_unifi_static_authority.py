@@ -47,15 +47,15 @@ def _profile_source_count(value) -> int:
 
 
 def collector_configuration_occurrences() -> int:
+    # Only generic.json is loaded as collection configuration. Legacy per-model
+    # JSON files are intentionally not part of runtime selection.
     total = 0
-    for path in sorted(PROFILE_DIRECTORY.glob("*.json")):
-        if path.name == "profile.schema.json":
-            continue
-        try:
-            profile = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            continue
-        total += _profile_source_count(profile)
+    path = PROFILE_DIRECTORY / "generic.json"
+    try:
+        profile = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return 0
+    total += _profile_source_count(profile)
     return total
 
 

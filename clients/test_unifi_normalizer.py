@@ -95,6 +95,14 @@ class NormalizerTests(unittest.TestCase):
         self.assertEqual(second["system"]["uptime_seconds"], 23456.78)
         self.assertEqual(second["system"]["load_average"]["fifteen_minutes"], 0.39)
 
+    def test_unavailable_optional_cpu_temperature_keeps_generic_observation(self):
+        raw = fixture("ucg-max-raw.json")
+        raw["generic"]["cpu_temperature_raw"] = "unknown"
+        result = normalize(load_profile(self.profiles, "udm-se"), raw)
+        self.assertIsNone(result["system"]["cpu_temperature_c"])
+        self.assertEqual(result["system"]["uptime_seconds"], 23456.78)
+        self.assertEqual(result["system"]["memory"]["total_bytes"], 8192000 * 1024)
+
     def test_udw_hw_polling_cache_maps_fan_psu_and_storage(self):
         raw = fixture("udw-raw.json")
         raw["diagnostics"] = {"collection_status": "available", "hardware_cache_status": "available", "hardware_cache": {
@@ -167,11 +175,13 @@ class NormalizerTests(unittest.TestCase):
         self.assertEqual(result["poe"]["total_max_power_w"], 420)
         self.assertNotIn("max_power_w", result["power_supplies"][0])
 
-    def test_fan_observation_is_ignored_when_target_identity_does_not_match_profile(self):
+    def test_fan_observation_is_not_gated_by_configured_profile_hint(self):
         raw = fixture("ucg-max-raw.json")
-        raw["target_id"] = "udw"
-        result = normalize(load_profile(self.profiles, "ucg-max"), raw, model=self.models["UCG-Max"])
-        self.assertEqual(result["fans"], [])
+        raw["target_id"] = "not-a-hardware-identity"
+        result = normalize(load_profile(self.profiles, "udw"), raw, model=self.models["UCG-Max"])
+        self.assertEqual(result["profile"], "udw")
+        self.assertEqual(result["fans"][0]["rpm"], 0)
+        self.assertEqual(result["fans"][0]["state"], "observed_zero_rpm")
 
     def test_optional_diagnostics_do_not_break_core(self):
         raw = fixture("ucg-max-raw.json")

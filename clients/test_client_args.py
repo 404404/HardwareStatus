@@ -25,7 +25,7 @@ class ClientArgumentTests(unittest.TestCase):
         )
 
         unifi = UniFiConfig(
-            profile_id="udw",
+            profile_hint="udw",
             host="192.0.2.1",
             port=22,
             username="root",
@@ -64,7 +64,7 @@ class ClientArgumentTests(unittest.TestCase):
                             "build_time": "2026-08-11T00:00:00Z",
                             "protocol": protocol,
                         },
-                        "UniFiDomainCollector": lambda value: {"profile": value.profile_id},
+                        "UniFiDomainCollector": lambda value: {"profile": value.profile_hint},
                     },
                 ):
                     namespace["_device_v2_extension_collector"](config, ["synthetic"])

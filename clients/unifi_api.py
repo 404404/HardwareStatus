@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -82,6 +83,8 @@ def _safe_error(code: str):
         "api_site_ambiguity": "UniFi API site selection is ambiguous",
         "api_site_not_found": "UniFi API site selection found no match",
         "api_target_resolution": "UniFi API target device could not be resolved",
+        "api_target_ambiguity": "UniFi API gateway identity is ambiguous",
+        "api_target_identity_mismatch": "UniFi API gateway does not match the configured SSH target",
         "api_site_reference_missing": "UniFi site internal reference is unavailable",
     }
     return {
@@ -294,32 +297,89 @@ def _normalized_token(value):
     return "".join(char for char in str(value or "").casefold() if char.isalnum())
 
 
-def _target_device(devices, profile_id=None):
-    candidates = [item for item in devices[:MAX_API_ITEMS] if _identifier(item.get("id"))]
-    if not candidates:
-        raise APIError("api_target_resolution")
-    token = _normalized_token(profile_id)
-    scored = []
-    for item in candidates:
-        score = 0
-        model = _normalized_token(_first(item, "model", "model_name", "modelName"))
-        name = _normalized_token(_first(item, "name", "display_name", "displayName"))
-        role = _normalized_token(_first(item, "role", "type", "device_type", "deviceType", "category"))
-        if token and token in model:
-            score += 8
-        if token and token in name:
-            score += 4
-        if any(value in role for value in ("gateway", "console", "router")):
-            score += 2
-        if score:
-            scored.append((score, item))
-    if not scored:
-        raise APIError("api_target_resolution")
-    highest = max(score for score, _ in scored)
-    matches = [item for score, item in scored if score == highest]
-    if len(matches) != 1:
-        raise APIError("api_target_resolution")
-    return matches[0]
+def _target_device(devices, profile_id=None, *, target_host=None):
+    """Select a unique live gateway from observed role/Catalog identity.
+
+    ``profile_id`` remains an ignored compatibility argument. Configured hints
+    and device names are never evidence for target identity.
+    """
+    candidates = []
+    explicit_gateway_roles = {"gateway", "console", "router", "security gateway"}
+    for item in devices[:MAX_API_ITEMS]:
+        if not isinstance(item, dict) or not _identifier(item.get("id")):
+            continue
+        role = str(_first(item, "role", "device_type", "deviceType", "type", "category") or "").strip().casefold()
+        model_name = _text(_first(item, "model", "model_name", "modelName", "device_model"))
+        catalog_model = resolve_model(MODEL_CATALOG, model_name, kind="api_model")
+        is_gateway = role in explicit_gateway_roles or (
+            catalog_model is not None and catalog_model.get("device_type") == "gateway"
+        )
+        state = _status_online(_first(item, "online", "is_online", "isOnline", "connected", "alive", "status", "state"))
+        if is_gateway and state is not False:
+            candidates.append((item, state))
+
+    configured_address = _runtime_address(target_host)
+    if configured_address is not None and candidates:
+        exact = [item for item, _ in candidates if _runtime_address(_first(
+            item, "management_ip", "managementIp", "ip_address", "ipAddress", "ip"
+        )) == configured_address]
+        if len(exact) == 1:
+            return exact[0]
+        if len(exact) > 1:
+            raise APIError("api_target_ambiguity")
+        addresses = [
+            _runtime_address(_first(item, "management_ip", "managementIp", "ip_address", "ipAddress", "ip"))
+            for item, _ in candidates
+        ]
+        if addresses and all(address is not None for address in addresses):
+            raise APIError("api_target_identity_mismatch")
+    online = [item for item, state in candidates if state is True]
+    if len(online) == 1:
+        return online[0]
+    if len(online) > 1:
+        raise APIError("api_target_ambiguity")
+    unknown_state = [item for item, state in candidates if state is None]
+    if len(unknown_state) == 1:
+        return unknown_state[0]
+    if len(unknown_state) > 1:
+        raise APIError("api_target_ambiguity")
+    raise APIError("api_target_resolution")
+
+
+def _runtime_address(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return ipaddress.ip_address(value.strip())
+    except ValueError:
+        return None
+
+
+def _target_address_mismatch(configured_host, target):
+    """Compare only explicit IP identities; DNS names are not guessed/resolved."""
+    configured = _runtime_address(configured_host)
+    if configured is None or not isinstance(target, dict):
+        return False
+    observed = _runtime_address(_first(target, "management_ip", "managementIp", "ip_address", "ipAddress", "ip"))
+    return observed is not None and observed != configured
+
+
+def _target_detail_conflicts(target, detail):
+    """Reject a detail response that identifies a different inventory device/model."""
+    if not isinstance(target, dict) or not isinstance(detail, dict):
+        return False
+    inventory_id = _identifier(_first(target, "id", "device_id", "deviceId"))
+    detail_id = _identifier(_first(detail, "id", "device_id", "deviceId"))
+    if inventory_id and detail_id and inventory_id != detail_id:
+        return True
+    inventory_model = _text(_first(target, "model", "model_name", "modelName", "device_model"))
+    detail_model = _text(_first(detail, "model", "model_name", "modelName", "device_model"))
+    inventory_catalog = resolve_model(MODEL_CATALOG, inventory_model, kind="api_model")
+    detail_catalog = resolve_model(MODEL_CATALOG, detail_model, kind="api_model")
+    return bool(
+        inventory_catalog and detail_catalog
+        and inventory_catalog.get("canonical_sku") != detail_catalog.get("canonical_sku")
+    )
 
 
 def _site_path(site_id, resource, device_id=None, suffix=None):
@@ -373,16 +433,19 @@ def _summary(name: str, payload):
 
 def _identity(info, devices, target=None):
     source = info if isinstance(info, dict) else {}
-    gateway = target if isinstance(target, dict) else next(iter(devices), {})
+    gateway = target if isinstance(target, dict) else {}
     result = {}
     aliases = {
-        "model": ("model", "model_name", "modelName", "device_model"),
-        "display_name": ("display_name", "displayName", "name", "hostname"),
-        "firmware": ("firmware", "firmware_version", "firmwareVersion", "os_version"),
-        "status": ("status", "state", "device_status"),
+        # Model identity is exclusively the selected gateway's runtime value.
+        "model": (gateway, ("model", "model_name", "modelName", "device_model")),
+        "display_name": (gateway, ("display_name", "displayName", "name", "hostname")),
+        "firmware": (gateway, ("firmware", "firmware_version", "firmwareVersion", "os_version")),
+        "status": (gateway, ("status", "state", "device_status")),
     }
-    for output, keys in aliases.items():
-        value = _text(_first(source, *keys)) or _text(_first(gateway, *keys))
+    for output, (owner, keys) in aliases.items():
+        value = _text(_first(owner, *keys))
+        if value is None and output != "model":
+            value = _text(_first(source, *keys))
         if value:
             result[output] = value
     uptime = _number(_first(source, "uptime_seconds", "uptimeSeconds", "uptime"))
@@ -1679,7 +1742,7 @@ def _latest_statistics(stats):
     return result or None
 
 
-def _telemetry(payloads, *, site=None, target=None, previous_samples=None, sample_time=None, target_profile=None):
+def _telemetry(payloads, *, site=None, target=None, previous_samples=None, sample_time=None):
     info = payloads.get("info")
     devices = _items(payloads.get("devices"))
     clients = _items(payloads.get("clients"))
@@ -1689,7 +1752,14 @@ def _telemetry(payloads, *, site=None, target=None, previous_samples=None, sampl
     # current Device v2 API contract does not expose the raw statistics
     # object. Keep it out of the normalized projection unless each field is
     # explicitly represented by the server model.
-    identity = _identity(info, devices, target_detail or target)
+    identity_target = dict(target) if isinstance(target, dict) else {}
+    if isinstance(target_detail, dict):
+        detail_values = dict(target_detail)
+        if _text(_first(identity_target, "model", "model_name", "modelName", "device_model")):
+            for key in ("model", "model_name", "modelName", "device_model"):
+                detail_values.pop(key, None)
+        identity_target.update(detail_values)
+    identity = _identity(info, devices, identity_target or None)
     controller = _controller(info, target_detail or target)
     extra_wans = [payloads.get(name) for name, _ in WAN_ENDPOINTS if payloads.get(name) is not None]
     extra_wans.extend((_statistics_wans(payloads.get("device_stats")), _statistics_wans(payloads.get("legacy_stat_health")), _statistics_wans(payloads.get("legacy_stat_sysinfo")), _statistics_wans(payloads.get("legacy_stat_device"))))
@@ -1771,10 +1841,12 @@ def _request(config, path: str, key: str):
 
 
 class UniFiAPICollector:
-    def __init__(self, config, *, request=None, target_profile=None, clock=None):
+    def __init__(self, config, *, request=None, target_profile=None, ssh_target_host=None, clock=None):
         self.config = config
         self._request = request or _request
-        self.target_profile = target_profile or getattr(config, "profile_id", None)
+        # ``target_profile`` is accepted for source compatibility only. It
+        # never participates in target selection or telemetry projection.
+        self.ssh_target_host = ssh_target_host
         self.site_selector = getattr(config, "site_id", None)
         self._port_samples = {}
         self._clock = clock or time.monotonic
@@ -1891,7 +1963,16 @@ class UniFiAPICollector:
             device_records = _items(devices)
             if devices is not None:
                 try:
-                    target = _target_device(device_records, self.target_profile)
+                    target = _target_device(device_records, target_host=self.ssh_target_host)
+                    if _target_address_mismatch(self.ssh_target_host, target):
+                        error = _safe_error("api_target_identity_mismatch")
+                        failure_details["target_identity"] = error
+                        for item in endpoint_results:
+                            if item["name"] == "devices":
+                                item.update({"status": "error", "http_status": None, "error": error})
+                                break
+                        failures.append(("target_identity", error, True))
+                        target = None
                 except APIError as exc:
                     error = _safe_error(exc.code)
                     failure_details["devices"] = error
@@ -1903,6 +1984,16 @@ class UniFiAPICollector:
                 if target is not None:
                     device_id = _identifier(target.get("id"))
                     detail = call("device_detail", _site_path(site_id, "devices", device_id), required=True)
+                    if detail is not None and _target_detail_conflicts(target, detail):
+                        error = _safe_error("api_target_identity_mismatch")
+                        failure_details["device_detail"] = error
+                        for item in endpoint_results:
+                            if item["name"] == "device_detail":
+                                item.update({"status": "error", "http_status": None, "error": error})
+                                break
+                        failures.append(("device_detail", error, True))
+                        payloads.pop("device_detail", None)
+                        detail = None
                     stats = call("device_stats", _site_path(site_id, "devices", device_id, "statistics/latest"), required=True)
                     if detail is None or stats is None:
                         # The individual required endpoint entries above carry
@@ -1943,7 +2034,7 @@ class UniFiAPICollector:
                 failures.append(("info", error, True))
         telemetry = None
         try:
-            telemetry = _telemetry(payloads, site=selected_site, target=target, previous_samples=self._port_samples, sample_time=self._clock(), target_profile=self.target_profile)
+            telemetry = _telemetry(payloads, site=selected_site, target=target, previous_samples=self._port_samples, sample_time=self._clock())
         except Exception:
             # The HTTP adapter has already decoded JSON before this point.
             # Do not misreport a local projection bug as a response parse error.

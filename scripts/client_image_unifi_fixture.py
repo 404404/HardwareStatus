@@ -44,10 +44,10 @@ def _site_payloads(fixture_directory, *, total_power_override=None):
     collected_at = _utc_now()
     target = {
         "id": "fixture-ucg-max", "model": "UCG Max", "name": "Fixture UCG Max",
-        "type": "gateway", "state": "ONLINE",
+        "type": "gateway", "state": "ONLINE", "management_ip": "192.0.2.10",
     }
     ethernet_devices = [
-        {"id": "fixture-udw", "model": "UniFi Dream Wall", "name": "Fixture UDW", "type": "gateway", "state": "ONLINE"},
+        {"id": "fixture-udw", "model": "UniFi Dream Wall", "name": "Fixture UDW", "type": "gateway", "state": "ONLINE", "management_ip": "192.0.2.11"},
         {"id": "fixture-pro-hd", "model": "USW Pro HD 24", "name": "Fixture Pro HD", "type": "switch", "state": "ONLINE"},
         {"id": "fixture-promax24", "model": "USW Pro Max 24 PoE", "name": "Fixture Pro Max 24", "type": "switch", "state": "ONLINE"},
         {"id": "fixture-u6-mesh", "model": "U6 Mesh", "name": "Fixture Mesh AP", "type": "ap", "state": "ONLINE"},
@@ -102,7 +102,7 @@ def collect_unifi_fixture(fixture_directory, *, total_power_override=None):
         tls_sha256=None, timeout_seconds=3, site_id=None,
     )
     config = SimpleNamespace(
-        profile_id="ucg-max", host="fixture.invalid", port=22,
+        profile_hint="ucg-max", host="192.0.2.10", port=22,
         username="fixture", credential_file="", known_hosts_file="",
         connect_timeout_seconds=3, interval_seconds=60, api=api_config,
     )
@@ -132,7 +132,10 @@ def collect_unifi_fixture(fixture_directory, *, total_power_override=None):
             raise AssertionError("unexpected fixed API route in fixture test")
 
         api_config.api_key_file = str(key_path)
-        api_collector = UniFiAPICollector(api_config, request=request, target_profile="ucg-max")
+        api_collector = UniFiAPICollector(
+            api_config, request=request, target_profile="ucg-max",
+            ssh_target_host=config.host,
+        )
         domain = UniFiDomainCollector(config, raw_collector=_FixtureRawCollector(raw_ssh))
         domain.api_collector = api_collector
         normalized = domain.collect()

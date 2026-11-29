@@ -104,7 +104,7 @@ func TestUniFiValidationDisabledAndProfiles(t *testing.T) {
 	if err := ValidateUniFiStats(&disabled); err != nil {
 		t.Fatalf("disabled telemetry rejected: %v", err)
 	}
-	for _, profile := range []string{"udw", "ucg-max"} {
+	for _, profile := range []string{"udw", "ucg-max", "unknown", "auto", "udm-se", "future-console-9"} {
 		stats := validUniFiFixture(profile)
 		raw, err := json.Marshal(stats)
 		if err != nil {
@@ -118,6 +118,24 @@ func TestUniFiValidationDisabledAndProfiles(t *testing.T) {
 		if decoded.Profile == nil || *decoded.Profile != profile || decoded.Fans[0].RPM == nil || *decoded.Fans[0].RPM != 0 || decoded.Fans[0].Present != UniFiPresencePresent || decoded.Power == nil || decoded.Power.Supported != expectedPower || decoded.PoE == nil || decoded.PoE.Supported != expectedPower {
 			t.Fatalf("%s profile projection changed: %#v", profile, decoded)
 		}
+	}
+}
+
+func TestUniFiConfiguredHintIsBoundedAndModelAgnostic(t *testing.T) {
+	for _, hint := range []string{"", "../udm-se", "UDM-SE", "udm_se", "udm--se", strings.Repeat("a", 65)} {
+		stats := validUniFiFixture("auto")
+		stats.Profile = unifiString(hint)
+		if err := ValidateUniFiStats(&stats); err == nil {
+			t.Errorf("unsafe profile hint %q accepted", hint)
+		}
+	}
+}
+
+func TestUniFiOptionalCPUTemperatureMayBeUnavailable(t *testing.T) {
+	stats := validUniFiFixture("auto")
+	stats.System.CPUTemperatureC = nil
+	if err := ValidateUniFiStats(&stats); err != nil {
+		t.Fatalf("valid observation without optional CPU temperature was rejected: %v", err)
 	}
 }
 

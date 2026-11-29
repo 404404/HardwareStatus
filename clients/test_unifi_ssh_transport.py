@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from unifi_ssh_transport import ASKPASS_PATH, TransportError, _askpass, _run_fixed, _validate_file
-from unifi_raw_collector import parse_diagnostics, parse_udw_filesystem
-from unifi_source_registry import REMOTE_DIAGNOSTICS_SCRIPT, REMOTE_UDW_FILESYSTEM_SCRIPT
+from unifi_raw_collector import parse_core, parse_diagnostics, parse_udw_filesystem
+from unifi_source_registry import REMOTE_CORE_SCRIPT, REMOTE_DIAGNOSTICS_SCRIPT, REMOTE_UDW_FILESYSTEM_SCRIPT
 
 
 class UniFiSSHTransportTests(unittest.TestCase):
@@ -30,6 +30,18 @@ class UniFiSSHTransportTests(unittest.TestCase):
             with self.assertRaises(TransportError) as captured:
                 _run_fixed("printf fixed", self._config(path))
             self.assertEqual(str(captured.exception), "host_key_configuration")
+
+    def test_optional_cpu_sensor_does_not_abort_fixed_core_collection(self):
+        self.assertIn("cpu_temp=unknown", REMOTE_CORE_SCRIPT)
+        self.assertIn("/sbin/ubnt-systool cputemp 2>/dev/null | head -n 1", REMOTE_CORE_SCRIPT)
+        text = "\n".join([
+            "__HS_CPU_TEMP__", "unknown", "__HS_PROC_STAT__", "cpu 1 0 1 8",
+            "__HS_MEMINFO__", "MemTotal 1000 kB", "MemAvailable 500 kB", "MemFree 400 kB",
+            "Buffers 50 kB", "Cached 50 kB", "SwapTotal 0 kB", "SwapFree 0 kB",
+            "__HS_UPTIME__", "12.0 10.0", "__HS_LOADAVG__", "0.1 0.2 0.3 1/10 9",
+            "__HS_END__",
+        ])
+        self.assertTrue(parse_core(text)["transport"]["ok"])
 
     def test_root_accepts_strictly_private_host_file_owned_by_host_user(self):
         with tempfile.NamedTemporaryFile() as handle:

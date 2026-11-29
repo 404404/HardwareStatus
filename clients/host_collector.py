@@ -2282,7 +2282,7 @@ class HostExtensionCollector(object):
         self._hermes = not_reported_hermes()
         self._lucky = not_configured_lucky()
         self._easytier = not_configured_easytier()
-        self._unifi = not_collected_unifi(unifi_collector.config.profile_id) if unifi_collector is not None else not_configured_unifi()
+        self._unifi = not_collected_unifi(getattr(unifi_collector.config, "profile_hint", getattr(unifi_collector.config, "profile_id", "auto"))) if unifi_collector is not None else not_configured_unifi()
         self._lock = threading.Lock()
         self._smart_transport_cache = {}
         self._stop = threading.Event()
@@ -2407,7 +2407,7 @@ class HostExtensionCollector(object):
             try:
                 payload = self.unifi_collector.collect()
             except Exception:
-                payload = not_collected_unifi(self.unifi_collector.config.profile_id)
+                payload = not_collected_unifi(getattr(self.unifi_collector.config, "profile_hint", getattr(self.unifi_collector.config, "profile_id", "auto")))
                 payload["transport"]["status"] = "unavailable"
                 payload["error"] = _error("collector_failure", "UniFi observation is unavailable", "unifi", True)
             error = payload.get("error") if isinstance(payload, dict) else None

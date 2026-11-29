@@ -54,10 +54,15 @@ configured in component diagnostics; they are not collection errors. Optional
 Hermes/Lucky/EasyTier/UniFi failures remain scoped to their domain and do not
 rename, deauthenticate, or take the host Device v2 Client offline.
 
-For UniFi, profile, target, credential file, strict `known_hosts`, optional API
-key file, and TLS pin are bounded fields. A profile selects only fixed sources;
-runtime verified Catalog identity controls static capability. No field can add
-a remote command, arbitrary path, or arbitrary controller URL.
+For UniFi, `profile` is an optional bounded hint; omission means `auto`, and
+legacy values plus safe future model slugs use the same fixed generic
+collector. The hint does not establish identity or select a file/command.
+Gateway target selection requires unique runtime API evidence; verified Catalog
+identity alone controls static capability. Target, credential file, strict
+`known_hosts`, optional API-key file, and TLS pin remain bounded. No field can
+add a remote command, arbitrary path, or arbitrary controller URL. Upgrade
+the Server before the Client: older Servers accept only the two legacy hints
+and can reject the new Client's nullable CPU-temperature observation.
 
 ## Preflight checklist
 

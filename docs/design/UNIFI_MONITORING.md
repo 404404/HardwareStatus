@@ -1,6 +1,7 @@
 # UniFi monitoring design
 
-UniFi is a profile-driven, read-only remote-observation domain. It is neither a
+UniFi is a generic, read-only remote-observation domain with optional
+runtime-identity adapters. It is neither a
 controller manager, device-discovery service, inventory database, remote shell,
 nor configuration channel.
 
@@ -13,11 +14,26 @@ fixed symbolic sources → bounded SSH/API observations → runtime identity
 ## Authority and ownership
 
 The vendored deterministic bundle in `clients/unifi_catalog/` is the sole
-authority for maintained static hardware facts. A collection profile selects
-fixed sources; it is not hardware identity. API/SSH identity must resolve
+authority for maintained static hardware facts. A configured hint selects no
+source or hardware identity. API runtime identity must resolve
 through a verified Catalog alias before static ports, connector type, PoE,
 storage, power, or processor data is projected. Unknown/candidate identity
 retains runtime observations but receives no inferred static facts.
+
+The configured `profile` is only a bounded hint: omitted means `auto`, and
+legacy `udw`/`ucg-max` plus safe future slugs such as `udm-se` all load the same
+fixed generic strategy. The hint is never used as a file path, module name,
+remote command, target score, or static capability source. Runtime API gateway
+selection requires an explicit gateway role or verified Catalog gateway
+alias; explicitly offline records are excluded, one live candidate is
+required. If several candidates are live, one exact match to the configured
+SSH/API IP may bind the target; otherwise the result remains ambiguous, or an
+`api_target_identity_mismatch` when all candidate IPs are observed and none
+match. Device names and configured hints cannot select a target. DNS names are
+not resolved for fuzzy identity matching. Optional model adapters are selected
+from an internal canonical-SKU registry after Catalog resolution. Only UDW and UCG Max currently
+have adapters. Without API identity, generic SSH collection remains available
+and model-specific observations/static capabilities remain unknown.
 
 Physical port ownership uses `(device_id, port_idx)`. Runtime port records,
 static rows, WAN data, uplinks, fan readings, storage, and power remain attached
@@ -84,3 +100,14 @@ Sources are code-side symbolic IDs. Transport uses fixed argv, bounded output,
 timeouts, strict known-host verification, protected file-backed credentials,
 and API TLS pinning. No remote command, arbitrary path, raw response, private
 configuration, or credential reaches persistence or the UI.
+
+Compatibility: the Device v2 field remains named `profile`, but describes the
+configured hint. Upgrade the Server before the Client: older Servers validate
+only the former `udw`/`ucg-max` values and may reject null CPU temperature even
+though the schema permits it. The new Client emits `auto` when the hint is
+omitted and treats unsupported CPU-temperature collection as unavailable.
+Existing Client hints remain accepted by the new Server. Rollback must restore
+matched old Server/Client images together with corresponding configuration
+and pre-upgrade state. No UDM SE-specific sensor or capability is inferred
+here; until the parallel field audit supplies evidence, `udm-se` uses generic
+collection only.
