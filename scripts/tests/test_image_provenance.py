@@ -90,13 +90,15 @@ class ImageProvenanceTests(unittest.TestCase):
             + port_records("fixture-promax", "USW-Pro-Max-24-PoE", 26)
         )
         udm_projection = {
-            "profile": "auto", "stale": False,
+            # This supplied source snapshot is older than UniFi's freshness
+            # threshold; report acceptance must not make archived telemetry fresh.
+            "profile": "auto", "stale": True,
             "transport": {"status": "available"},
             "api": {"status": "available", "telemetry": {
                 "identity": {"model": "UniFi Dream Machine PRO SE"},
                 "ports": udm_ports,
             }},
-            "rps": {"devices": [{
+            "rps": {"stale": True, "devices": [{
                 "device_id": "fixture-rps", "total_output_power_w": 126,
                 "ports": [
                     {"index": 3, "measured_power_w": 24,

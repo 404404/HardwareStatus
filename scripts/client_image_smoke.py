@@ -360,8 +360,12 @@ def _verify_unifi_fixture_projection(unifi, scenario):
             "not_observed", "partial",
         } else "other"
 
+    # The supplied UDM SE snapshot is historical (older than UniFi's 180s
+    # freshness window); its fresh Device v2 report must retain the data while
+    # keeping the UniFi domain stale. The generated RC3 fixture is current.
+    expected_stale = scenario == "udm-se"
     if (transport.get("status") != "available"
-            or unifi.get("stale") is not False or api.get("status") != "available"
+            or unifi.get("stale") is not expected_stale or api.get("status") != "available"
             or len(rps_devices) != 1 or rps_port_counts != [6]):
         raise SmokeFailure(
             "Server UniFi fixture completeness mismatch: transport="
@@ -388,8 +392,9 @@ def _verify_unifi_fixture_projection(unifi, scenario):
     if (unifi.get("profile") != "auto"
             or telemetry.get("identity", {}).get("model") != "UniFi Dream Machine PRO SE"
             or rps_device.get("total_output_power_w") != 126
+            or rps.get("stale") is not True
             or "power_source" in rps_device):
-        raise SmokeFailure("Server changed the UDM SE runtime identity or same-snapshot RPS sum")
+        raise SmokeFailure("Server changed UDM SE identity, source freshness, or same-snapshot RPS sum")
     by_sku = {}
     keys = set()
     for port in ports:
