@@ -569,7 +569,7 @@ def _populate_client_secret_volume(image, client_secrets, volume_name):
     ], timeout=30)
 
 
-def _wait_for_rc3_accepted_report(server_name, client_name, device_id):
+def _wait_for_rc3_accepted_report(server_name, client_name, device_id, previous_received_at):
     deadline = time.monotonic() + 150
     while time.monotonic() < deadline:
         state = _container_state(client_name)
@@ -585,6 +585,8 @@ def _wait_for_rc3_accepted_report(server_name, client_name, device_id):
             for device in devices:
                 if not isinstance(device, dict) or device.get("device_id") != device_id:
                     continue
+                if not _is_new_report(device, previous_received_at):
+                    break
                 build = device.get("client_build")
                 unifi = device.get("unifi")
                 mismatch = _rc3_report_contract_mismatch(device)
@@ -596,6 +598,11 @@ def _wait_for_rc3_accepted_report(server_name, client_name, device_id):
                 return device
         time.sleep(2)
     raise SmokeFailure("3.0 Server did not accept an actual RC3 Client report")
+
+
+def _is_new_report(device, previous_received_at):
+    received_at = device.get("received_at") if isinstance(device, dict) else None
+    return isinstance(received_at, str) and bool(received_at) and received_at != previous_received_at
 
 
 def _rc3_report_contract_mismatch(device):
@@ -624,7 +631,7 @@ def _rc3_report_contract_mismatch(device):
 
 def _run_rc3_client_compatibility_smoke(
     image, network_name, client_name, device_id, secret_volume_name,
-    proxy_ca_path, server_name,
+    proxy_ca_path, server_name, previous_received_at,
 ):
     state = _container_state(client_name)
     if state["running"]:
@@ -637,6 +644,9 @@ def _run_rc3_client_compatibility_smoke(
         raise SmokeFailure("pinned RC3 Client no longer uses the qualified Python 3.8 runtime")
 
     legacy_id = "hardwarestatus-smoke-rc3-client-" + secrets.token_hex(5)
+    # Device v2 stats are projected by Device ID; wait beyond second-resolution
+    # timestamps so the old 3.0 report cannot satisfy the RC3 compatibility gate.
+    time.sleep(2)
     config_path = proxy_ca_path.parent / "rc3-client-config.json"
     _write_json(config_path, {
         "schema_version": 1,
@@ -702,7 +712,9 @@ def _run_rc3_client_compatibility_smoke(
             "--env", "HERMES_EXPORT_ENABLED=false",
             image,
         ], timeout=30)
-        device = _wait_for_rc3_accepted_report(server_name, legacy_id, device_id)
+        device = _wait_for_rc3_accepted_report(
+            server_name, legacy_id, device_id, previous_received_at
+        )
         print("RC3_CLIENT_PYTHON=" + python_version)
         print("RC3_CLIENT_TO_3_0_SERVER=PASS")
         print("RC3_CLIENT_REPORT_RECEIVED_AT=" + str(device.get("received_at")))
@@ -896,6 +908,7 @@ def run_smoke(arguments):
             _run_rc3_client_compatibility_smoke(
                 arguments.rc3_client_image, network_name, client_name, device_id,
                 secret_volume_name, certificate, server_name,
+                fixture_device.get("received_at"),
             )
             _run(["docker", "exec", server_name, "test", "-s", "/app/data/stats.json"])
             _run(["docker", "exec", server_name, "test", "-s", "/app/data/device-state-v2.json"])

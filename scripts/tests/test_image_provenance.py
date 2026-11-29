@@ -144,6 +144,12 @@ class ImageProvenanceTests(unittest.TestCase):
         self.assertIn("profile_value=other", mismatch)
         self.assertNotIn(secret, mismatch)
 
+    def test_rc3_smoke_waits_for_new_received_at_not_cached_device_projection(self):
+        previous = "2026-11-29T16:01:00Z"
+        self.assertFalse(SMOKE._is_new_report({"received_at": previous}, previous))
+        self.assertFalse(SMOKE._is_new_report({"received_at": None}, previous))
+        self.assertTrue(SMOKE._is_new_report({"received_at": "2026-11-29T16:01:03Z"}, previous))
+
     def test_publisher_preserves_component_metadata(self):
         workflow = (
             pathlib.Path(__file__).resolve().parents[2]
