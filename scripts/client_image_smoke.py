@@ -899,7 +899,7 @@ def run_smoke(arguments):
                 ROOT / "clients" / "unifi_fixtures", server_name, arguments,
                 scenario="ucg-max",
             )
-            _run_unifi_fixture_in_client_image(
+            fixture_device = _run_unifi_fixture_in_client_image(
                 arguments.client_image, network_name, client_name, device_id,
                 fixture_device.get("received_at"), secret_volume_name, client_env,
                 ROOT / "reports" / "udm-se-discovery" / "sanitized", server_name, arguments,
