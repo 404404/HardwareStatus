@@ -1439,7 +1439,7 @@ function unifiStorageUsage(capability){
 
 function unifiStorageRows(unifi){
   const storage = safeObject(unifi?.storage);
-  const labels = {nvme: 'NVMe', sata_ssd: 'SATA SSD', tf: 'TF'};
+  const labels = {emmc: 'eMMC', ssd: 'SSD', hdd: 'HDD', nvme: 'NVMe', sata_ssd: 'SATA SSD', tf: 'TF'};
   return Object.entries(labels).filter(([key]) => {
     if(!Object.prototype.hasOwnProperty.call(storage, key)) return false;
     const capability = safeObject(storage[key]);
@@ -1464,7 +1464,7 @@ function unifiStorageRows(unifi){
 
 function unifiStorageMarkup(unifi){
   const storage = safeObject(unifi?.storage);
-  const labels = {nvme: 'NVMe', sata_ssd: 'SATA SSD', tf: 'TF'};
+  const labels = {emmc: 'eMMC', ssd: 'SSD', hdd: 'HDD', nvme: 'NVMe', sata_ssd: 'SATA SSD', tf: 'TF'};
   const entries = Object.entries(labels).filter(([key]) => {
     if(!Object.prototype.hasOwnProperty.call(storage, key)) return false;
     const capability = safeObject(storage[key]);

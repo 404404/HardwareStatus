@@ -9,8 +9,8 @@ from pathlib import Path
 
 CATALOG_SCHEMA_VERSION = 2
 SUPPORTED_CATALOG_SCHEMA_VERSIONS = frozenset({1, CATALOG_SCHEMA_VERSION})
-CATALOG_SOURCE_REVISION = "3e090d8a18f11a76085914bd8fa44f1c4a9b039b"
-CATALOG_BUNDLE_SHA256 = "ba59930b18e88df78bef35cc51ee2ba897169fb8cdcae20465aa69878c6664fa"
+CATALOG_SOURCE_REVISION = "3d05efff7b20affe33545b12cdb939acc7846275"
+CATALOG_BUNDLE_SHA256 = "961dc85df5c58c91650e8a6785b373147ad33c6c6cc79f1959ca7b027aa842ef"
 CATALOG_BUNDLE_PATH = Path(__file__).with_name("unifi_catalog") / "catalog.json"
 CATALOG_PROVENANCE_PATH = CATALOG_BUNDLE_PATH.with_name("catalog-provenance.json")
 # Compatibility name only; this is a bundle path, not a model-table directory.
@@ -26,7 +26,7 @@ INPUT_METHODS = {"ac_mains", "ac_adapter", "dc_adapter", "usb_c", "poe"}
 SELECTION_MODES = {"fixed", "auto_detected", "controller_manual"}
 CONNECTORS = {"rj45", "sfp", "sfp_plus", "sfp28", "qsfp28", "other"}
 PORT_ROLES = {"lan", "wan", "downstream", "uplink", "data_in", "poe_passthrough"}
-STORAGE_TYPES = {"emmc", "ssd", "sata_ssd", "nvme", "microsd", "tf", "other"}
+STORAGE_TYPES = {"emmc", "ssd", "sata_ssd", "hdd", "nvme", "microsd", "tf", "other"}
 STORAGE_KINDS = {"fixed_device", "user_slot", "removable_media"}
 PRESENCE_STATES = {"present", "not_populated", "unknown"}
 SHA256_LINE = re.compile(r"^(?P<digest>[0-9a-f]{64})  catalog[.]json$")

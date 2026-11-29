@@ -7,6 +7,10 @@ Client 在主机边界采集经过显式授权的观测；Go Server 严格校验
 唯一的 `/json/stats.json` 投影；浏览器从该投影展示主机、硬件、Docker、Hermes、
 Lucky、EasyTier、UniFi 与组件诊断。
 
+> **3.0 集成状态**：当前 3.0 开发线集成通用 UniFi 网关采集策略、Catalog V2
+> UDM SE 能力以及 HDD bay 的静态能力/运行时安装状态分离。3.0 仍是待审查候选，
+> 尚未发布；部署只使用经 CI 和人工审批确认的不可变 digest。
+
 > **命名兼容性**：新部署统一使用 `hardwarestatus-server` /
 > `hardwarestatus-client` 容器、`ghcr.io/404404/hardwarestatus-*` 镜像和
 > `HARDWARESTATUS_*` 配置前缀。既有 `HERMESSTATUS_*` Device v2 输入、
@@ -90,6 +94,7 @@ devices: [/dev/sda:/dev/sda:r]
 - [架构](docs/zh-CN/ARCHITECTURE.md) · [配置](docs/zh-CN/CONFIGURATION.md) · [部署](docs/zh-CN/DEPLOYMENT.md)
 - [安全](docs/zh-CN/SECURITY.md) · [运维](docs/zh-CN/OPERATIONS.md) · [开发](docs/zh-CN/DEVELOPMENT.md)
 - [命名兼容与迁移](docs/zh-CN/RENAME_COMPATIBILITY.md)
+- [HardwareStatus 3.0 集成与兼容性](docs/zh-CN/HARDWARESTATUS_3.0.md)
 - [Device v2 配置](docs/zh-CN/DEVICE_CONFIGURATION.md) · [统一 Client 配置](docs/UNIFIED_CLIENT_CONFIG.md)
 - [EasyTier](docs/zh-CN/EASYTIER_MONITORING.md) · [硬件](docs/zh-CN/HARDWARE_MONITORING.md) · [UniFi](docs/zh-CN/UNIFI_MONITORING.md)
 

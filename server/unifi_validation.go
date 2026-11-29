@@ -1004,6 +1004,9 @@ func validateUniFiStorage(value UniFiStorageStats) error {
 		return err
 	}
 	for name, capability := range map[string]*UniFiStorageCapability{
+		"emmc":     value.EMMC,
+		"ssd":      value.SSD,
+		"hdd":      value.HDD,
 		"sata_ssd": value.SATA,
 		"tf":       value.TF,
 	} {
@@ -1352,7 +1355,15 @@ func SanitizeUniFiStats(input UniFiStats) UniFiStats {
 		result.PowerSupplies[index].ID = SanitizeText(result.PowerSupplies[index].ID)
 		result.PowerSupplies[index].Error = sanitizeExtensionError(result.PowerSupplies[index].Error)
 	}
-	for _, capability := range []*UniFiStorageCapability{&result.Storage.NVMe, result.Storage.SATA, result.Storage.TF} {
+	result.Storage.EMMC = cloneUniFiStorageCapability(input.Storage.EMMC)
+	result.Storage.SSD = cloneUniFiStorageCapability(input.Storage.SSD)
+	result.Storage.HDD = cloneUniFiStorageCapability(input.Storage.HDD)
+	result.Storage.SATA = cloneUniFiStorageCapability(input.Storage.SATA)
+	result.Storage.TF = cloneUniFiStorageCapability(input.Storage.TF)
+	for _, capability := range []*UniFiStorageCapability{
+		&result.Storage.NVMe, result.Storage.EMMC, result.Storage.SSD, result.Storage.HDD,
+		result.Storage.SATA, result.Storage.TF,
+	} {
 		if capability == nil {
 			continue
 		}
@@ -1374,6 +1385,14 @@ func SanitizeUniFiStats(input UniFiStats) UniFiStats {
 	sort.SliceStable(result.PowerSupplies, func(i, j int) bool { return result.PowerSupplies[i].ID < result.PowerSupplies[j].ID })
 	sort.SliceStable(result.Diagnostics.Ignored, func(i, j int) bool { return result.Diagnostics.Ignored[i].ID < result.Diagnostics.Ignored[j].ID })
 	return result
+}
+
+func cloneUniFiStorageCapability(input *UniFiStorageCapability) *UniFiStorageCapability {
+	if input == nil {
+		return nil
+	}
+	result := *input
+	return &result
 }
 
 func sanitizeUniFiRPSStats(input *UniFiRPSStats) *UniFiRPSStats {

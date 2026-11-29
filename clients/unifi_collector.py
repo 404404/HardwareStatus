@@ -21,6 +21,9 @@ def not_configured_unifi():
         "api": api_disabled(),
         "system": None, "fans": [], "power_supplies": [],
         "storage": {
+            "emmc": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
+            "ssd": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
+            "hdd": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
             "nvme": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
             "sata_ssd": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
             "tf": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},

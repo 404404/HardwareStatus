@@ -192,7 +192,7 @@ async function run(){
     poe: {supported: true, total_max_power_w: 420, port_max_power_w: {1: 15.4, 2: 15.4, 3: 15.4, 4: 15.4, 5: 30, 6: 30, 7: 30, 8: 30, 9: 60, 10: 60, 11: 60, 12: 60}},
     storage: {
       nvme: {supported: 'unsupported', present: 'not_present', observed: false, capacity_bytes: null},
-      sata_ssd: {supported: 'supported', present: 'present', observed: false, capacity_bytes: 128000000000},
+      ssd: {supported: 'supported', present: 'present', observed: false, capacity_bytes: 128000000000},
       tf: {supported: 'supported', present: 'not_present', observed: false, capacity_bytes: null}
     },
     diagnostics: {collection_status: 'available', ignored_observations: [{id: 'fan3', reason: 'profile_not_populated'}]}
@@ -237,17 +237,30 @@ async function run(){
   assert.match(app.unifiPowerRows(udwUniFi), /unifi-power-inline/);
   assert.match(app.unifiPowerRows(udwUniFi), /usage-bar/);
   const udwStorageRows = app.unifiStorageRows(udwUniFi).map(row => row.join(' ')).join(' ');
-  assert.match(udwStorageRows, /SATA SSD/);
+  assert.match(udwStorageRows, /SSD/);
   assert.match(udwStorageRows, /128 GB/);
   assert.match(udwStorageRows, /TF/);
   assert.match(udwStorageRows, /未安装/);
   assert.doesNotMatch(udwStorageRows, /NVMe/);
+  const udmStorageMarkup = app.unifiStorageMarkup({...udwUniFi, storage: {
+    emmc: {supported: 'supported', present: 'present', observed: false, capacity_bytes: 16000000000},
+    ssd: {supported: 'supported', present: 'present', observed: false, capacity_bytes: 128000000000},
+    hdd: {supported: 'supported', present: 'unknown', observed: false, capacity_bytes: null},
+    nvme: {supported: 'unsupported', present: 'not_present', observed: false, capacity_bytes: null},
+    sata_ssd: {supported: 'unsupported', present: 'not_present', observed: false, capacity_bytes: null},
+    tf: {supported: 'unsupported', present: 'not_present', observed: false, capacity_bytes: null}
+  }});
+  assert.match(udmStorageMarkup, /eMMC/);
+  assert.match(udmStorageMarkup, /SSD/);
+  assert.match(udmStorageMarkup, /HDD/);
+  assert.match(udmStorageMarkup, /未知/);
+  assert.doesNotMatch(udmStorageMarkup, /NVMe|SATA SSD|TF/);
   const ucgStorageRows = app.unifiStorageRows(ucgMaxUniFi).map(row => row.join(' ')).join(' ');
   assert.match(ucgStorageRows, /NVMe/);
   assert.doesNotMatch(ucgStorageRows, /SATA SSD|TF/);
   const storageWithUsage = {...udwUniFi, storage: {
     ...udwUniFi.storage,
-    sata_ssd: {...udwUniFi.storage.sata_ssd, filesystem_total_bytes: 110000000000, used_bytes: 64000000000, usage_percent: 50}
+    ssd: {...udwUniFi.storage.ssd, filesystem_total_bytes: 110000000000, used_bytes: 64000000000, usage_percent: 50}
   }};
   const storageMarkup = app.unifiStorageMarkup(storageWithUsage);
   assert.match(storageMarkup, /unifi-storage-table/);
@@ -256,7 +269,7 @@ async function run(){
   assert.match(storageMarkup, /50%/);
   const storageWithoutFilesystemTotal = app.unifiStorageMarkup({...udwUniFi, storage: {
     ...udwUniFi.storage,
-    sata_ssd: {...udwUniFi.storage.sata_ssd, used_bytes: 64000000000, usage_percent: 50}
+    ssd: {...udwUniFi.storage.ssd, used_bytes: 64000000000, usage_percent: 50}
   }});
   assert.match(storageWithoutFilesystemTotal, /未采集/);
   assert.doesNotMatch(storageWithoutFilesystemTotal, /64\.0 GB \/ 128 GB/);

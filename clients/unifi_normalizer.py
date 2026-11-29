@@ -327,6 +327,9 @@ def _power(hardware_cache=None, model=None):
 
 def _storage(hardware_cache=None, model=None, filesystem=None):
     result = {
+        "emmc": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
+        "ssd": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
+        "hdd": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
         "nvme": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
         "sata_ssd": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
         "tf": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
@@ -338,7 +341,7 @@ def _storage(hardware_cache=None, model=None, filesystem=None):
             for capability in result.values():
                 capability["supported"] = "unsupported"
                 capability["present"] = "not_present"
-        aliases = {"nvme": "nvme", "ssd": "sata_ssd", "sata_ssd": "sata_ssd", "microsd": "tf", "tf": "tf"}
+        aliases = {"emmc": "emmc", "ssd": "ssd", "hdd": "hdd", "nvme": "nvme", "sata_ssd": "sata_ssd", "microsd": "tf", "tf": "tf"}
         for capability in items:
             name = aliases.get(capability.get("type"))
             if name is None:
@@ -365,10 +368,21 @@ def _storage(hardware_cache=None, model=None, filesystem=None):
             item = dict(record)
             item["category"] = "tf"
             records.append(item)
-    aliases = {"sata_ssd": {"sata_ssd", "sata", "ssd"}, "tf": {"tf", "sd", "mmc", "tf_card"}, "nvme": {"nvme"}}
+    aliases = {
+        "ssd": {"ssd"},
+        "sata_ssd": {"sata_ssd", "sata"},
+        "tf": {"tf", "sd", "mmc", "tf_card"},
+        "nvme": {"nvme"},
+    }
     for record in records:
         category = str(record.get("category", record.get("type", record.get("id", "")))).lower().replace("-", "_")
         name = next((key for key, values in aliases.items() if category in values or any(value in category for value in values)), None)
+        if name == "sata_ssd" and result["sata_ssd"].get("supported") != "supported" and result["ssd"].get("supported") == "supported":
+            # Older fixed-source records call the UDW's Catalog `ssd` device
+            # a SATA SSD. Preserve that observation without changing the
+            # Catalog's generic SSD media type or labeling UDM-SE storage as
+            # SATA when the Catalog does not claim that interface.
+            name = "ssd"
         if name is None or name not in result:
             continue
         item = result[name]
@@ -397,6 +411,8 @@ def _storage(hardware_cache=None, model=None, filesystem=None):
             item["observed"] = True
     if isinstance(filesystem, dict) and filesystem.get("status") == "available":
         item = result.get("sata_ssd")
+        if item is None or item.get("supported") != "supported":
+            item = result.get("ssd")
         if item is not None and item.get("supported") == "supported" and filesystem.get("mountpoint") == "/ssd1":
             filesystem_total_observed = False
             for output in ("filesystem_total_bytes", "used_bytes", "available_bytes", "usage_percent"):

@@ -4,8 +4,9 @@
 
 These documents describe the current `2.0` main branch after the 2.7 release
 and the first collection-diagnostics work merged in PR #37. They describe
-current source behavior; they do not announce a new stable release or replace
-candidate provenance requirements.
+current source behavior. PR #40 carries proposed HardwareStatus 3.0 work; it is
+not merged or released by this documentation change. Nothing here replaces
+candidate provenance or protected publication requirements.
 
 The canonical product, new deployment resources, and future GHCR packages are
 HardwareStatus. Compatibility interfaces remain available during migration;
@@ -21,6 +22,7 @@ see [Rename compatibility](RENAME_COMPATIBILITY.md) and the root [README](../REA
 | [Operations](OPERATIONS.md) | Freshness, diagnostics, backup/recovery, and troubleshooting. |
 | [Development](DEVELOPMENT.md) | Checks, documentation expectations, and PR workflow. |
 | [Rename compatibility](RENAME_COMPATIBILITY.md) | Canonical names, retained aliases, and safe single-writer migration. |
+| [HardwareStatus 3.0 integration](HARDWARESTATUS_3.0.md) | Generic UniFi gateway behavior, UDM SE evidence, storage semantics, and compatibility limits for the proposed candidate. |
 | [2.8 Candidate publication](CANDIDATE_PUBLICATION_2_8.md) | Exact-SHA source trust, CI gates, immutable images, and protected approval. |
 | [EasyTier design](design/EASYTIER_MONITORING.md) | Read-only collection, aggregate/display bounds, and uncertainty. |
 | [Hardware design](design/HARDWARE_MONITORING.md) | SMART, filesystems, resource diagnostics, and safe fallbacks. |

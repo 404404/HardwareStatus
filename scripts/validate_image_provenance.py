@@ -20,8 +20,8 @@ REQUIRED_LABELS = (
 )
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 CATALOG_SHA_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-PRODUCT_VERSION_PATTERN = re.compile(r"^2\.[0-9]+$")
-CANDIDATE_TAG_PATTERN = re.compile(r"^(?P<version>2\.[0-9]+)-(?P<revision>[0-9a-f]{12})$")
+PRODUCT_VERSION_PATTERN = re.compile(r"^(?:2|3)\.[0-9]+$")
+CANDIDATE_TAG_PATTERN = re.compile(r"^(?P<version>(?:2|3)\.[0-9]+)-(?P<revision>[0-9a-f]{12})$")
 COMPONENT_LABEL = "io.hardwarestatus.component"
 LEGACY_COMPONENT_LABEL = "io.hermesstatus.component"
 LEGACY_IDENTITY_LABEL_PREFIX = "io.hermesstatus."
@@ -60,7 +60,7 @@ def validate_created(value: str) -> None:
 
 def validate_candidate_tag(candidate_tag: str, product_version: str, revision: str) -> None:
     if not PRODUCT_VERSION_PATTERN.fullmatch(product_version):
-        raise ValidationError("product version must use the formal 2.x release line")
+        raise ValidationError("product version must use a supported formal 2.x or 3.x release line")
     match = CANDIDATE_TAG_PATTERN.fullmatch(candidate_tag)
     if match is None:
         raise ValidationError("candidate tag must use a formal release line followed by a 12-character lowercase Git SHA")

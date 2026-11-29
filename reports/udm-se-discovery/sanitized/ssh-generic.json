@@ -1,0 +1,39 @@
+{
+  "fixture_kind": "live_ssh_generic_collection",
+  "captured_at_utc": "2026-11-29T13:29:54Z",
+  "transport": {
+    "ssh_authenticated": true,
+    "auth_method": "keyboard-interactive",
+    "strict_host_key_match": true,
+    "remote_mutation": "NONE"
+  },
+  "identity": {
+    "os_release": "Debian GNU/Linux 13 (trixie)",
+    "kernel_release": "4.19.152-ui-alpine",
+    "architecture": "aarch64",
+    "cpuinfo_architecture": 8,
+    "ubnt_device_info_model": "UniFi Dream Machine SE",
+    "device_tree_model": "Annapurna Labs Alpine V2 UBNT"
+  },
+  "generic_sources": {
+    "cpu_temperature": {"source":"/sbin/ubnt-systool cputemp","raw":"48.2","unit":"degrees_celsius_inferred_from_tool_semantics"},
+    "ubnt_cpuload": {"source":"/sbin/ubnt-systool cpuload","raw":"7.3","semantic":"not equivalent to /proc/stat CPU utilization"},
+    "proc_stat_cpu": {"source":"/proc/stat aggregate cpu line","raw":"cpu  1046057 432 603512 9208521 16657 0 61057 0 0 0"},
+    "meminfo": {
+      "source":"/proc/meminfo",
+      "unit":"kB",
+      "raw_lines":[
+        "MemTotal:        4040816 kB",
+        "MemFree:          262556 kB",
+        "MemAvailable:    1949300 kB",
+        "Buffers:          412360 kB",
+        "Cached:          1499408 kB",
+        "SwapTotal:       7340028 kB",
+        "SwapFree:        7301884 kB"
+      ]
+    },
+    "uptime_raw":"27920.82 94491.35",
+    "loadavg_raw":"3.13 2.19 1.96 1/829 830448"
+  },
+  "collection_scope":"One fixed read-only SSH session; sensitive identifiers and authentication material excluded."
+}

@@ -2,6 +2,7 @@ import copy
 import importlib.util
 import pathlib
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = pathlib.Path(__file__).parents[1] / "validate_image_provenance.py"
@@ -9,12 +10,17 @@ SPEC = importlib.util.spec_from_file_location("validate_image_provenance", SCRIP
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
+SMOKE_SCRIPT = pathlib.Path(__file__).parents[1] / "client_image_smoke.py"
+SMOKE_SPEC = importlib.util.spec_from_file_location("client_image_smoke", SMOKE_SCRIPT)
+SMOKE = importlib.util.module_from_spec(SMOKE_SPEC)
+SMOKE_SPEC.loader.exec_module(SMOKE)
+
 
 REVISION = "a" * 40
 CREATED = "2026-07-21T00:00:00Z"
 SOURCE = "https://github.com/404404/HardwareStatus"
-PRODUCT_VERSION = "2.8"
-CANDIDATE_TAG = "2.8-" + REVISION[:12]
+PRODUCT_VERSION = "3.0"
+CANDIDATE_TAG = "3.0-" + REVISION[:12]
 
 
 def valid_inspect():
@@ -81,13 +87,56 @@ class ImageProvenanceTests(unittest.TestCase):
         workflow = (
             pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
         ).read_text(encoding="utf-8")
-        self.assertIn('echo "candidate_tag=2.8-${GITHUB_SHA::12}"', workflow)
-        self.assertIn('echo "product_version=2.8"', workflow)
+        self.assertIn('echo "candidate_tag=3.0-${GITHUB_SHA::12}"', workflow)
+        self.assertIn('echo "product_version=3.0"', workflow)
         self.assertIn("VERSION=${{ steps.provenance.outputs.product_version }}", workflow)
         self.assertIn("hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }}", workflow)
         self.assertIn("hardwarestatus-client:${{ steps.provenance.outputs.candidate_tag }}", workflow)
         self.assertIn("CATALOG_SCHEMA_VERSION=${{ needs.catalog.outputs.schema_version }}", workflow)
         self.assertIn("--require-server-catalog-provenance", workflow)
+
+    def test_3_0_candidate_tag_uses_formal_version_and_full_source_prefix(self):
+        MODULE.validate_candidate_tag("3.0-" + REVISION[:12], "3.0", REVISION)
+        with self.assertRaises(MODULE.ValidationError):
+            MODULE.validate_candidate_tag("3.0-" + "b" * 12, "3.0", REVISION)
+
+    def test_rc3_client_smoke_requires_exact_immutable_image_identity(self):
+        inspect_data = {
+            "Id": "sha256:" + "c" * 64,
+            "Os": "linux",
+            "Architecture": "amd64",
+            "Config": {
+                "Entrypoint": ["/app/entrypoint.sh"],
+                "Labels": {
+                    "org.opencontainers.image.version": "2.8",
+                    "org.opencontainers.image.revision": "2060edf3963002236a6cc333b8f856ffffbae37c",
+                    "io.hardwarestatus.component": "client",
+                    "io.hardwarestatus.unifi.catalog.revision": "3e090d8a18f11a76085914bd8fa44f1c4a9b039b",
+                    "io.hardwarestatus.unifi.catalog.schema_version": "2",
+                    "io.hardwarestatus.unifi.catalog.sha256": "ba59930b18e88df78bef35cc51ee2ba897169fb8cdcae20465aa69878c6664fa",
+                },
+            },
+        }
+        with patch.object(SMOKE, "_inspect_image", return_value=inspect_data):
+            self.assertIs(SMOKE._check_rc3_client_image("pinned-rc3"), inspect_data)
+        inspect_data["Config"]["Labels"]["org.opencontainers.image.revision"] = "d" * 40
+        with patch.object(SMOKE, "_inspect_image", return_value=inspect_data):
+            with self.assertRaises(SMOKE.SmokeFailure):
+                SMOKE._check_rc3_client_image("wrong-rc3")
+
+    def test_ci_image_smoke_pins_rc3_and_checks_readonly_persistence(self):
+        workflow = (
+            pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+        ).read_text(encoding="utf-8")
+        digest = "ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd"
+        self.assertIn("RC3_CLIENT_IMAGE: " + digest, workflow)
+        self.assertIn("--rc3-client-image \"" + digest + "\"", workflow)
+        smoke = SMOKE_SCRIPT.read_text(encoding="utf-8")
+        for argument in (
+            "--read-only", "/app/data:size=32m", "--stats=/app/data/stats.json",
+            "--state=/app/data/device-state-v2.json", "RC3_CLIENT_TO_3_0_SERVER=PASS",
+        ):
+            self.assertIn(argument, smoke)
 
     def test_server_dockerfile_copies_multi_device_contract_package(self):
         dockerfile = (
@@ -160,7 +209,7 @@ class ImageProvenanceTests(unittest.TestCase):
         ])
         MODULE.validate_catalog_provenance(config, revision=revision, schema_version=2, sha256=digest)
 
-    def test_2_8_rejects_legacy_image_identity_but_2_7_compat_remains(self):
+    def test_3_0_rejects_legacy_image_identity_but_2_7_compat_remains(self):
         payload = valid_inspect()
         payload["Config"]["Labels"]["io.hermesstatus.component"] = "server"
         with self.assertRaisesRegex(MODULE.ValidationError, "legacy HermesStatus"):
@@ -192,8 +241,8 @@ class ImageProvenanceTests(unittest.TestCase):
         with self.assertRaises(MODULE.ValidationError):
             MODULE.validate_candidate_tag("2.5-bbbbbbbbbbbb", PRODUCT_VERSION, REVISION)
 
-    def test_2_6_candidate_tag_is_supported(self) -> None:
-        MODULE.validate_candidate_tag("2.6-" + REVISION[:12], "2.6", REVISION)
+    def test_2_8_candidate_tag_is_supported(self) -> None:
+        MODULE.validate_candidate_tag("2.8-" + REVISION[:12], "2.8", REVISION)
 
     def test_oci_version_rejects_candidate_tag(self):
         payload = valid_inspect()
@@ -220,7 +269,7 @@ class ImageProvenanceTests(unittest.TestCase):
 
     def test_server_runtime_values_must_use_formal_product_version(self):
         values = MODULE.parse_server_version(
-            "hardwarestatus-server 2.8 commit=" + REVISION + " built=" + CREATED + "\n"
+            "hardwarestatus-server 3.0 commit=" + REVISION + " built=" + CREATED + "\n"
         )
         MODULE.validate_server_runtime_values(
             values, version=PRODUCT_VERSION, revision=REVISION, created=CREATED
@@ -232,7 +281,7 @@ class ImageProvenanceTests(unittest.TestCase):
             )
         with self.assertRaises(MODULE.ValidationError):
             MODULE.parse_server_version(
-                "serverstatus 2.8 commit=" + REVISION + " built=" + CREATED + "\n"
+                "serverstatus 3.0 commit=" + REVISION + " built=" + CREATED + "\n"
             )
 
     def test_component_role_mismatch_is_rejected(self):

@@ -1,0 +1,22 @@
+{
+  "fixture_kind": "live_integration_api_identity_inventory",
+  "captured_at_utc": "2026-11-29T13:09:59Z",
+  "source_endpoint": "/proxy/network/integration/v1/sites/{site_id}/devices",
+  "http_status": 200,
+  "count": 12,
+  "data": [
+    {"id":"device-ap-enterprise-iw-01","model":"U6 Enterprise IW","state":"OFFLINE","firmwareVersion":"6.8.2"},
+    {"id":"device-ap-u6-iw-01","model":"U6 IW","state":"ONLINE","firmwareVersion":"8.8.14"},
+    {"id":"device-switch-flex-01","model":"USW Flex","state":"ONLINE","firmwareVersion":"7.6.11"},
+    {"id":"device-ap-ac-mesh-01","model":"AC Mesh","state":"ONLINE","firmwareVersion":"6.8.2"},
+    {"id":"device-rps-01","model":"USP RPS","state":"ONLINE","firmwareVersion":"7.2.123"},
+    {"id":"device-switch-pro-hd-24-01","model":"USW Pro HD 24","state":"ONLINE","firmwareVersion":"7.6.11"},
+    {"id":"device-gateway-udm-se-01","model":"UniFi Dream Machine PRO SE","state":"ONLINE","firmwareVersion":"6.0.19"},
+    {"id":"device-ap-u6-iw-02","model":"U6 IW","state":"ONLINE","firmwareVersion":"8.8.14"},
+    {"id":"device-ap-u6-mesh-01","model":"U6 Mesh","state":"ONLINE","firmwareVersion":"8.8.14"},
+    {"id":"device-switch-pro-max-24-poe-01","model":"USW Pro Max 24 PoE","state":"ONLINE","firmwareVersion":"7.6.11"},
+    {"id":"device-ap-u6-iw-03","model":"U6 IW","state":"ONLINE","firmwareVersion":"8.8.14"},
+    {"id":"device-ap-enterprise-iw-02","model":"U6 Enterprise IW","state":"OFFLINE","firmwareVersion":"6.8.2"}
+  ],
+  "projection_note": "Only model/state/firmware and pseudonymous IDs are retained; raw id, name, IP and MAC fields are omitted. Offline devices retain their reported model identity."
+}

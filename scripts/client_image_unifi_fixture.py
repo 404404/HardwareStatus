@@ -26,6 +26,7 @@ from device_client_transport import DeviceHTTPSClient
 from device_client_config import load_client_selection
 from unifi_api import APIError, UniFiAPICollector
 from unifi_collector import UniFiDomainCollector
+from unifi_raw_collector import _sensor_fans, parse_core
 
 
 def _utc_now():
@@ -88,7 +89,7 @@ class _FixtureRawCollector:
     def collect(self):
         return copy.deepcopy(self.payload)
 
-    def diagnostics(self):
+    def diagnostics(self, expected_hwmon_name=None):
         return copy.deepcopy(self.payload.get("diagnostics", {}))
 
 
@@ -143,11 +144,22 @@ def collect_unifi_fixture(fixture_directory, *, total_power_override=None):
 
 
 def _send_fixture_report(fixture_directory):
-    from host_collector import collect_client_build
-
     unifi, collected_at = collect_unifi_fixture(fixture_directory)
     if unifi.get("stale") is not False or unifi.get("transport", {}).get("status") != "available":
         raise RuntimeError("fixture UniFi normalization did not produce a fresh observation")
+    _send_normalized_unifi_report(unifi)
+    print("UNIFI_FIXTURE_NORMALIZATION=PASS")
+    print("UNIFI_FIXTURE_REPORT=ACCEPTED")
+    print("UNIFI_RPS_OUTPUT_W=" + str(unifi["rps"]["devices"][0]["total_output_power_w"]))
+    print("UNIFI_PROMAX24_PORTS=" + str(sum(
+        1 for port in unifi["api"]["telemetry"]["ports"]
+        if port.get("device_id") == "fixture-promax24"
+    )))
+
+
+def _send_normalized_unifi_report(unifi):
+    from host_collector import collect_client_build
+
     extension = HostExtensionCollector(
         collect_build_metadata=False, unifi_collector=None,
         hardware_enabled=False, filesystem_enabled=False,
@@ -172,25 +184,176 @@ def _send_fixture_report(fixture_directory):
     response = DeviceHTTPSClient(selection.device_v2).send(envelope)
     if response.get("accepted") is not True:
         raise RuntimeError("isolated Server did not accept the normalized UniFi fixture report")
-    print("UNIFI_FIXTURE_NORMALIZATION=PASS")
-    print("UNIFI_FIXTURE_REPORT=ACCEPTED")
-    print("UNIFI_RPS_OUTPUT_W=" + str(unifi["rps"]["devices"][0]["total_output_power_w"]))
-    print("UNIFI_PROMAX24_PORTS=" + str(sum(
-        1 for port in unifi["api"]["telemetry"]["ports"]
-        if port.get("device_id") == "fixture-promax24"
-    )))
+
+
+def collect_udm_se_fixture(fixture_directory):
+    root = Path(fixture_directory)
+    inventory = _load_json(root / "site-inventory.json")
+    detail_fixture = _load_json(root / "integration-device-detail.json")
+    legacy_fixture = _load_json(root / "legacy-port-telemetry.json")
+    rps_fixture = _load_json(root / "rps-stat-device.json")
+    ssh = _load_json(root / "ssh-generic.json")
+    thermal = _load_json(root / "thermal-hwmon.json")
+
+    devices = [{
+        "id": item["id"], "model": item["model"], "state": item["state"],
+        # Sanitized stable references preserve only the exact peer-join
+        # relationship. They are not real MAC addresses.
+        "macAddress": item["id"],
+    } for item in inventory["data"]]
+    gateways = [item for item in devices
+                if item["model"] == "UniFi Dream Machine PRO SE" and item["state"] == "ONLINE"]
+    if len(gateways) != 1:
+        raise ValueError("sanitized UDM SE gateway identity is not unique")
+    target = gateways[0]
+    rps_device = next(item for item in devices if item["model"] == "USP RPS")
+    rps_ports = []
+    for source in rps_fixture["rps_port_table"]:
+        port = copy.deepcopy(source)
+        peer = port.get("peer")
+        if isinstance(peer, dict):
+            port["peer"] = {"mac": peer["device_ref"]}
+        rps_ports.append(port)
+    legacy = {"data": [{
+        "device_id": target["id"], "mac": target["macAddress"],
+        "model": legacy_fixture["model"], "port_table": legacy_fixture["port_table"],
+        "wan1": legacy_fixture["wan1"], "wan2": legacy_fixture["wan2"],
+        "last_wan_interfaces": legacy_fixture["last_wan_interfaces"],
+    }, {
+        "mac": rps_device["macAddress"], "model": "USPRPS",
+        "rps": {"rps_port_table": rps_ports},
+    }]}
+    site = {"id": "fixture-site", "internal_reference": "fixture-default", "name": "sanitized site"}
+    detail = {
+        "id": target["id"], "model": detail_fixture["model"],
+        "interfaces": detail_fixture["interfaces"],
+    }
+    payloads = {
+        "info": {"applicationVersion": "fixture"},
+        "sites": {"data": [{"id": site["id"], "internalReference": site["internal_reference"], "name": site["name"]}]},
+        "devices": {"data": devices}, "device_detail": detail,
+        "device_stats": {"cpuUtilizationPct": None, "memoryUtilizationPct": None},
+        "clients": {"data": []}, "networks": {"data": []},
+        "lags": {"data": []}, "legacy_stat_device": legacy,
+        "legacy_stat_health": {"data": []}, "legacy_stat_sysinfo": {"data": []},
+        "topology": {"data": []}, "port_anomalies": {"data": []},
+        "wan_official": {"data": []}, "wan_enriched": {"data": []},
+        "wan_load_balance": {"data": []}, "wan_load_balance_config": {"data": []},
+        "wan_slas": {"data": []},
+    }
+
+    def request(_config, path, _key):
+        if path.endswith("/info"):
+            return payloads["info"], 200
+        if path.endswith("/sites") and "/devices" not in path:
+            return payloads["sites"], 200
+        if path.endswith("/devices"):
+            return payloads["devices"], 200
+        if path.endswith("/statistics/latest"):
+            return payloads["device_stats"], 200
+        if path.endswith("/devices/" + target["id"]):
+            return detail, 200
+        for endpoint, suffix in (
+            ("legacy_stat_device", "/stat/device"),
+            ("legacy_stat_health", "/stat/health"),
+            ("legacy_stat_sysinfo", "/stat/sysinfo"),
+        ):
+            if path.endswith(suffix):
+                return payloads[endpoint], 200
+        suffix_map = {
+            "/clients": "clients", "/networks": "networks",
+            "/switching/lags": "lags", "/topology": "topology",
+            "/ports/port-anomalies": "port_anomalies", "/wans": "wan_official",
+            "/wan/enriched-configuration": "wan_enriched",
+            "/wan/load-balancing/status": "wan_load_balance",
+            "/wan/load-balancing/configuration": "wan_load_balance_config",
+            "/wan-slas": "wan_slas",
+        }
+        endpoint = next((name for suffix, name in suffix_map.items() if path.endswith(suffix)), None)
+        if endpoint is not None:
+            return payloads[endpoint], 200
+        raise AssertionError("unexpected sanitized UDM SE fixture route")
+
+    generic = ssh["generic_sources"]
+    core = "\n".join([
+        "__HS_CPU_TEMP__", generic["cpu_temperature"]["raw"],
+        "__HS_PROC_STAT__", generic["proc_stat_cpu"]["raw"],
+        "__HS_MEMINFO__", *generic["meminfo"]["raw_lines"],
+        "__HS_UPTIME__", generic["uptime_raw"],
+        "__HS_LOADAVG__", generic["loadavg_raw"], "__HS_END__",
+    ])
+    raw = parse_core(core, target_id=target["id"], profile_id="auto")
+    raw["collected_at"] = rps_fixture["captured_at_utc"]
+    raw["diagnostics"] = {
+        "collection_status": "available",
+        "fans": _sensor_fans(json.dumps(thermal["sensors_json"])),
+        "hardware_cache": None,
+        "hardware_cache_status": "unavailable",
+    }
+    api_config = SimpleNamespace(
+        enabled=True, base_url="https://fixture.invalid", ca_file=None,
+        tls_sha256=None, timeout_seconds=3, site_id=None,
+    )
+    config = SimpleNamespace(
+        profile_hint="auto", host="192.0.2.10", port=22, username="fixture",
+        credential_file="", known_hosts_file="", connect_timeout_seconds=3,
+        interval_seconds=60, api=api_config,
+    )
+    with tempfile.TemporaryDirectory(prefix="hardwarestatus-udm-se-fixture-") as temporary:
+        key_path = Path(temporary) / "fixture-api-key"
+        key_path.write_text("fixture-only-api-key\n", encoding="ascii")
+        key_path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+        api_config.api_key_file = str(key_path)
+        domain = UniFiDomainCollector(config, raw_collector=_FixtureRawCollector(raw))
+        domain.api_collector = UniFiAPICollector(
+            api_config, request=request, ssh_target_host=config.host,
+        )
+        unifi = domain.collect()
+
+    telemetry = unifi["api"]["telemetry"]
+    rps = unifi["rps"]["devices"][0]
+    ports = telemetry["ports"]
+    if (unifi.get("stale") is not False
+            or unifi.get("transport", {}).get("status") != "available"
+            or unifi.get("api", {}).get("status") != "available"
+            or telemetry.get("identity", {}).get("model") != "UniFi Dream Machine PRO SE"
+            or rps.get("total_output_power_w") != 126
+            or len(rps.get("ports", [])) != 6
+            or len([port for port in ports if port.get("model_id") == "UDM-SE"]) != 11
+            or len([port for port in ports if port.get("model_id") == "USW-Pro-Max-24-PoE"]) != 26
+            or any(port.get("device_id") == rps.get("device_id") for port in ports)):
+        raise RuntimeError("UDM SE/RPS fixture projection violated the expected bounded contract")
+
+    return unifi, rps_fixture["captured_at_utc"]
+
+
+def _send_udm_se_fixture_report(fixture_directory):
+    unifi, _captured_at = collect_udm_se_fixture(fixture_directory)
+    _send_normalized_unifi_report(unifi)
+    print("UDM_SE_FIXTURE_NORMALIZATION=PASS")
+    print("UDM_SE_FIXTURE_REPORT=ACCEPTED")
+    print("UDM_SE_RPS_OUTPUT_W=126")
+    print("UDM_SE_ETHERNET_PORTS=11")
+    print("UDM_SE_PROMAX24_ETHERNET_PORTS=26")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixture-directory", required=True)
+    parser.add_argument("--scenario", choices=("ucg-max", "udm-se"), default="ucg-max")
     parser.add_argument("--send-report", action="store_true")
     arguments = parser.parse_args(argv)
     try:
         if arguments.send_report:
-            _send_fixture_report(arguments.fixture_directory)
+            if arguments.scenario == "udm-se":
+                _send_udm_se_fixture_report(arguments.fixture_directory)
+            else:
+                _send_fixture_report(arguments.fixture_directory)
         else:
-            normalized, _ = collect_unifi_fixture(arguments.fixture_directory)
+            if arguments.scenario == "udm-se":
+                normalized, _ = collect_udm_se_fixture(arguments.fixture_directory)
+            else:
+                normalized, _ = collect_unifi_fixture(arguments.fixture_directory)
             print("UNIFI_FIXTURE_STATUS=" + normalized["api"]["status"])
     except (APIError, OSError, ValueError, KeyError, TypeError, AssertionError, RuntimeError):
         print("UNIFI_FIXTURE=FAIL", file=sys.stderr)

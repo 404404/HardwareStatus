@@ -1,0 +1,30 @@
+{
+  "fixture_kind": "live_legacy_rps_same_response_projection",
+  "captured_at_utc": "2026-11-29T13:11:51Z",
+  "source_endpoint": "/proxy/network/api/s/{site}/stat/device",
+  "rps_device_ref": "device-rps-01",
+  "rps_model": "USPRPS",
+  "rps_sysid": 60689,
+  "rps_firmware": "7.2.123.16565",
+  "power_source": "131072",
+  "power_source_semantics": "unverified_raw_string; do not map",
+  "rps_port_table": [
+    {"port_idx":1,"port_state":"disconnected","up":false,"power_active":false,"power_delivering":false,"power_12v_voltage":"0.000","power_12v_current":"0.000","power_12v_power":"0.000","power_54v_voltage":"0.000","power_54v_current":"0.000","power_54v_power":"0.000"},
+    {"port_idx":2,"port_state":"disconnected","up":false,"power_active":false,"power_delivering":false,"power_12v_voltage":"0.000","power_12v_current":"0.000","power_12v_power":"0.000","power_54v_voltage":"0.000","power_54v_current":"0.000","power_54v_power":"0.000"},
+    {"port_idx":3,"port_state":"power_delivering","up":true,"power_active":true,"power_delivering":true,"power_12v_voltage":"0.000","power_12v_current":"0.000","power_12v_power":"0.000","power_54v_voltage":"51.516","power_54v_current":"0.460","power_54v_power":"24.000","peer":{"device_ref":"device-gateway-udm-se-01","model":"UniFi Dream Machine SE"}},
+    {"port_idx":4,"port_state":"disconnected","up":false,"power_active":false,"power_delivering":false,"power_12v_voltage":"0.000","power_12v_current":"0.000","power_12v_power":"0.000","power_54v_voltage":"0.000","power_54v_current":"0.000","power_54v_power":"0.000"},
+    {"port_idx":5,"port_state":"power_delivering","up":true,"power_active":true,"power_delivering":true,"power_12v_voltage":"11.464","power_12v_current":"1.940","power_12v_power":"23.000","power_54v_voltage":"0.000","power_54v_current":"0.000","power_54v_power":"0.000","peer":{"device_ref":"device-switch-pro-hd-24-01","model":"USW-Pro-HD-24"}},
+    {"port_idx":6,"port_state":"power_delivering","up":true,"power_active":true,"power_delivering":true,"power_12v_voltage":"11.463","power_12v_current":"1.278","power_12v_power":"15.000","power_54v_voltage":"51.508","power_54v_current":"1.235","power_54v_power":"64.000","peer":{"device_ref":"device-switch-pro-max-24-poe-01","model":"USW-Pro-Max-24-PoE"}}
+  ],
+  "derived_same_response_sum": {
+    "unit": "W",
+    "per_port": {"1":0,"2":0,"3":24,"4":0,"5":23,"6":79},
+    "total": 126,
+    "method": "within each port row, sum raw 12V and 54V power fields; then sum six ports from this one response"
+  },
+  "verified_peer_join": {
+    "method": "exact raw peer MAC joined to Integration API device MAC; raw MAC values omitted",
+    "matches": {"3":1,"5":1,"6":1}
+  },
+  "interpretation_boundary": "power_delivering is not an AC-fault signal. Disconnected or zero-power outputs are observations only. No power-source numeric mapping is asserted."
+}

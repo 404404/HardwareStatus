@@ -51,7 +51,7 @@ class UniFiContractTests(unittest.TestCase):
         self.assertFalse(result["configured"])
         self.assertEqual(result["transport"]["status"], "disabled")
         self.assertFalse(result["storage"]["nvme"]["observed"])
-        self.assertEqual(set(result["storage"]), {"nvme", "sata_ssd", "tf"})
+        self.assertEqual(set(result["storage"]), {"emmc", "ssd", "hdd", "nvme", "sata_ssd", "tf"})
         self.assertEqual(result["fans"], [])
         pending = not_collected_unifi("udw")
         self.assertTrue(pending["configured"])
@@ -254,7 +254,7 @@ class UniFiContractTests(unittest.TestCase):
         with patch("unifi_collector.UniFiAPICollector", FakeAPI):
             result = UniFiDomainCollector(config, raw_collector=raw).collect()
         self.assertEqual(result["profile"], "ucg-max")
-        self.assertEqual(result["storage"]["sata_ssd"]["supported"], "supported")
+        self.assertEqual(result["storage"]["ssd"]["supported"], "supported")
         self.assertEqual(raw.expected_hwmon_names, [None])
         self.assertEqual(raw.filesystem_calls, 1)
 

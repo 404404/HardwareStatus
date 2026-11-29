@@ -490,6 +490,8 @@ func TestUniFiCatalogPortRolesRoundTrip(t *testing.T) {
 
 func TestUniFiStorageMediaCapabilitiesRoundTrip(t *testing.T) {
 	stats := validUniFiFixture("udw")
+	emmcCapacity := int64(16000000000)
+	ssdCapacity := int64(128000000000)
 	capacity := int64(128000000000)
 	filesystemTotal := int64(109000000000)
 	used := int64(106000000000)
@@ -501,6 +503,18 @@ func TestUniFiStorageMediaCapabilitiesRoundTrip(t *testing.T) {
 	}
 	stats.Storage.TF = &UniFiStorageCapability{
 		Supported: UniFiCapabilitySupported, Present: UniFiPresencePresent,
+		Observed: false,
+	}
+	stats.Storage.EMMC = &UniFiStorageCapability{
+		Supported: UniFiCapabilitySupported, Present: UniFiPresencePresent,
+		Observed: false, CapacityBytes: &emmcCapacity,
+	}
+	stats.Storage.SSD = &UniFiStorageCapability{
+		Supported: UniFiCapabilitySupported, Present: UniFiPresencePresent,
+		Observed: false, CapacityBytes: &ssdCapacity,
+	}
+	stats.Storage.HDD = &UniFiStorageCapability{
+		Supported: UniFiCapabilitySupported, Present: UniFiPresenceUnknown,
 		Observed: false,
 	}
 	raw, err := json.Marshal(stats)
@@ -517,6 +531,15 @@ func TestUniFiStorageMediaCapabilitiesRoundTrip(t *testing.T) {
 	if decoded.Storage.TF == nil || decoded.Storage.TF.Present != UniFiPresencePresent {
 		t.Fatalf("TF capability was not preserved: %#v", decoded.Storage.TF)
 	}
+	if decoded.Storage.EMMC == nil || decoded.Storage.EMMC.CapacityBytes == nil || *decoded.Storage.EMMC.CapacityBytes != emmcCapacity {
+		t.Fatalf("eMMC capability was not preserved: %#v", decoded.Storage.EMMC)
+	}
+	if decoded.Storage.SSD == nil || decoded.Storage.SSD.CapacityBytes == nil || *decoded.Storage.SSD.CapacityBytes != ssdCapacity {
+		t.Fatalf("generic SSD capability was not preserved independently of SATA: %#v", decoded.Storage.SSD)
+	}
+	if decoded.Storage.HDD == nil || decoded.Storage.HDD.Supported != UniFiCapabilitySupported || decoded.Storage.HDD.Present != UniFiPresenceUnknown || decoded.Storage.HDD.Observed {
+		t.Fatalf("HDD bay capability incorrectly implied disk presence: %#v", decoded.Storage.HDD)
+	}
 	bad := stats
 	negative := int64(-1)
 	bad.Storage.SATA = &UniFiStorageCapability{Supported: UniFiCapabilitySupported, Present: UniFiPresencePresent, CapacityBytes: &negative}
@@ -527,6 +550,21 @@ func TestUniFiStorageMediaCapabilitiesRoundTrip(t *testing.T) {
 	bad.Storage.SATA = &UniFiStorageCapability{Supported: UniFiCapabilitySupported, Present: UniFiPresencePresent, FilesystemTotalBytes: &filesystemTotal, UsedBytes: &tooMuch}
 	if err := ValidateUniFiStats(&bad); err == nil {
 		t.Fatal("filesystem usage above total accepted")
+	}
+}
+
+func TestUniFiStorageAcceptsLegacyClientWithoutAdditiveCapabilities(t *testing.T) {
+	legacy := validUniFiFixture("udw")
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeUniFiStatsJSON(raw)
+	if err != nil {
+		t.Fatalf("legacy storage object rejected after additive capability fields: %v", err)
+	}
+	if decoded.Storage.EMMC != nil || decoded.Storage.SSD != nil || decoded.Storage.HDD != nil {
+		t.Fatalf("missing legacy fields must remain unavailable, got %#v", decoded.Storage)
 	}
 }
 

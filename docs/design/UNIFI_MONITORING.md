@@ -31,9 +31,11 @@ SSH/API IP may bind the target; otherwise the result remains ambiguous, or an
 `api_target_identity_mismatch` when all candidate IPs are observed and none
 match. Device names and configured hints cannot select a target. DNS names are
 not resolved for fuzzy identity matching. Optional model adapters are selected
-from an internal canonical-SKU registry after Catalog resolution. Only UDW and UCG Max currently
-have adapters. Without API identity, generic SSH collection remains available
-and model-specific observations/static capabilities remain unknown.
+from an internal canonical-SKU registry after Catalog resolution. UDW and UCG
+Max retain their qualified adapters; UDM SE uses the fixed generic strategy
+because the sanitized field evidence did not establish an additional
+model-specific source. Without API identity, generic SSH collection remains
+available and model-specific observations/static capabilities remain unknown.
 
 Physical port ownership uses `(device_id, port_idx)`. Runtime port records,
 static rows, WAN data, uplinks, fan readings, storage, and power remain attached
@@ -102,12 +104,18 @@ and API TLS pinning. No remote command, arbitrary path, raw response, private
 configuration, or credential reaches persistence or the UI.
 
 Compatibility: the Device v2 field remains named `profile`, but describes the
-configured hint. Upgrade the Server before the Client: older Servers validate
-only the former `udw`/`ucg-max` values and may reject null CPU temperature even
-though the schema permits it. The new Client emits `auto` when the hint is
-omitted and treats unsupported CPU-temperature collection as unavailable.
-Existing Client hints remain accepted by the new Server. Rollback must restore
+configured hint. The new Client emits `auto` when the hint is omitted and
+treats unsupported CPU-temperature collection as unavailable. Existing
+`udw`/`ucg-max` hints remain accepted. Candidate image CI exercises a
+digest-pinned RC3 Client against the new Server; source-level schema inspection
+alone is not a binary compatibility result. A 3.0 Client reporting new hints
+or storage members to a strict RC3 Server is unsupported. Rollback must restore
 matched old Server/Client images together with corresponding configuration
-and pre-upgrade state. No UDM SE-specific sensor or capability is inferred
-here; until the parallel field audit supplies evidence, `udm-se` uses generic
-collection only.
+and pre-upgrade state; stopping the Client does not downgrade Server
+persistence.
+
+Sanitized UDM SE field evidence supports generic `/proc`, temperature,
+fan-channel, storage, and API observations. It does not establish a physical
+fan count, HDD-bay population, eMMC block-device presence, PSU presence, AC
+fault, or power-source mapping. Those remain unknown/not observed rather than
+being inferred from a model hint or neighboring capability.

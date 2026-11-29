@@ -37,10 +37,12 @@ discovery; automatic candidates are path-deduplicated and use qualified
 transport evidence. Do not hard-code model-specific transports or use a
 permissive `smartctl` mode merely to suppress validation.
 
-Upgrade the Server before the Client. Older Server builds accept only the
-historical `udw`/`ucg-max` values and may reject a null CPU temperature even
-though the published JSON Schema allows it. The new Client emits `auto` when
-profile is omitted and may report temperature as unavailable on gateways
-without the optional sensor command. Rollback uses the matching previous
-Server and Client images, configuration, and pre-upgrade persistent state;
-stopping the Client alone does not downgrade Server persistence.
+Upgrade the Server before the Client. Candidate image CI exercises an actual
+digest-pinned RC3 Client against the candidate Server; source and schema
+inspection alone are not binary compatibility evidence. The new Client emits
+`auto` when profile is omitted and may report temperature as unavailable on
+gateways without the optional sensor command. A 3.0 Client's new profile and
+storage members are not supported by a strict RC3 Server. Rollback uses the
+matching previous Server and Client images, configuration, and pre-upgrade
+persistent state; stopping the Client alone does not downgrade Server
+persistence.

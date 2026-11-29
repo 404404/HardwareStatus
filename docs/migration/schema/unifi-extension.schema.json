@@ -429,6 +429,42 @@
         "nvme"
       ],
       "properties": {
+        "emmc": {
+          "type": "object",
+          "required": ["supported", "present", "observed"],
+          "properties": {
+            "supported": {"$ref": "#/$defs/capability"},
+            "present": {"$ref": "#/$defs/presence"},
+            "observed": {"type": "boolean"},
+            "capacity_bytes": {"$ref": "#/$defs/nullableCounter"},
+            "filesystem_total_bytes": {"$ref": "#/$defs/nullableCounter"}
+          },
+          "additionalProperties": false
+        },
+        "ssd": {
+          "type": "object",
+          "required": ["supported", "present", "observed"],
+          "properties": {
+            "supported": {"$ref": "#/$defs/capability"},
+            "present": {"$ref": "#/$defs/presence"},
+            "observed": {"type": "boolean"},
+            "capacity_bytes": {"$ref": "#/$defs/nullableCounter"},
+            "filesystem_total_bytes": {"$ref": "#/$defs/nullableCounter"}
+          },
+          "additionalProperties": false
+        },
+        "hdd": {
+          "type": "object",
+          "required": ["supported", "present", "observed"],
+          "properties": {
+            "supported": {"$ref": "#/$defs/capability"},
+            "present": {"$ref": "#/$defs/presence"},
+            "observed": {"type": "boolean"},
+            "capacity_bytes": {"$ref": "#/$defs/nullableCounter"},
+            "filesystem_total_bytes": {"$ref": "#/$defs/nullableCounter"}
+          },
+          "additionalProperties": false
+        },
         "nvme": {
           "type": "object",
           "required": [

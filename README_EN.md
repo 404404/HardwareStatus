@@ -9,6 +9,12 @@ and produces the single `/json/stats.json` projection; the browser renders
 host, hardware, Docker, Hermes, Lucky, EasyTier, UniFi, and component diagnostics
 from that projection.
 
+> **3.0 integration status:** the current development line integrates generic
+> UniFi gateway collection, Catalog V2 UDM SE capabilities, and separate
+> static HDD-bay capability from runtime installation state. Version 3.0 is
+> still a review candidate, not a release. Deploy only an immutable digest
+> verified through CI and the required human approvals.
+
 > **Naming compatibility:** new deployments use the `hardwarestatus-server` /
 > `hardwarestatus-client` container names, `ghcr.io/404404/hardwarestatus-*`
 > packages, and `HARDWARESTATUS_*` configuration prefix. Existing
@@ -106,6 +112,7 @@ filesystems. See the [Device v2 guide](docs/DEVICE_CONFIGURATION.md) and
 - [Architecture](docs/ARCHITECTURE.md) · [Configuration](docs/CONFIGURATION.md) · [Deployment](docs/DEPLOYMENT.md)
 - [Security](docs/SECURITY.md) · [Operations](docs/OPERATIONS.md) · [Development](docs/DEVELOPMENT.md)
 - [Rename compatibility and migration](docs/RENAME_COMPATIBILITY.md)
+- [HardwareStatus 3.0 integration and compatibility](docs/HARDWARESTATUS_3.0.md)
 - [Device v2 configuration](docs/DEVICE_CONFIGURATION.md) · [Unified Client configuration](docs/UNIFIED_CLIENT_CONFIG.md)
 - [EasyTier](docs/design/EASYTIER_MONITORING.md) · [Hardware](docs/design/HARDWARE_MONITORING.md) · [UniFi](docs/design/UNIFI_MONITORING.md)
 

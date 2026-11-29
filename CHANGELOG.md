@@ -2,6 +2,20 @@
 
 ## Unreleased — HardwareStatus
 
+### Proposed for 3.0 (not released)
+
+- Add a fixed generic UniFi gateway collection strategy with optional
+  Catalog-verified model adapters; profile values are hints, never hardware
+  identity or capability authority.
+- Consume the Catalog V2 UDM SE definition and distinguish eMMC, integrated
+  SSD, HDD-bay capability, and runtime disk observations without inferring
+  HDD installation.
+- Keep old UDW/UCG Max profile hints compatible and preserve RC3 RPS, port,
+  SMART, and other collector behavior.
+
+These changes remain subject to PR review, full CI, protected candidate
+publication, and field qualification. They do not announce a 3.0 release.
+
 ### Changed
 
 - Rename the public GitHub repository, source URLs, OCI title metadata, and

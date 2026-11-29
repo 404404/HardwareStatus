@@ -1,3 +1,4 @@
+import copy
 import json
 import sys
 import unittest
@@ -8,6 +9,7 @@ sys.path.insert(0, str(ROOT))
 from unifi_profile_loader import load_profile
 from unifi_api import _rps_projection
 from unifi_model_catalog import MODEL_DIRECTORY, load_catalog, resolve_model
+from unifi_raw_collector import _sensor_fans, parse_core
 from unifi_normalizer import normalize
 
 def fixture(name):
@@ -27,8 +29,8 @@ class NormalizerTests(unittest.TestCase):
         self.assertEqual(result["diagnostics"]["ignored_observations"], [])
         self.assertEqual(result["storage"]["nvme"]["supported"], "unsupported")
         self.assertEqual(result["storage"]["nvme"]["present"], "not_present")
-        self.assertEqual(result["storage"]["sata_ssd"]["supported"], "supported")
-        self.assertEqual(result["storage"]["sata_ssd"]["capacity_bytes"], 128000000000)
+        self.assertEqual(result["storage"]["ssd"]["supported"], "supported")
+        self.assertEqual(result["storage"]["ssd"]["capacity_bytes"], 128000000000)
         self.assertEqual(result["storage"]["tf"]["present"], "present")
         self.assertEqual(result["power"]["psu_slots"], 2)
         self.assertEqual(result["power"]["max_device_consumption_w"], 532)
@@ -48,6 +50,91 @@ class NormalizerTests(unittest.TestCase):
         self.assertEqual(result["storage"]["tf"]["present"], "not_present")
         self.assertEqual(result["system"]["cpu_model"], "Qualcomm IPQ5322")
         self.assertFalse(result["power"]["supported"])
+
+    def test_udm_se_catalog_storage_and_synthetic_generic_observations(self):
+        model = self.models["UDM-SE"]
+        profile = load_profile(self.profiles, "auto")
+        raw = {
+            "collected_at": "2026-11-29T12:00:00Z",
+            "generic": {
+                "cpu_temperature_raw": "48.2",
+                "proc_stat_cpu": "cpu  1000 100 400 8000 200 0 0 0 0 0",
+                "meminfo": {"MemTotal": "8192000", "MemAvailable": "4096000", "MemFree": "2048000", "Buffers": "200000", "Cached": "600000", "SwapTotal": "1024000", "SwapFree": "1024000"},
+                "uptime_raw": "10000.00 9000.00",
+                "loadavg_raw": "0.10 0.12 0.14 1/100 77",
+            },
+            "diagnostics": {"collection_status": "available", "fans": {"fan1": 1200}},
+            "transport": {"ok": True, "error": None},
+            "api": None,
+        }
+        first = normalize(profile, raw, model=model, profile_hint="udm-se")
+        self.assertIsNone(first["system"]["cpu_usage_percent"])
+        self.assertEqual(first["system"]["cpu_usage_reason"], "insufficient_delta")
+        self.assertEqual(first["system"]["cpu_temperature_c"], 48.2)
+        self.assertEqual(first["fans"][0]["rpm"], 1200)
+        self.assertEqual(first["fans"][0]["supported"], "unknown")
+        self.assertEqual(first["fans"][0]["present"], "present")
+        self.assertEqual(first["storage"]["emmc"]["present"], "present")
+        self.assertEqual(first["storage"]["ssd"]["present"], "present")
+        self.assertEqual(first["storage"]["hdd"], {
+            "supported": "supported", "present": "unknown", "observed": False,
+            "capacity_bytes": None,
+        })
+        self.assertEqual(first["power_supplies"][0]["present"], "unknown")
+        self.assertFalse(first["power_supplies"][0]["observed"])
+
+        second_raw = copy.deepcopy(raw)
+        second_raw["collected_at"] = "2026-11-29T12:01:00Z"
+        second_raw["generic"]["proc_stat_cpu"] = "cpu  1200 100 500 8600 200 0 0 0 0 0"
+        second = normalize(profile, second_raw, first, model=model, profile_hint="udm-se")
+        self.assertIsNotNone(second["system"]["cpu_usage_percent"])
+
+    def test_live_udm_se_generic_sources_preserve_unknown_hardware_semantics(self):
+        fixture_root = ROOT.parent / "reports" / "udm-se-discovery" / "sanitized"
+        ssh = json.loads((fixture_root / "ssh-generic.json").read_text(encoding="utf-8"))
+        thermal = json.loads((fixture_root / "thermal-hwmon.json").read_text(encoding="utf-8"))
+        storage = json.loads((fixture_root / "storage.json").read_text(encoding="utf-8"))
+        generic_sources = ssh["generic_sources"]
+        core_output = "\n".join([
+            "__HS_CPU_TEMP__", generic_sources["cpu_temperature"]["raw"],
+            "__HS_PROC_STAT__", generic_sources["proc_stat_cpu"]["raw"],
+            "__HS_MEMINFO__", *generic_sources["meminfo"]["raw_lines"],
+            "__HS_UPTIME__", generic_sources["uptime_raw"],
+            "__HS_LOADAVG__", generic_sources["loadavg_raw"], "__HS_END__",
+        ])
+        raw = parse_core(core_output, target_id="sanitized-target", profile_id="auto")
+        raw["collected_at"] = ssh["captured_at_utc"]
+        sensor = thermal["sensors_json"]["adt7475-i2c-4-2e"]
+        raw["diagnostics"] = {
+            "collection_status": "available",
+            "fans": _sensor_fans(json.dumps(thermal["sensors_json"])),
+        }
+        raw["api"] = None
+        result = normalize(load_profile(self.profiles, "auto"), raw, model=self.models["UDM-SE"])
+        self.assertEqual(result["system"]["cpu_temperature_c"], 48.2)
+        self.assertIsNone(result["system"]["cpu_usage_percent"])
+        self.assertEqual(result["system"]["cpu_usage_reason"], "insufficient_delta")
+        self.assertEqual(result["system"]["uptime_seconds"], 27920.82)
+        self.assertEqual(result["system"]["memory"]["total_bytes"], 4040816 * 1024)
+
+        # Sensor channels are observations, not a declared physical fan count.
+        self.assertEqual(self.models["UDM-SE"]["fans"], {"status": "unknown", "count": None})
+        self.assertEqual(len(result["fans"]), 4)
+        self.assertEqual([item["rpm"] for item in result["fans"]], [0, 1200, 0, 0])
+        self.assertTrue(all(item["supported"] == "unknown" for item in result["fans"]))
+        self.assertEqual([item["state"] for item in result["fans"]], [
+            "observed_zero_rpm", "observed", "observed_zero_rpm", "observed_zero_rpm",
+        ])
+
+        self.assertTrue(storage["findings"]["128gb_nonrotational_device_observed"])
+        self.assertFalse(storage["findings"]["emmc_block_device_observed"])
+        self.assertEqual(result["storage"]["ssd"]["capacity_bytes"], 128000000000)
+        self.assertEqual(result["storage"]["ssd"]["observed"], False)
+        self.assertEqual(result["storage"]["hdd"]["present"], "unknown")
+        self.assertFalse(result["storage"]["hdd"]["observed"])
+        self.assertIsNone(result["storage"]["hdd"]["capacity_bytes"])
+        self.assertEqual(result["power_supplies"][0]["present"], "unknown")
+        self.assertFalse(result["power_supplies"][0]["observed"])
 
     def test_rps_is_normalized_as_separate_component_with_static_and_measured_power(self):
         raw = fixture("ucg-max-raw.json")
@@ -118,8 +205,8 @@ class NormalizerTests(unittest.TestCase):
         self.assertEqual(result["power_supplies"][0]["power_w"], 48.0)
         self.assertEqual(result["power_supplies"][0]["fan_rpm"], 3672)
         self.assertTrue(result["power_supplies"][0]["observed"])
-        self.assertEqual(result["storage"]["sata_ssd"]["capacity_bytes"], 128000000000)
-        self.assertTrue(result["storage"]["sata_ssd"]["observed"])
+        self.assertEqual(result["storage"]["ssd"]["capacity_bytes"], 128000000000)
+        self.assertTrue(result["storage"]["ssd"]["observed"])
         self.assertEqual(result["storage"]["tf"]["present"], "not_present")
 
     def test_udw_filesystem_usage_is_separate_from_static_capacity(self):
@@ -130,20 +217,20 @@ class NormalizerTests(unittest.TestCase):
             "available_bytes": 3000000000, "usage_percent": 97.25,
         }
         result = normalize(load_profile(self.profiles, "udw"), raw, model=self.models["UDW"])
-        sata = result["storage"]["sata_ssd"]
-        self.assertEqual(sata["capacity_bytes"], 128000000000)
-        self.assertEqual(sata["filesystem_total_bytes"], 109000000000)
-        self.assertEqual(sata["used_bytes"], 106000000000)
-        self.assertEqual(sata["available_bytes"], 3000000000)
-        self.assertEqual(sata["usage_percent"], 97.25)
-        self.assertTrue(sata["observed"])
+        ssd = result["storage"]["ssd"]
+        self.assertEqual(ssd["capacity_bytes"], 128000000000)
+        self.assertEqual(ssd["filesystem_total_bytes"], 109000000000)
+        self.assertEqual(ssd["used_bytes"], 106000000000)
+        self.assertEqual(ssd["available_bytes"], 3000000000)
+        self.assertEqual(ssd["usage_percent"], 97.25)
+        self.assertTrue(ssd["observed"])
 
     def test_udw_missing_filesystem_observation_is_optional(self):
         raw = fixture("udw-raw.json")
         raw["filesystem"] = {"status": "unavailable", "mountpoint": "/ssd1"}
         result = normalize(load_profile(self.profiles, "udw"), raw, model=self.models["UDW"])
-        self.assertNotIn("filesystem_total_bytes", result["storage"]["sata_ssd"])
-        self.assertEqual(result["storage"]["sata_ssd"]["capacity_bytes"], 128000000000)
+        self.assertNotIn("filesystem_total_bytes", result["storage"]["ssd"])
+        self.assertEqual(result["storage"]["ssd"]["capacity_bytes"], 128000000000)
 
     def test_ucg_max_missing_fan_rpm_is_not_observed(self):
         raw = fixture("ucg-max-raw.json")
@@ -199,8 +286,8 @@ class NormalizerTests(unittest.TestCase):
         self.assertEqual(result["power"]["controller_reference_capacity_w"], 550)
         self.assertEqual(result["power"]["max_device_consumption_w"], 532)
         self.assertEqual(result["power"]["absolute_max_poe_budget_w"], 420)
-        self.assertEqual(result["storage"]["sata_ssd"]["supported"], "supported")
-        self.assertEqual(result["storage"]["sata_ssd"]["present"], "present")
+        self.assertEqual(result["storage"]["ssd"]["supported"], "supported")
+        self.assertEqual(result["storage"]["ssd"]["present"], "present")
 
     def test_unknown_runtime_model_preserves_observations_without_static_capabilities(self):
         raw = fixture("ucg-max-raw.json")

@@ -333,12 +333,20 @@ def _target_device(devices, profile_id=None, *, target_host=None):
         ]
         if addresses and all(address is not None for address in addresses):
             raise APIError("api_target_identity_mismatch")
+        # A configured IP with no exact observed match must not fall through
+        # to an unrelated sole-online record when other gateway candidates
+        # lack address evidence. Keep API identity unresolved; SSH collection
+        # remains independent and can still provide generic observations.
+        if len(candidates) > 1:
+            raise APIError("api_target_ambiguity")
     online = [item for item, state in candidates if state is True]
+    unknown_state = [item for item, state in candidates if state is None]
+    if len(candidates) > 1 and online and unknown_state:
+        raise APIError("api_target_ambiguity")
     if len(online) == 1:
         return online[0]
     if len(online) > 1:
         raise APIError("api_target_ambiguity")
-    unknown_state = [item for item, state in candidates if state is None]
     if len(unknown_state) == 1:
         return unknown_state[0]
     if len(unknown_state) > 1:

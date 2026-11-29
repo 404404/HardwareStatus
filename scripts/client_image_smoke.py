@@ -91,6 +91,27 @@ def _check_image(image, component, arguments):
     return item
 
 
+def _check_rc3_client_image(image):
+    """Verify the immutable RC3 Client used for the mixed-version contract smoke."""
+    item = _inspect_image(image)
+    labels = (item.get("Config") or {}).get("Labels") or {}
+    expected = {
+        "org.opencontainers.image.version": "2.8",
+        "org.opencontainers.image.revision": "2060edf3963002236a6cc333b8f856ffffbae37c",
+        "io.hardwarestatus.component": "client",
+        "io.hardwarestatus.unifi.catalog.revision": "3e090d8a18f11a76085914bd8fa44f1c4a9b039b",
+        "io.hardwarestatus.unifi.catalog.schema_version": "2",
+        "io.hardwarestatus.unifi.catalog.sha256": "ba59930b18e88df78bef35cc51ee2ba897169fb8cdcae20465aa69878c6664fa",
+    }
+    if any(labels.get(key) != value for key, value in expected.items()):
+        raise SmokeFailure("RC3 Client image provenance does not match the pinned compatibility fixture")
+    if item.get("Os") != "linux" or item.get("Architecture") != "amd64":
+        raise SmokeFailure("RC3 compatibility smoke requires a linux/amd64 Client image")
+    if ((item.get("Config") or {}).get("Entrypoint") or []) != ["/app/entrypoint.sh"]:
+        raise SmokeFailure("RC3 Client image entrypoint does not match the deployed runtime")
+    return item
+
+
 def _network_addresses(network):
     network_data = _docker_json("network", "inspect", network)[0]
     configs = ((network_data.get("IPAM") or {}).get("Config") or [])
@@ -294,7 +315,7 @@ def _wait_for_accepted_report(server_name, client_name, device_id, arguments):
     raise SmokeFailure("actual Client report was not accepted before timeout")
 
 
-def _wait_for_unifi_fixture_report(server_name, device_id, previous_received_at, arguments):
+def _wait_for_unifi_fixture_report(server_name, device_id, previous_received_at, arguments, scenario):
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         snapshot = _server_stats(server_name)
@@ -315,55 +336,95 @@ def _wait_for_unifi_fixture_report(server_name, device_id, previous_received_at,
                     or not isinstance(unifi, dict)
                 ):
                     raise SmokeFailure("Server output did not retain the fixture Device v2 report")
-                _verify_unifi_fixture_projection(unifi)
-                return unifi
+                _verify_unifi_fixture_projection(unifi, scenario)
+                return device
         time.sleep(1)
     raise SmokeFailure("isolated Server did not expose the accepted UniFi fixture report")
 
 
-def _verify_unifi_fixture_projection(unifi):
+def _verify_unifi_fixture_projection(unifi, scenario):
     api = unifi.get("api") if isinstance(unifi.get("api"), dict) else {}
     telemetry = api.get("telemetry") if isinstance(api.get("telemetry"), dict) else {}
     rps = unifi.get("rps") if isinstance(unifi.get("rps"), dict) else {}
     rps_devices = rps.get("devices") if isinstance(rps.get("devices"), list) else []
-    if (
-        unifi.get("profile") != "ucg-max"
-        or unifi.get("transport", {}).get("status") != "available"
-        or unifi.get("stale") is not False
-        or api.get("status") != "available"
-        or not rps_devices
-        or len(rps_devices[0].get("ports", [])) != 6
-        or rps_devices[0].get("total_output_power_w") != 101
-    ):
-        raise SmokeFailure("Server rejected or changed the sanitized RPS fixture projection")
     ports = telemetry.get("ports") if isinstance(telemetry.get("ports"), list) else []
-    if any(port.get("device_id") == "rps-device-01" for port in ports if isinstance(port, dict)):
+    if (unifi.get("transport", {}).get("status") != "available"
+            or unifi.get("stale") is not False or api.get("status") != "available"
+            or len(rps_devices) != 1 or len(rps_devices[0].get("ports", [])) != 6):
+        raise SmokeFailure("Server rejected or changed the sanitized UniFi/RPS fixture projection")
+    rps_device = rps_devices[0]
+    if any(port.get("device_id") == rps_device.get("device_id") for port in ports if isinstance(port, dict)):
         raise SmokeFailure("RPS DC outputs leaked into Ethernet port records")
-    promax = [port for port in ports if isinstance(port, dict) and port.get("device_id") == "fixture-promax24"]
-    if (
-        len(promax) != 26
-        or {port.get("model_id") for port in promax} != {"USW-Pro-Max-24-PoE"}
-        or telemetry.get("port_summary", {}).get("poe_total_power_w") != 3.25
+    if scenario == "ucg-max":
+        promax = [port for port in ports if isinstance(port, dict) and port.get("device_id") == "fixture-promax24"]
+        if (unifi.get("profile") != "ucg-max"
+                or rps_device.get("total_output_power_w") != 101
+                or len(promax) != 26
+                or {port.get("model_id") for port in promax} != {"USW-Pro-Max-24-PoE"}
+                or telemetry.get("port_summary", {}).get("poe_total_power_w") != 3.25):
+            raise SmokeFailure("Server changed the RC3 RPS or Pro Max 24 PoE projection")
+        return
+    if (unifi.get("profile") != "auto"
+            or telemetry.get("identity", {}).get("model") != "UniFi Dream Machine PRO SE"
+            or rps_device.get("total_output_power_w") != 126
+            or "power_source" in rps_device):
+        raise SmokeFailure("Server changed the UDM SE runtime identity or same-snapshot RPS sum")
+    by_sku = {}
+    keys = set()
+    for port in ports:
+        if not isinstance(port, dict):
+            continue
+        key = (port.get("device_id"), port.get("port_idx"))
+        if key in keys:
+            raise SmokeFailure("Server output contains a duplicate device/port key")
+        keys.add(key)
+        sku = port.get("model_id")
+        if sku:
+            by_sku[sku] = by_sku.get(sku, 0) + 1
+    if any(by_sku.get(sku) != count for sku, count in (
+        ("UDM-SE", 11), ("USW-Pro-HD-24", 28),
+        ("USW-Pro-Max-24-PoE", 26), ("UDW", 20),
+    )):
+        raise SmokeFailure("Server changed UDM SE or mixed-site physical port projection")
+    mapped = {port.get("index"): port for port in rps_device["ports"]}
+    for index, watts, model in (
+        (3, 24, "UniFi Dream Machine PRO SE"),
+        (5, 23, "USW Pro HD 24"),
+        (6, 79, "USW Pro Max 24 PoE"),
     ):
-        raise SmokeFailure("Server changed Pro Max 24 PoE port or PoE projection")
+        port = mapped.get(index, {})
+        if port.get("measured_power_w") != watts or port.get("protected_device_model") != model:
+            raise SmokeFailure("Server changed a same-snapshot RPS peer/power association")
+    if (unifi.get("system", {}).get("cpu_temperature_c") != 48.2
+            or unifi.get("system", {}).get("cpu_usage_percent") is not None
+            or len(unifi.get("fans", [])) != 4
+            or any(fan.get("supported") != "unknown" for fan in unifi.get("fans", []))
+            or unifi.get("storage", {}).get("hdd", {}).get("present") != "unknown"):
+        raise SmokeFailure("Server changed UDM SE generic observation/unknown capability semantics")
 
 
 def _run_unifi_fixture_in_client_image(
     image, network_name, client_name, device_id, previous_received_at,
     secret_volume_name, client_env, fixture_directory, server_name, arguments,
+    *, scenario, already_stopped=False,
 ):
     state = _container_state(client_name)
-    if not state["running"] or state["restart_count"] != 0:
-        raise SmokeFailure("normal Client must remain stable before the fixture report phase")
-    _run(["docker", "stop", client_name], timeout=30)
+    if already_stopped:
+        if state["running"]:
+            raise SmokeFailure("previous fixture Client unexpectedly remains a running writer")
+    else:
+        if not state["running"] or state["restart_count"] != 0:
+            raise SmokeFailure("normal Client must be stable before the fixture report phase")
+        _run(["docker", "stop", client_name], timeout=30)
     if _container_state(client_name)["running"]:
         raise SmokeFailure("normal Client did not stop before the single fixture writer started")
-    # The fixture report has second-resolution timestamps. Ensure it is newer
-    # than the report sent by the normal production entrypoint in this test.
+    # Device v2 stores second-resolution collection timestamps. Ensure each
+    # fixture report is newer than the report it replaces.
     time.sleep(2)
     root = Path(__file__).resolve().parents[1]
     helper = root / "scripts" / "client_image_unifi_fixture.py"
     fixture_name = "hardwarestatus-smoke-unifi-fixture-" + secrets.token_hex(5)
+    mount_target = "/ci/unifi-fixtures"
     command = [
         "docker", "run", "--rm", "--name", fixture_name,
         "--network", network_name, "--read-only",
@@ -371,7 +432,7 @@ def _run_unifi_fixture_in_client_image(
         "--tmpfs", "/tmp:size=32m,mode=1777,nosuid,nodev,noexec",
         "--mount", "type=volume,src=" + secret_volume_name + ",dst=/run/secrets,readonly",
         "--mount", "type=bind,src=" + str(helper) + ",dst=/ci/client_image_unifi_fixture.py,readonly",
-        "--mount", "type=bind,src=" + str(fixture_directory) + ",dst=/ci/unifi-fixtures,readonly",
+        "--mount", "type=bind,src=" + str(fixture_directory) + ",dst=" + mount_target + ",readonly",
     ]
     for key, value in client_env.items():
         command.extend(["--env", key + "=" + value])
@@ -379,25 +440,62 @@ def _run_unifi_fixture_in_client_image(
         "--env", "PYTHONDONTWRITEBYTECODE=1",
         "--entrypoint", "python3", image,
         "/ci/client_image_unifi_fixture.py",
-        "--fixture-directory", "/ci/unifi-fixtures", "--send-report",
+        "--fixture-directory", mount_target, "--scenario", scenario, "--send-report",
     ])
     result = _run(command, timeout=90)
-    if "UNIFI_FIXTURE_NORMALIZATION=PASS" not in result.stdout or "UNIFI_FIXTURE_REPORT=ACCEPTED" not in result.stdout:
-        raise SmokeFailure("actual Client image did not normalize and submit the sanitized UniFi fixture")
-    if "UNIFI_RPS_OUTPUT_W=101.0" not in result.stdout or "UNIFI_PROMAX24_PORTS=26" not in result.stdout:
-        raise SmokeFailure("actual Client image fixture totals did not match expected bounded projections")
-    unifi = _wait_for_unifi_fixture_report(
-        server_name, device_id, previous_received_at, arguments
+    scenario_prefix = "UDM_SE" if scenario == "udm-se" else "UNIFI"
+    if (scenario_prefix + "_FIXTURE_REPORT=ACCEPTED") not in result.stdout:
+        if scenario != "udm-se" or "UNIFI_FIXTURE_REPORT=ACCEPTED" not in result.stdout:
+            raise SmokeFailure("actual Client image did not submit the sanitized UniFi fixture")
+    if scenario == "ucg-max" and (
+        "UNIFI_FIXTURE_NORMALIZATION=PASS" not in result.stdout
+        or "UNIFI_RPS_OUTPUT_W=101.0" not in result.stdout
+        or "UNIFI_PROMAX24_PORTS=26" not in result.stdout
+    ):
+        raise SmokeFailure("actual Client image RC3 fixture totals did not match bounded projections")
+    if scenario == "udm-se" and (
+        "UDM_SE_FIXTURE_NORMALIZATION=PASS" not in result.stdout
+        or "UDM_SE_RPS_OUTPUT_W=126" not in result.stdout
+        or "UDM_SE_ETHERNET_PORTS=11" not in result.stdout
+        or "UDM_SE_PROMAX24_ETHERNET_PORTS=26" not in result.stdout
+    ):
+        raise SmokeFailure("actual Client image UDM SE fixture totals did not match bounded projections")
+    device = _wait_for_unifi_fixture_report(
+        server_name, device_id, previous_received_at, arguments, scenario
     )
-    _verify_unifi_frontend_render(unifi, root)
+    _verify_unifi_frontend_render(device["unifi"], root, scenario)
     print("ACTUAL_IMAGE_UNIFI_FIXTURE=PASS")
     print("SERVER_CONTRACT_FIXTURE_REPORT=ACCEPTED")
-    print("SERVER_UNIFI_RPS_OUTPUT_W=101")
-    print("SERVER_PROMAX24_ETHERNET_PORTS=26")
+    if scenario == "udm-se":
+        print("SERVER_UDM_SE_RPS_OUTPUT_W=126")
+        print("SERVER_UDM_SE_ETHERNET_PORTS=11")
+        print("SERVER_UDM_SE_HDD_PRESENCE=unknown")
+    else:
+        print("SERVER_UNIFI_RPS_OUTPUT_W=101")
+        print("SERVER_PROMAX24_ETHERNET_PORTS=26")
     print("FRONTEND_FIXTURE_RENDER=PASS")
+    return device
 
 
-def _verify_unifi_frontend_render(unifi, repository_root):
+def _verify_unifi_frontend_render(unifi, repository_root, scenario):
+    if scenario == "udm-se":
+        source = (
+            "const assert=require('node:assert/strict');\n"
+            "const app=require(" + json.dumps(str(repository_root / "web" / "js" / "app.js")) + ");\n"
+            "let input=''; process.stdin.setEncoding('utf8');\n"
+            "process.stdin.on('data',chunk=>input+=chunk);\n"
+            "process.stdin.on('end',()=>{const u=JSON.parse(input);"
+            "const r=app.unifiRPSMarkup(u); const p=app.unifiPortTelemetryMarkup(u);"
+            "const s=app.unifiStorageMarkup(u);"
+            "assert.match(r,/126 W/); assert.match(r,/DC 6/);"
+            "assert.match(p,/Port 11/); assert.match(p,/Port 26/);"
+            "assert.match(s,/HDD/); assert.match(s,/未知/);"
+            "assert.doesNotMatch(p,/USP RPS/); console.log('FRONTEND_RENDER=PASS');});\n"
+        )
+        result = _run(["node", "-e", source], timeout=30, input_text=json.dumps(unifi, separators=(",", ":")))
+        if "FRONTEND_RENDER=PASS" not in result.stdout:
+            raise SmokeFailure("frontend did not render the UDM SE/RPS/storage fixture")
+        return
     source = (
         "const assert=require('node:assert/strict');\n"
         "const app=require(" + json.dumps(str(repository_root / "web" / "js" / "app.js")) + ");\n"
@@ -437,10 +535,134 @@ def _populate_client_secret_volume(image, client_secrets, volume_name):
         "--mount", "type=volume,src=" + volume_name + ",dst=/run/secrets",
         "--entrypoint", "sh", image, "-c",
         "cp /source/device-token /run/secrets/device-token && "
+        "cp /source/device-token /run/secrets/hardwarestatus-device-token && "
         "cp /source/test-ca.crt /run/secrets/test-ca.crt && "
         "chmod 0400 /run/secrets/device-token && "
+        "chmod 0400 /run/secrets/hardwarestatus-device-token && "
         "chmod 0600 /run/secrets/test-ca.crt",
     ], timeout=30)
+
+
+def _wait_for_rc3_accepted_report(server_name, client_name, device_id):
+    deadline = time.monotonic() + 150
+    while time.monotonic() < deadline:
+        state = _container_state(client_name)
+        if not state["running"] or state["restart_count"] != 0:
+            raise SmokeFailure(
+                "RC3 Client entrypoint exited or restarted ("
+                + _safe_client_exit_summary(client_name, state)
+                + ")"
+            )
+        snapshot = _server_stats(server_name)
+        devices = snapshot.get("servers")
+        if isinstance(devices, list):
+            for device in devices:
+                if not isinstance(device, dict) or device.get("device_id") != device_id:
+                    continue
+                build = device.get("client_build")
+                unifi = device.get("unifi")
+                if (
+                    device.get("protocol_mode") != "device_v2"
+                    or device.get("stale") is not False
+                    or not isinstance(build, dict)
+                    or build.get("version") != "2.8"
+                    or build.get("revision") != "2060edf3963002236a6cc333b8f856ffffbae37c"
+                    or not isinstance(unifi, dict)
+                    or unifi.get("profile") != "udw"
+                ):
+                    raise SmokeFailure("3.0 Server did not preserve the RC3 Client report contract")
+                return device
+        time.sleep(2)
+    raise SmokeFailure("3.0 Server did not accept an actual RC3 Client report")
+
+
+def _run_rc3_client_compatibility_smoke(
+    image, network_name, client_name, device_id, secret_volume_name,
+    proxy_ca_path, server_name,
+):
+    state = _container_state(client_name)
+    if state["running"]:
+        raise SmokeFailure("3.0 Client must be stopped before the RC3 single-writer compatibility smoke")
+    python_version = _run([
+        "docker", "run", "--rm", "--network", "none",
+        "--entrypoint", "python3", image, "--version",
+    ], timeout=30).stdout.strip()
+    if not re.match(r"^Python 3\.8\.", python_version):
+        raise SmokeFailure("pinned RC3 Client no longer uses the qualified Python 3.8 runtime")
+
+    legacy_id = "hardwarestatus-smoke-rc3-client-" + secrets.token_hex(5)
+    config_path = proxy_ca_path.parent / "rc3-client-config.json"
+    _write_json(config_path, {
+        "schema_version": 1,
+        "server": {
+            "url": "https://hardwarestatus-smoke-proxy:8443",
+            "verify_tls": True,
+            "connect_timeout_seconds": 5,
+            "read_timeout_seconds": 10,
+            "ca_file": "/run/secrets/test-ca.crt",
+        },
+        "device": {
+            "id": device_id,
+            "display_name": "CI RC3 to 3.0 compatibility",
+            "platform": "linux",
+        },
+        "collection": {"interval_seconds": 30},
+        "collectors": {
+            "hardware": {"enabled": True},
+            "filesystem": {"enabled": False},
+            "smart": {"enabled": False},
+            "docker": {"enabled": False},
+            "hermes": {"enabled": False},
+            "lucky": {"enabled": False},
+            "easytier": {"enabled": False},
+            "unifi": {
+                "enabled": True,
+                "profile": "udw",
+                "host": "192.0.2.250",
+                "port": 22,
+                "interval_seconds": 30,
+                "ssh": {
+                    "enabled": True,
+                    "username": "root",
+                    "password": "ci-only-not-a-credential",
+                    "known_hosts": ["192.0.2.250 ssh-ed25519 AAAA"],
+                    "port": 22,
+                },
+                "api": {"enabled": False},
+            },
+        },
+    })
+    created = []
+    try:
+        _run([
+            "docker", "run", "--rm", "--network", "none",
+            "--mount", "type=bind,src=" + str(config_path) + ",dst=/source/rc3-client-config.json,readonly",
+            "--mount", "type=volume,src=" + secret_volume_name + ",dst=/run/secrets",
+            "--entrypoint", "sh", image, "-c",
+            "cp /source/rc3-client-config.json /run/secrets/rc3-client-config.json && "
+            "chmod 0600 /run/secrets/rc3-client-config.json",
+        ], timeout=30)
+        created.append(legacy_id)
+        _run([
+            "docker", "run", "--detach", "--name", legacy_id,
+            "--network", network_name,
+            "--read-only",
+            "--security-opt", "no-new-privileges:true",
+            "--tmpfs", "/tmp:size=32m,mode=1777,nosuid,nodev,noexec",
+            "--tmpfs", "/run/hardwarestatus:size=2m,mode=0700,nosuid,nodev,noexec",
+            "--tmpfs", "/var/lib/hardwarestatus-client:size=16m,mode=0700,nosuid,nodev,noexec",
+            "--mount", "type=volume,src=" + secret_volume_name + ",dst=/run/secrets,readonly",
+            "--env", "HARDWARESTATUS_CONFIG_FILE=/run/secrets/rc3-client-config.json",
+            "--env", "HERMES_EXPORT_ENABLED=false",
+            image,
+        ], timeout=30)
+        device = _wait_for_rc3_accepted_report(server_name, legacy_id, device_id)
+        print("RC3_CLIENT_PYTHON=" + python_version)
+        print("RC3_CLIENT_TO_3_0_SERVER=PASS")
+        print("RC3_CLIENT_REPORT_RECEIVED_AT=" + str(device.get("received_at")))
+    finally:
+        for name in reversed(created):
+            _run(["docker", "rm", "--force", name], check=False, timeout=30)
 
 
 def _preflight_client_runtime(image, secret_volume_name, client_env):
@@ -486,8 +708,11 @@ def _preflight_client_runtime(image, secret_volume_name, client_env):
 def run_smoke(arguments):
     server_image = _check_image(arguments.server_image, "server", arguments)
     client_image = _check_image(arguments.client_image, "client", arguments)
+    rc3_client_image = _check_rc3_client_image(arguments.rc3_client_image)
     if server_image.get("Id") == client_image.get("Id"):
         raise SmokeFailure("Server and Client images unexpectedly share one image identity")
+    if rc3_client_image.get("Id") == client_image.get("Id"):
+        raise SmokeFailure("RC3 and 3.0 Client image identities unexpectedly match")
 
     python_version = _run([
         "docker", "run", "--rm", "--network", "none",
@@ -533,6 +758,10 @@ def run_smoke(arguments):
             created.append(server_name)
             _run([
                 "docker", "run", "--detach", "--name", server_name,
+                "--read-only",
+                "--security-opt", "no-new-privileges:true",
+                "--tmpfs", "/tmp:size=16m,mode=1777,nosuid,nodev,noexec",
+                "--tmpfs", "/app/data:size=32m,mode=0750,nosuid,nodev,noexec",
                 "--network", network_name, "--ip", server_ip,
                 "--network-alias", "hardwarestatus-smoke-server",
                 "--mount", "type=bind,src=" + str(directory / "registry.json") + ",dst=/ci/registry.json,readonly",
@@ -545,6 +774,10 @@ def run_smoke(arguments):
                 "--legacy-device-mapping=/ci/legacy-mapping.json",
                 "--device-trusted-proxy",
                 "--device-trusted-proxy-cidrs=" + proxy_ip + "/32",
+                "--config=/app/config/config.json",
+                "--stats=/app/data/stats.json",
+                "--state=/app/data/device-state-v2.json",
+                "--web-dir=/app/web",
                 "--http=:80",
                 "--agent=127.0.0.1:35601",
             ])
@@ -602,17 +835,33 @@ def run_smoke(arguments):
                     + _safe_client_exit_summary(client_name, state)
                     + ")"
                 )
-            _run_unifi_fixture_in_client_image(
+            fixture_device = _run_unifi_fixture_in_client_image(
                 arguments.client_image, network_name, client_name, device_id,
                 device.get("received_at"), secret_volume_name, client_env,
                 ROOT / "clients" / "unifi_fixtures", server_name, arguments,
+                scenario="ucg-max",
             )
+            _run_unifi_fixture_in_client_image(
+                arguments.client_image, network_name, client_name, device_id,
+                fixture_device.get("received_at"), secret_volume_name, client_env,
+                ROOT / "reports" / "udm-se-discovery" / "sanitized", server_name, arguments,
+                scenario="udm-se", already_stopped=True,
+            )
+            _run_rc3_client_compatibility_smoke(
+                arguments.rc3_client_image, network_name, client_name, device_id,
+                secret_volume_name, certificate, server_name,
+            )
+            _run(["docker", "exec", server_name, "test", "-s", "/app/data/stats.json"])
+            _run(["docker", "exec", server_name, "test", "-s", "/app/data/device-state-v2.json"])
             print("CLIENT_IMAGE_SMOKE=PASS")
             print("DEVICE_V2_REPORT=ACCEPTED")
             print("DEVICE_ID=" + device_id)
             print("COLLECTED_AT=" + str(device["collected_at"]))
             print("RECEIVED_AT=" + str(device["received_at"]))
             print("ENTRYPOINT_CLIENT_RESTART_COUNT=0")
+            print("ACTUAL_IMAGE_UDM_SE_FIXTURE=PASS")
+            print("SERVER_UDM_SE_RPS_OUTPUT_W=126")
+            print("SERVER_READ_ONLY_ROOT_PERSISTENCE=PASS")
         finally:
             for name in reversed(created):
                 _run(["docker", "rm", "--force", name], check=False, timeout=30)
@@ -626,6 +875,7 @@ def parse_args(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("--server-image", required=True)
     parser.add_argument("--client-image", required=True)
+    parser.add_argument("--rc3-client-image", required=True)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--catalog-revision", required=True)

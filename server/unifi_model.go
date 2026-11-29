@@ -493,6 +493,9 @@ type UniFiPoEProfile struct {
 }
 
 type UniFiStorageStats struct {
+	EMMC *UniFiStorageCapability `json:"emmc,omitempty"`
+	SSD  *UniFiStorageCapability `json:"ssd,omitempty"`
+	HDD  *UniFiStorageCapability `json:"hdd,omitempty"`
 	NVMe UniFiStorageCapability  `json:"nvme"`
 	SATA *UniFiStorageCapability `json:"sata_ssd,omitempty"`
 	TF   *UniFiStorageCapability `json:"tf,omitempty"`

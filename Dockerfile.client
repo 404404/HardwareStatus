@@ -1,22 +1,22 @@
 # Keep the established Python 3.8 Client runtime until a separate DSM/SMART/
 # psutil compatibility qualification approves a base-image change.
 ARG ALPINE_IMAGE=alpine:3.13
-ARG VERSION=2.8
+ARG VERSION=3.0
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 ARG SOURCE_URL=https://github.com/404404/HardwareStatus
-ARG CATALOG_REVISION=3e090d8a18f11a76085914bd8fa44f1c4a9b039b
+ARG CATALOG_REVISION=3d05efff7b20affe33545b12cdb939acc7846275
 ARG CATALOG_SCHEMA_VERSION=2
-ARG CATALOG_SHA256=ba59930b18e88df78bef35cc51ee2ba897169fb8cdcae20465aa69878c6664fa
+ARG CATALOG_SHA256=961dc85df5c58c91650e8a6785b373147ad33c6c6cc79f1959ca7b027aa842ef
 FROM ${ALPINE_IMAGE}
 
-ARG VERSION=2.8
+ARG VERSION=3.0
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 ARG SOURCE_URL=https://github.com/404404/HardwareStatus
-ARG CATALOG_REVISION=3e090d8a18f11a76085914bd8fa44f1c4a9b039b
+ARG CATALOG_REVISION=3d05efff7b20affe33545b12cdb939acc7846275
 ARG CATALOG_SCHEMA_VERSION=2
-ARG CATALOG_SHA256=ba59930b18e88df78bef35cc51ee2ba897169fb8cdcae20465aa69878c6664fa
+ARG CATALOG_SHA256=961dc85df5c58c91650e8a6785b373147ad33c6c6cc79f1959ca7b027aa842ef
 
 LABEL org.opencontainers.image.title="HardwareStatus Client" \
     org.opencontainers.image.description="HardwareStatus host and optional Hermes Agent collector" \

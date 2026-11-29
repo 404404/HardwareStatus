@@ -22,8 +22,8 @@ identity 仍可保留运行时观测，但不会获得推测静态事实。
 明确离线项，并要求候选唯一。多个在线 Gateway 只有在配置 SSH/API IP 精确匹配唯一目标时才能绑定；
 否则保持歧义；若所有候选 IP 均已观察且均不匹配，则报告 `api_target_identity_mismatch`。设备名称
 不参与匹配，也不对 DNS 名称做模糊解析。API 不可用时，通用 SSH 采集仍继续，但不选择专属
-adapter，也不投影静态能力。当前内部 adapter 仅有经验证的 UDW 与 UCG Max。升级顺序必须先 Server
-后 Client：旧 Server 只接受两个旧提示值，且可能拒绝新 Client 的 null CPU 温度观测。
+adapter，也不投影静态能力。UDW 与 UCG Max 保留已验证 adapter；UDM SE 的脱敏现场证据没有
+证明需要额外机型专属 source，因此使用固定通用策略。升级顺序必须先 Server 后 Client。
 
 物理端口归属键为 `(device_id, port_idx)`。运行时 port record、static row、WAN、uplink、fan、
 storage 和 power 都必须附着于它们所属的 verified device/interface。numeric management-IP 排序独立
@@ -74,3 +74,13 @@ host-key、authentication、timeout、TLS、transport 和 parsing failure 会在
 source 是代码侧 symbolic ID。transport 使用固定 argv、有界 output、timeout、严格 known-host
 verification、受保护 file-backed credential 和 API TLS pinning。remote command、任意 path、原始
 response、私有配置和 credential 都不会进入 persistence 或 UI。
+
+兼容性：Device v2 中的 `profile` 字段仍保留，但表示配置提示。新 Client 省略时发出 `auto`，
+不支持 CPU 温度的设备将其作为不可用观测。候选镜像 CI 必须使用 digest 固定的 RC3 Client
+真实镜像向新 Server 发送报告；仅检查源码合同不算二进制兼容验证。严格 RC3 Server 不支持
+新提示值或新增 storage 成员，因此 3.0 Client → RC3 Server 不属于受支持回滚路径。回滚须恢复
+匹配的旧 Server/Client、对应配置和升级前状态，停止 Client 本身不会降级 Server 持久化格式。
+
+UDM SE 脱敏现场证据支持通用 `/proc`、温度、风扇遥测通道、存储和 API 观测，但不能证明
+物理风扇数量、HDD bay 已装盘、eMMC block device 存在、PSU 存在、AC fault 或 power-source
+映射。无法观察的能力保持 unknown/not_observed，不从 profile 或相邻能力推断。
