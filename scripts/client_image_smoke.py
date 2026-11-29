@@ -343,15 +343,34 @@ def _wait_for_unifi_fixture_report(server_name, device_id, previous_received_at,
 
 
 def _verify_unifi_fixture_projection(unifi, scenario):
+    transport = unifi.get("transport") if isinstance(unifi.get("transport"), dict) else {}
     api = unifi.get("api") if isinstance(unifi.get("api"), dict) else {}
     telemetry = api.get("telemetry") if isinstance(api.get("telemetry"), dict) else {}
     rps = unifi.get("rps") if isinstance(unifi.get("rps"), dict) else {}
     rps_devices = rps.get("devices") if isinstance(rps.get("devices"), list) else []
     ports = telemetry.get("ports") if isinstance(telemetry.get("ports"), list) else []
-    if (unifi.get("transport", {}).get("status") != "available"
+    rps_port_counts = [
+        len(device.get("ports", [])) if isinstance(device, dict)
+        and isinstance(device.get("ports"), list) else -1
+        for device in rps_devices
+    ]
+    def safe_status(value):
+        return value if isinstance(value, str) and value in {
+            "available", "unavailable", "disabled", "not_collected",
+            "not_observed", "partial",
+        } else "other"
+
+    if (transport.get("status") != "available"
             or unifi.get("stale") is not False or api.get("status") != "available"
-            or len(rps_devices) != 1 or len(rps_devices[0].get("ports", [])) != 6):
-        raise SmokeFailure("Server rejected or changed the sanitized UniFi/RPS fixture projection")
+            or len(rps_devices) != 1 or rps_port_counts != [6]):
+        raise SmokeFailure(
+            "Server UniFi fixture completeness mismatch: transport="
+            + safe_status(transport.get("status"))
+            + ", stale=" + ("true" if unifi.get("stale") is True else "false" if unifi.get("stale") is False else "other")
+            + ", api=" + safe_status(api.get("status"))
+            + ", rps_devices=" + str(len(rps_devices))
+            + ", rps_port_counts=" + str(rps_port_counts[:8])
+        )
     rps_device = rps_devices[0]
     if any(port.get("device_id") == rps_device.get("device_id") for port in ports if isinstance(port, dict)):
         raise SmokeFailure("RPS DC outputs leaked into Ethernet port records")

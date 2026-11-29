@@ -114,6 +114,21 @@ class ImageProvenanceTests(unittest.TestCase):
         }
         SMOKE._verify_unifi_fixture_projection(udm_projection, "udm-se")
 
+    def test_server_image_smoke_completeness_error_is_bounded_and_secret_free(self):
+        secret = "do-not-print-fixture-secret"
+        projection = {
+            "stale": True,
+            "transport": {"status": "unavailable"},
+            "api": {"status": "unavailable", "error": {"message": secret}},
+            "rps": {"devices": [{"ports": [{}]}]},
+        }
+        with self.assertRaises(SMOKE.SmokeFailure) as caught:
+            SMOKE._verify_unifi_fixture_projection(projection, "udm-se")
+        message = str(caught.exception)
+        self.assertIn("transport=unavailable", message)
+        self.assertIn("rps_port_counts=[1]", message)
+        self.assertNotIn(secret, message)
+
     def test_publisher_preserves_component_metadata(self):
         workflow = (
             pathlib.Path(__file__).resolve().parents[2]
