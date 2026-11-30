@@ -9,7 +9,7 @@ images remain historical and unchanged.
 
 The proposed 3.0 build pins Alpine 3.24.4 for both images, runs the Client on
 the stable Alpine Python 3.14 package, and compiles the Server with Go 1.27.4
-(`go 1.25.0` remains the module language minimum). The Server build remains
+(`go 1.26.0` is required by the patched x/net dependency). The Server build remains
 CGO-free for linux/amd64 with GOAMD64=v1. CI validates actual image runtime
 versions, emits package inventory and SPDX SBOM artifacts, and fails on known
 HIGH/CRITICAL image vulnerabilities. These checks are candidate-build evidence,

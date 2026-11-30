@@ -53,8 +53,9 @@ emitted as a CI artifact; each candidate's immutable image digest remains the
 final record of the resolved package set.
 
 The Server is built with the official Go 1.27.4 Alpine 3.24 builder, pinned by
-its multi-platform index digest. `server/go.mod` keeps `go 1.25.0` as the
-minimum language/module version and declares `toolchain go1.27.4`. Production
+its multi-platform index digest. `server/go.mod` now requires `go 1.26.0`,
+matching patched `golang.org/x/net v0.60.0`, and declares
+`toolchain go1.27.4`. Production
 builds remain `CGO_ENABLED=0`, `linux/amd64`, and `GOAMD64=v1`; the Docker build
 checks the actual compiler and binary build information. The Server runtime
 uses the same pinned Alpine 3.24.4 base as the Client.
