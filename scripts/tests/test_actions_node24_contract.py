@@ -42,6 +42,7 @@ class ActionsNode24ContractTests(unittest.TestCase):
         for workflow in (ci, workflow_27, publisher):
             self.assertIn('node-version: "22"', workflow)
             self.assertIn("package-manager-cache: false", workflow)
+        self.assertIn("published-image-validation:", publisher)
 
     def test_candidate_artifact_name_and_path_contract_are_preserved(self):
         workflow = (WORKFLOWS / "publish-hardwarestatus-3.0-candidate.yml").read_text(encoding="utf-8")

@@ -48,6 +48,8 @@ def metadata(
     labels[prefix + ".unifi.catalog.revision"] = catalog_revision
     labels[prefix + ".unifi.catalog.schema_version"] = "2"
     labels[prefix + ".unifi.catalog.sha256"] = catalog_sha
+    if version == "3.0":
+        labels.update(MODULE.RUNTIME_LABELS[component])
     env = []
     if component == "client":
         env = [
@@ -104,6 +106,10 @@ class CandidatePublishStateTests(unittest.TestCase):
         server = present("server", metadata("server", version="3.0"))
         client = present("client", metadata("client", version="3.0"))
         self.assertEqual(classify(server, client, "3.0")["action"], "ALREADY_PUBLISHED")
+        wrong_runtime = metadata("client", version="3.0")
+        wrong_runtime["labels"]["io.hardwarestatus.runtime.python"] = "3.8"
+        with self.assertRaisesRegex(MODULE.CandidateStateError, "runtime_label"):
+            classify(MODULE.Observation("ABSENT"), present("client", wrong_runtime), "3.0")
         with self.assertRaisesRegex(MODULE.CandidateStateError, "provenance mismatch"):
             classify(present("server"), MODULE.Observation("ABSENT"), "3.0")
         with self.assertRaisesRegex(MODULE.CandidateStateError, "unsupported"):
@@ -296,12 +302,29 @@ class CandidatePublishStateTests(unittest.TestCase):
         self.assertIn("merge-base --is-ancestor", workflow)
         self.assertIn("org.opencontainers.image.version=3.0", workflow)
         self.assertIn("VERSION=3.0", workflow)
+        self.assertIn("govulncheck@v1.10.0", workflow)
         self.assertEqual(workflow.count("packages: write"), 1)
         publish_section = workflow.split("\n  publish:\n", 1)[1]
         self.assertIn("environment:\n      name: hardwarestatus-3.0-candidate-publish", publish_section)
         self.assertNotIn(":latest", workflow)
         self.assertNotIn("io.hermesstatus.", workflow)
         self.assertNotIn("push:", workflow.split("\non:", 1)[1].split("\nconcurrency:", 1)[0])
+
+    def test_published_digest_validation_runs_in_read_only_job(self):
+        workflow = (ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml").read_text(encoding="utf-8")
+        publish_section = workflow.split("\n  publish:\n", 1)[1].split("\n  published-image-validation:\n", 1)[0]
+        validation_section = workflow.split("\n  published-image-validation:\n", 1)[1]
+        self.assertIn("server_digest: ${{ steps.verify.outputs.SERVER_DIGEST }}", publish_section)
+        self.assertIn("client_digest: ${{ steps.verify.outputs.CLIENT_DIGEST }}", publish_section)
+        self.assertNotIn("source/scripts/client_image_smoke.py", publish_section)
+        self.assertNotIn("source/scripts/install_trivy.sh", publish_section)
+        self.assertIn("packages: read", validation_section)
+        self.assertNotIn("packages: write", validation_section)
+        self.assertIn("needs.publish.outputs.server_digest", validation_section)
+        self.assertIn("needs.publish.outputs.client_digest", validation_section)
+        self.assertIn("python3 source/scripts/validate_image_provenance.py", validation_section)
+        self.assertIn("python3 source/scripts/client_image_smoke.py", validation_section)
+        self.assertIn("--exit-code 1", validation_section)
 
 
 if __name__ == "__main__":
