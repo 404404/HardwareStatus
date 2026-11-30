@@ -23,8 +23,8 @@ jobs:
       schema_version: ${{ steps.lock.outputs.schema_version }}
       sha256: ${{ steps.lock.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
         with:
           python-version: "3.14.10"
       - name: Read Catalog lock
@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -c 'import json; p=json.load(open("unifi-catalog.lock.json", encoding="utf-8")); print("revision=" + p["revision"]); print("schema_version=" + str(p["schema_version"])); print("sha256=" + p["catalog_sha256"])' >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           repository: 404404/UniFi_Catalog
           ref: ${{ steps.lock.outputs.revision }}
@@ -47,7 +47,7 @@ jobs:
           python3 scripts/acquire_unifi_catalog.py \
             --source-dir external/UniFi_Catalog \
             --output-dir clients/unifi_catalog
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
         with:
           name: hardwarestatus-ci-catalog
           path: clients/unifi_catalog
@@ -57,8 +57,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
         with:
           python-version: "3.14.10"
       - run: python3 scripts/validate_migration_contracts.py
@@ -70,8 +70,8 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0 (node24)
         with:
           go-version: "1.27.4"
           cache-dependency-path: server/go.sum
@@ -99,12 +99,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (node24)
         with:
           name: hardwarestatus-ci-catalog
           path: clients/unifi_catalog
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
         with:
           python-version: "3.14.10"
       - run: python3 -m unittest discover -s clients -p 'test_*.py'
@@ -117,12 +117,12 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (node24)
         with:
           name: hardwarestatus-ci-catalog
           path: clients/unifi_catalog
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
         with:
           python-version: "3.14.10"
       - name: Install the Client's runtime test dependencies
@@ -160,10 +160,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0 (node24)
         with:
           node-version: "22"
+          package-manager-cache: false
       - run: find web -type f -name '*.js' -print0 | xargs -0 -n1 node --check
       - run: node --test web/js/app.test.js
       - run: python3 scripts/check_release_boundaries.py
@@ -172,7 +173,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
       - run: ADMIN_TOKEN=ci-placeholder docker compose -f docker-compose-server.yml config --quiet
       - run: SERVER=192.0.2.10 SERVERSTATUS_USER=ci-node PASSWORD=ci-placeholder CLIENT_PRIVILEGED=false HERMES_ROOT_HOST=/tmp/hermes CLIENT_STATUS_DIR_HOST=/tmp/client-status docker compose -f docker-compose-client.yml config --quiet
 
@@ -181,20 +182,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (node24)
         with:
           name: hardwarestatus-ci-catalog
           path: clients/unifi_catalog
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0 (node24)
       - name: Pull the immutable RC3 Client compatibility image
         env:
           RC3_CLIENT_IMAGE: ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd
         run: docker pull "$RC3_CLIENT_IMAGE"
       # The image smoke uses Node to render Server-projected UniFi HTML.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0 (node24)
         with:
           node-version: "22"
+          package-manager-cache: false
       - name: Prepare image provenance
         id: provenance
         shell: bash
@@ -204,7 +206,7 @@ jobs:
           echo "vcs_ref=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
           echo "build_date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
           echo "source=https://github.com/404404/HardwareStatus" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7.0.0 (node24)
         with:
           context: .
           file: Dockerfile.server
@@ -225,7 +227,7 @@ jobs:
           cache-from: type=gha,scope=server
           cache-to: type=gha,mode=max,scope=server
       - run: docker image inspect hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }} --format '{{json .Config.Entrypoint}}' | grep hardwarestatus-server
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7.0.0 (node24)
         with:
           context: .
           file: Dockerfile.client
@@ -288,7 +290,7 @@ jobs:
             --exit-code 1 --format json --output "$RUNNER_TEMP/server-vulnerabilities.json" "$server"
           "$trivy" image --scanners vuln --severity HIGH,CRITICAL \
             --exit-code 1 --format json --output "$RUNNER_TEMP/client-vulnerabilities.json" "$client"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
         if: always()
         with:
           name: hardwarestatus-3.0-runtime-and-supply-chain-${{ github.sha }}
@@ -304,7 +306,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           fetch-depth: 0
       - run: python3 scripts/check_release_boundaries.py
