@@ -58,6 +58,21 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Run pinned actionlint v1.7.12
+        shell: bash
+        run: |
+          set -euo pipefail
+          actionlint_version=1.7.12
+          actionlint_sha256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          archive="$RUNNER_TEMP/actionlint_${actionlint_version}_linux_amd64.tar.gz"
+          install_dir="$RUNNER_TEMP/actionlint-${actionlint_version}"
+          mkdir -p "$install_dir"
+          curl -fsSLo "$archive" "https://github.com/rhysd/actionlint/releases/download/v${actionlint_version}/actionlint_${actionlint_version}_linux_amd64.tar.gz"
+          printf '%s  %s\n' "$actionlint_sha256" "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$install_dir" actionlint
+          # Keep this gate focused on workflow syntax, expressions, and contexts;
+          # the independent shell guard is exercised by publisher regression tests.
+          "$install_dir/actionlint" -shellcheck= .github/workflows/*.yml
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
         with:
           python-version: "3.14.10"
