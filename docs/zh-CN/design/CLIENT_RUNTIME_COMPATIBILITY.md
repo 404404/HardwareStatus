@@ -41,8 +41,10 @@ smartmontools、util-linux、OpenSSH、iproute2、procps 和 CA 证书。禁止�
 或 CI 工件；每个候选的不可变镜像 digest 是已解析软件包集合的最终记录。
 
 Server 使用官方 Go 1.27.4 Alpine 3.24 builder，按多架构索引 digest 固定。
-`server/go.mod` 使用 `go 1.26.0`（匹配修复版 `golang.org/x/net v0.60.0` 的最低版本），并声明
-`toolchain go1.27.4`。生产构建继续使用 `CGO_ENABLED=0`、`linux/amd64` 和
+`server/go.mod` 使用 `go 1.26.0`，并声明 `toolchain go1.27.4`。由于镜像漏洞门禁在
+`golang.org/x/net v0.60.0` 中发现 HIGH 级 HTML parser 分配问题，现将其固定到
+`v0.62.0`，并同步固定兼容的 `x/crypto`、`x/sys`、`x/term`、`x/text` 最低版本。
+生产构建继续使用 `CGO_ENABLED=0`、`linux/amd64` 和
 `GOAMD64=v1`；Docker 构建会检查实际编译器及二进制 build information。Server
 运行时与 Client 使用同一 digest 固定的 Alpine 3.24.4 基础镜像。
 Go CI 还会使用固定版本的官方 `govulncheck` 检查 Server 模块中可达代码的已知漏洞；
