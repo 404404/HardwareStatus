@@ -1,5 +1,6 @@
 import copy
 import importlib.util
+import inspect
 import json
 import pathlib
 import re
@@ -143,6 +144,13 @@ class ImageProvenanceTests(unittest.TestCase):
                 SMOKE.SmokeFailure, "apk-policy:procps-ng"
             ):
                 SMOKE._inspect_client_runtime("candidate")
+
+    def test_client_runtime_probe_imports_regex_inside_the_container(self):
+        source = inspect.getsource(SMOKE._inspect_client_runtime)
+        self.assertRegex(
+            source,
+            r"code = r'''import [^\n]*\bre\b",
+        )
 
     def test_smoke_failure_names_safe_operation_without_echoing_command_or_stderr(self):
         secret = "smoke-secret-must-not-appear"

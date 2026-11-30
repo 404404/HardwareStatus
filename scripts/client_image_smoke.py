@@ -575,7 +575,7 @@ def _verify_catalog_in_client_image(image):
 
 
 def _inspect_client_runtime(image):
-    code = r'''import importlib.metadata, json, pathlib, platform, psutil, ssl, subprocess, sys, yaml
+    code = r'''import importlib.metadata, json, pathlib, platform, psutil, re, ssl, subprocess, sys, yaml
 
 def command(args):
     result = subprocess.run(args, capture_output=True, text=True, check=False)
