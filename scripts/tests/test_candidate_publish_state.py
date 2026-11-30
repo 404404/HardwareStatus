@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
 SCRIPT = ROOT / "scripts/candidate_publish_state.py"
 SPEC = importlib.util.spec_from_file_location("candidate_publish_state", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
@@ -228,6 +229,8 @@ class CandidatePublishStateTests(unittest.TestCase):
 
     def test_three_zero_uses_separate_immutable_tag_and_provenance(self):
         self.assertEqual(MODULE.candidate_tag(SOURCE_SHA, "3.0"), "3.0-" + SOURCE_SHA)
+        with self.assertRaises(MODULE.CandidateStateError):
+            MODULE.candidate_tag("a" * 12, "3.0")
         plan = classify(MODULE.Observation("ABSENT"), MODULE.Observation("ABSENT"), "3.0")
         self.assertEqual(plan["candidate_tag"], "3.0-" + SOURCE_SHA)
         server = present("server", metadata("server", version="3.0"))
@@ -481,15 +484,13 @@ class CandidatePublishStateTests(unittest.TestCase):
         validation_section = workflow.split("\n  published-image-validation:\n", 1)[1]
         self.assertIn("server_digest: ${{ steps.verify.outputs.SERVER_DIGEST }}", publish_section)
         self.assertIn("client_digest: ${{ steps.verify.outputs.CLIENT_DIGEST }}", publish_section)
-        self.assertNotIn("source/scripts/client_image_smoke.py", publish_section)
-        self.assertNotIn("source/scripts/install_trivy.sh", publish_section)
+        self.assertNotIn("source/scripts/validate_candidate_images.py", publish_section)
         self.assertIn("packages: read", validation_section)
         self.assertNotIn("packages: write", validation_section)
         self.assertIn("needs.publish.outputs.server_digest", validation_section)
         self.assertIn("needs.publish.outputs.client_digest", validation_section)
-        self.assertIn("python3 source/scripts/validate_image_provenance.py", validation_section)
-        self.assertIn("python3 source/scripts/client_image_smoke.py", validation_section)
-        self.assertIn("--exit-code 1", validation_section)
+        self.assertIn("python3 source/scripts/validate_candidate_images.py", validation_section)
+        self.assertIn("--reference-mode registry-digest", validation_section)
 
 
 if __name__ == "__main__":

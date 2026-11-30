@@ -136,6 +136,40 @@ def assert_publisher_output_contract(workflow, root=ROOT):
     if outputs.get("client_digest") != "${{ steps.verify.outputs.CLIENT_DIGEST }}":
         raise AssertionError("publish client_digest must be wired to verify.CLIENT_DIGEST")
 
+    validation = jobs["published-image-validation"]
+    validation_script = next(
+        (step for step in validation.get("steps", [])
+         if step.get("name") == "Run shared qualification against published immutable digests"),
+        None,
+    )
+    if validation_script is None or "source/scripts/validate_candidate_images.py" not in validation_script.get("run", ""):
+        raise AssertionError("published images must use the shared candidate qualification entrypoint")
+    if "--reference-mode registry-digest" not in validation_script["run"]:
+        raise AssertionError("published-image qualification must enforce Registry digest references")
+    candidate_source_dir = os.environ.get("HARDWARESTATUS_CANDIDATE_SOURCE_DIR")
+    candidate_root = pathlib.Path(candidate_source_dir) if candidate_source_dir else root
+    shared_validator = candidate_root / "scripts/validate_candidate_images.py"
+    if candidate_source_dir and not shared_validator.is_file():
+        raise AssertionError("candidate source does not contain the shared image qualification entrypoint")
+    if shared_validator.is_file():
+        validator_text = shared_validator.read_text(encoding="utf-8")
+        for command_contract in (
+            "validate_image_provenance.py",
+            "client_image_smoke.py",
+            "install_trivy.sh",
+            "spdx-json",
+            "HIGH,CRITICAL",
+        ):
+            if command_contract not in validator_text:
+                raise AssertionError("shared image validator is missing a required check: " + command_contract)
+    candidate_tag_contract = candidate_root / "scripts/candidate_tag_contract.py"
+    trusted_tag_contract = root / "scripts/candidate_tag_contract.py"
+    if candidate_source_dir and (
+        not candidate_tag_contract.is_file()
+        or candidate_tag_contract.read_bytes() != trusted_tag_contract.read_bytes()
+    ):
+        raise AssertionError("candidate source and trusted Publisher must use the identical candidate-tag contract")
+
     artifacts = []
     for job_id, job in jobs.items():
         for step in job.get("steps", []):
@@ -158,6 +192,24 @@ class CandidatePublisherOutputContractTests(unittest.TestCase):
 
     def test_all_five_jobs_have_consistent_steps_outputs_needs_and_artifacts(self):
         assert_publisher_output_contract(self.workflow)
+
+    def test_published_image_validation_uses_shared_digest_only_entrypoint(self):
+        validation = self.workflow["jobs"]["published-image-validation"]
+        step = next(
+            item for item in validation["steps"]
+            if item.get("name") == "Run shared qualification against published immutable digests"
+        )
+        self.assertIn("--reference-mode registry-digest", step["run"])
+        self.assertIn("source/scripts/validate_candidate_images.py", step["run"])
+
+        broken = copy.deepcopy(self.workflow)
+        step = next(
+            item for item in broken["jobs"]["published-image-validation"]["steps"]
+            if item.get("name") == "Run shared qualification against published immutable digests"
+        )
+        step["run"] = "python3 source/scripts/validate_image_provenance.py"
+        with self.assertRaisesRegex(AssertionError, "shared candidate qualification entrypoint"):
+            assert_publisher_output_contract(broken)
 
     def test_missing_verify_id_is_rejected(self):
         broken = copy.deepcopy(self.workflow)

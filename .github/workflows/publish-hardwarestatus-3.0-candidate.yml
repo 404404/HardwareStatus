@@ -420,7 +420,7 @@ jobs:
           docker pull "$SERVER_IMAGE"
           docker pull "$CLIENT_IMAGE"
           docker pull ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd
-      - name: Revalidate immutable provenance and authenticated Device v2 smoke
+      - name: Run shared qualification against published immutable digests
         env:
           SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
           CATALOG_REVISION: ${{ needs.catalog.outputs.revision }}
@@ -432,9 +432,11 @@ jobs:
           CLIENT_IMAGE: ghcr.io/404404/hardwarestatus-client@${{ needs.publish.outputs.client_digest }}
         run: |
           set -euo pipefail
-          python3 source/scripts/validate_image_provenance.py \
+          python3 source/scripts/validate_candidate_images.py \
+            --reference-mode registry-digest \
             --server-image "$SERVER_IMAGE" \
             --client-image "$CLIENT_IMAGE" \
+            --rc3-client-image ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd \
             --candidate-tag "$CANDIDATE_TAG" \
             --version 3.0 \
             --revision "$SOURCE_SHA" \
@@ -443,32 +445,7 @@ jobs:
             --catalog-revision "$CATALOG_REVISION" \
             --catalog-schema-version "$CATALOG_SCHEMA_VERSION" \
             --catalog-sha256 "$CATALOG_SHA256" \
-            --require-server-catalog-provenance
-          python3 source/scripts/client_image_smoke.py \
-            --server-image "$SERVER_IMAGE" \
-            --client-image "$CLIENT_IMAGE" \
-            --rc3-client-image ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd \
-            --source-sha "$SOURCE_SHA" \
-            --version 3.0 \
-            --catalog-revision "$CATALOG_REVISION" \
-            --catalog-schema-version "$CATALOG_SCHEMA_VERSION" \
-            --catalog-sha256 "$CATALOG_SHA256" \
-            --runtime-report "$RUNNER_TEMP/hardwarestatus-client-runtime.json"
-      - name: Generate published-image SPDX SBOMs and vulnerability reports
-        env:
-          SERVER_IMAGE: ghcr.io/404404/hardwarestatus-server@${{ needs.publish.outputs.server_digest }}
-          CLIENT_IMAGE: ghcr.io/404404/hardwarestatus-client@${{ needs.publish.outputs.client_digest }}
-        run: |
-          set -euo pipefail
-          bash source/scripts/install_trivy.sh "$RUNNER_TEMP"
-          "$RUNNER_TEMP/trivy" image --scanners vuln --format spdx-json \
-            --output "$RUNNER_TEMP/server.spdx.json" "$SERVER_IMAGE"
-          "$RUNNER_TEMP/trivy" image --scanners vuln --format spdx-json \
-            --output "$RUNNER_TEMP/client.spdx.json" "$CLIENT_IMAGE"
-          "$RUNNER_TEMP/trivy" image --scanners vuln --severity HIGH,CRITICAL \
-            --exit-code 1 --format json --output "$RUNNER_TEMP/server-vulnerabilities.json" "$SERVER_IMAGE"
-          "$RUNNER_TEMP/trivy" image --scanners vuln --severity HIGH,CRITICAL \
-            --exit-code 1 --format json --output "$RUNNER_TEMP/client-vulnerabilities.json" "$CLIENT_IMAGE"
+            --output-dir "$RUNNER_TEMP"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
         if: always()
         with:
