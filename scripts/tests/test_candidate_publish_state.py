@@ -310,6 +310,15 @@ class CandidatePublishStateTests(unittest.TestCase):
         self.assertNotIn("io.hermesstatus.", workflow)
         self.assertNotIn("push:", workflow.split("\non:", 1)[1].split("\nconcurrency:", 1)[0])
 
+    def test_three_zero_validation_downloads_go_modules_before_go_tests(self):
+        workflow = (ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml").read_text(encoding="utf-8")
+        validate_section = workflow.split("\n  validate:\n", 1)[1].split("\n  publish:\n", 1)[0]
+        self.assertIn("- run: go mod download", validate_section)
+        self.assertLess(
+            validate_section.index("- run: go mod download"),
+            validate_section.index("- run: go test ./..."),
+        )
+
     def test_published_digest_validation_runs_in_read_only_job(self):
         workflow = (ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml").read_text(encoding="utf-8")
         publish_section = workflow.split("\n  publish:\n", 1)[1].split("\n  published-image-validation:\n", 1)[0]

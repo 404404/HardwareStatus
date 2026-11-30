@@ -178,6 +178,7 @@ jobs:
         run: test "$(go version)" = "go version go1.27.4 linux/amd64"
       - name: Bootstrap workflow and state-machine tests
         run: python3 -m unittest discover -s scripts/tests -p 'test_candidate_*.py'
+      - run: go mod download
       - run: python3 source/scripts/validate_migration_contracts.py
       - run: python3 -m unittest discover -s source/clients -p 'test_*.py'
       - run: python3 -m unittest discover -s source/scripts/tests -p 'test_*.py'
