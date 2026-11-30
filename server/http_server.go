@@ -196,10 +196,10 @@ func (a *App) healthHandler(c *gin.Context) {
 	running := a.agentRunning.Load()
 	c.JSON(http.StatusOK, gin.H{
 		"ok": true, "enabled": a.opts.AdminToken != "",
-		"service":    gin.H{"running": true, "pid": os.Getpid(), "version": version, "uptime": int64(time.Since(a.startedAt).Seconds()), "generation": a.generation.Load()},
-		"agent":      gin.H{"running": running, "address": a.opts.AgentAddr},
+		"service":     gin.H{"running": true, "pid": os.Getpid(), "version": version, "uptime": int64(time.Since(a.startedAt).Seconds()), "generation": a.generation.Load()},
+		"agent":       gin.H{"running": running, "address": a.opts.AgentAddr},
 		"persistence": a.persistenceHealthStatus(),
-		"configPath": a.opts.ConfigPath,
+		"configPath":  a.opts.ConfigPath,
 	})
 }
 
