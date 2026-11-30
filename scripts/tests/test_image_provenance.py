@@ -199,6 +199,25 @@ class ImageProvenanceTests(unittest.TestCase):
         self.assertEqual(message, "Client image runtime inventory timed out")
         self.assertNotIn(secret, message)
 
+    def test_frontend_smoke_failures_have_safe_scenario_specific_operation_names(self):
+        operations = []
+
+        def record_run(*args, **kwargs):
+            operations.append(kwargs.get("operation"))
+            return SimpleNamespace(stdout="FRONTEND_RENDER=PASS")
+
+        with patch.object(SMOKE, "_run", side_effect=record_run):
+            SMOKE._verify_unifi_frontend_render({}, pathlib.Path("."), "udm-se")
+            SMOKE._verify_unifi_frontend_render({}, pathlib.Path("."), "ucg-max")
+
+        self.assertEqual(
+            operations,
+            [
+                "render isolated UDM SE/RPS frontend fixture",
+                "render isolated RPS/Pro Max frontend fixture",
+            ],
+        )
+
     def test_server_image_smoke_checks_udw_only_in_site_fixture_that_contains_it(self):
         def port_records(device_id, model_id, count):
             return [

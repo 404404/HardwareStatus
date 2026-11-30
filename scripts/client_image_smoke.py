@@ -213,7 +213,7 @@ def _create_tls_material(directory):
         "-addext", "basicConstraints=critical,CA:TRUE",
         "-addext", "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign",
         "-addext", "extendedKeyUsage=serverAuth",
-    ])
+    ], operation="create isolated smoke TLS certificate")
     certificate.chmod(0o644)
     private_key.chmod(0o600)
     proxy_config = directory / "default.conf"
@@ -457,7 +457,10 @@ def _run_unifi_fixture_in_client_image(
     else:
         if not state["running"] or state["restart_count"] != 0:
             raise SmokeFailure("normal Client must be stable before the fixture report phase")
-        _run(["docker", "stop", client_name], timeout=30)
+        _run(
+            ["docker", "stop", client_name], timeout=30,
+            operation="stop Client before single-writer UniFi fixture",
+        )
     if _container_state(client_name)["running"]:
         raise SmokeFailure("normal Client did not stop before the single fixture writer started")
     # Device v2 stores second-resolution collection timestamps. Ensure each
@@ -541,7 +544,11 @@ def _verify_unifi_frontend_render(unifi, repository_root, scenario):
             "assert.match(s,/HDD/); assert.match(s,/未知/);"
             "assert.doesNotMatch(p,/USP RPS/); console.log('FRONTEND_RENDER=PASS');});\n"
         )
-        result = _run(["node", "-e", source], timeout=30, input_text=json.dumps(unifi, separators=(",", ":")))
+        result = _run(
+            ["node", "-e", source], timeout=30,
+            input_text=json.dumps(unifi, separators=(",", ":")),
+            operation="render isolated UDM SE/RPS frontend fixture",
+        )
         if "FRONTEND_RENDER=PASS" not in result.stdout:
             raise SmokeFailure("frontend did not render the UDM SE/RPS/storage fixture")
         return
@@ -556,7 +563,11 @@ def _verify_unifi_frontend_render(unifi, repository_root, scenario):
         "assert.match(p,/Fixture Pro Max 24/); assert.match(p,/Port 26/);"
         "assert.doesNotMatch(p,/rps-device-01/); console.log('FRONTEND_RENDER=PASS');});\n"
     )
-    result = _run(["node", "-e", source], timeout=30, input_text=json.dumps(unifi, separators=(",", ":")))
+    result = _run(
+        ["node", "-e", source], timeout=30,
+        input_text=json.dumps(unifi, separators=(",", ":")),
+        operation="render isolated RPS/Pro Max frontend fixture",
+    )
     if "FRONTEND_RENDER=PASS" not in result.stdout:
         raise SmokeFailure("frontend did not render the Server-projected RPS and Pro Max fixture")
 
@@ -574,7 +585,7 @@ def _verify_catalog_in_client_image(image):
     _run([
         "docker", "run", "--rm", "--network", "none",
         "--entrypoint", "python3", image, "-c", code,
-    ], timeout=30)
+    ], timeout=30, operation="verify embedded Catalog in Client image")
 
 
 def _inspect_client_runtime(image):
@@ -698,7 +709,7 @@ def _populate_client_secret_volume(image, client_secrets, volume_name):
         "chmod 0400 /run/secrets/device-token && "
         "chmod 0400 /run/secrets/hardwarestatus-device-token && "
         "chmod 0600 /run/secrets/test-ca.crt",
-    ], timeout=30)
+    ], timeout=30, operation="initialize isolated Client secret volume")
 
 
 def _wait_for_rc3_accepted_report(server_name, client_name, device_id, previous_received_at):
@@ -892,7 +903,10 @@ def _preflight_client_runtime(image, secret_volume_name, client_env):
     for key, value in client_env.items():
         command.extend(["--env", key + "=" + value])
     command.extend(["--entrypoint", "python3", image, "-c", code])
-    result = _run(command, check=False, timeout=30)
+    result = _run(
+        command, check=False, timeout=30,
+        operation="preflight isolated Client configuration",
+    )
     if result.returncode != 0:
         diagnostic = next(
             (line.strip() for line in result.stdout.splitlines()
@@ -951,12 +965,18 @@ def run_smoke(arguments):
         client_ca.write_bytes(certificate.read_bytes())
         client_ca.chmod(0o600)
         try:
-            _run(["docker", "volume", "create", secret_volume_name])
+            _run(
+                ["docker", "volume", "create", secret_volume_name],
+                operation="create isolated smoke secret volume",
+            )
             volume_created = True
             _populate_client_secret_volume(
                 arguments.client_image, client_secrets, secret_volume_name
             )
-            _run(["docker", "network", "create", "--internal", network_name])
+            _run(
+                ["docker", "network", "create", "--internal", network_name],
+                operation="create isolated internal smoke network",
+            )
             network_created = True
             server_ip, proxy_ip = _network_addresses(network_name)
 
@@ -985,7 +1005,7 @@ def run_smoke(arguments):
                 "--web-dir=/app/web",
                 "--http=:80",
                 "--agent=127.0.0.1:35601",
-            ])
+            ], operation="start isolated candidate Server")
             _wait_for_server_health(server_name)
 
             created.append(proxy_name)
@@ -996,7 +1016,7 @@ def run_smoke(arguments):
                 "--mount", "type=bind,src=" + str(proxy_config) + ",dst=/etc/nginx/conf.d/default.conf,readonly",
                 "--mount", "type=bind,src=" + str(certificate_directory) + ",dst=/etc/nginx/certs,readonly",
                 "nginx:1.27-alpine",
-            ])
+            ], operation="start isolated TLS proxy")
             client_env = {
                 "HARDWARESTATUS_SERVER_URL": "https://hardwarestatus-smoke-proxy:8443",
                 "HARDWARESTATUS_DEVICE_ID": device_id,
@@ -1027,7 +1047,7 @@ def run_smoke(arguments):
                 run_client.extend(["--env", key + "=" + value])
             run_client.append(arguments.client_image)
             created.append(client_name)
-            _run(run_client)
+            _run(run_client, operation="start isolated candidate Client")
 
             device = _wait_for_accepted_report(
                 server_name, client_name, device_id, arguments
@@ -1057,8 +1077,14 @@ def run_smoke(arguments):
                 secret_volume_name, certificate, server_name,
                 fixture_device.get("received_at"),
             )
-            _run(["docker", "exec", server_name, "test", "-s", "/app/data/stats.json"])
-            _run(["docker", "exec", server_name, "test", "-s", "/app/data/device-state-v2.json"])
+            _run(
+                ["docker", "exec", server_name, "test", "-s", "/app/data/stats.json"],
+                operation="verify isolated Server stats persistence",
+            )
+            _run(
+                ["docker", "exec", server_name, "test", "-s", "/app/data/device-state-v2.json"],
+                operation="verify isolated Server Device v2 state persistence",
+            )
             print("CLIENT_IMAGE_SMOKE=PASS")
             print("DEVICE_V2_REPORT=ACCEPTED")
             print("DEVICE_ID=" + device_id)
