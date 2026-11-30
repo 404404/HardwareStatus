@@ -578,7 +578,20 @@ def _inspect_client_runtime(image):
     code = r'''import importlib.metadata, json, pathlib, platform, psutil, ssl, subprocess, sys, yaml
 
 def command(args):
-    result = subprocess.run(args, capture_output=True, text=True, check=True)
+    result = subprocess.run(args, capture_output=True, text=True, check=False)
+    if result.returncode:
+        if args[:2] == ["apk", "policy"] and len(args) == 3 and args[2] in packages.values():
+            check_name = "apk-policy:" + args[2]
+        elif args == ["apk", "info", "-vv"]:
+            check_name = "apk-info"
+        elif args == ["smartctl", "--version"]:
+            check_name = "smartctl-version"
+        elif args == ["ssh", "-V"]:
+            check_name = "openssh-version"
+        else:
+            check_name = "runtime-command"
+        print(json.dumps({"probe_error": check_name}))
+        sys.exit(0)
     return (result.stdout + result.stderr).strip()
 
 packages = {
@@ -606,9 +619,13 @@ for package, apk_name in packages.items():
         if package_prefix.match(line.strip())
     ]
     if len(matches) != 1:
-        raise SystemExit("runtime package inventory is incomplete: " + package)
+        print(json.dumps({"probe_error": "apk-package-record:" + package}))
+        sys.exit(0)
     installed[package] = matches[0]
-policy = {package: command(["apk", "policy", package]) for package in packages}
+policy = {
+    package: command(["apk", "policy", apk_name])
+    for package, apk_name in packages.items()
+}
 smartctl = command(["smartctl", "--version"]).splitlines()[0]
 ssh = command(["ssh", "-V"])
 report = {
@@ -636,6 +653,11 @@ print(json.dumps(report, sort_keys=True))
         report = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
         raise SmokeFailure("Client image runtime inventory was not valid JSON") from exc
+    if report.get("probe_error"):
+        raise SmokeFailure(
+            "Client runtime inventory check failed: "
+            + str(report["probe_error"])
+        )
     if report.get("alpine_release") != "3.24.4":
         raise SmokeFailure("Client image Alpine release does not match the pinned 3.24.4 runtime")
     if not re.fullmatch(r"3\.14\.[0-9]+", str(report.get("python", ""))):

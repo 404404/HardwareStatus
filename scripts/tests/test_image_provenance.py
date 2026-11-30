@@ -134,6 +134,16 @@ class ImageProvenanceTests(unittest.TestCase):
             ]
             self.assertEqual(exact, expected)
 
+    def test_runtime_inventory_reports_only_allowlisted_probe_failure_identifier(self):
+        result = SimpleNamespace(
+            stdout=json.dumps({"probe_error": "apk-policy:procps-ng"})
+        )
+        with patch.object(SMOKE, "_run", return_value=result):
+            with self.assertRaisesRegex(
+                SMOKE.SmokeFailure, "apk-policy:procps-ng"
+            ):
+                SMOKE._inspect_client_runtime("candidate")
+
     def test_smoke_failure_names_safe_operation_without_echoing_command_or_stderr(self):
         secret = "smoke-secret-must-not-appear"
         stderr = "private docker diagnostic must not appear"
