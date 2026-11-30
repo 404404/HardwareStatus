@@ -13,6 +13,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 import ssl
 import stat
 import time
@@ -85,6 +86,7 @@ def _safe_error(code: str):
         "api_target_resolution": "UniFi API target device could not be resolved",
         "api_target_ambiguity": "UniFi API gateway identity is ambiguous",
         "api_target_identity_mismatch": "UniFi API gateway does not match the configured SSH target",
+        "api_target_identity_unresolved": "UniFi API gateway could not be matched to the SSH-authenticated device",
         "api_site_reference_missing": "UniFi site internal reference is unavailable",
     }
     return {
@@ -297,7 +299,7 @@ def _normalized_token(value):
     return "".join(char for char in str(value or "").casefold() if char.isalnum())
 
 
-def _target_device(devices, profile_id=None, *, target_host=None):
+def _target_device(devices, profile_id=None, *, target_host=None, ssh_identity=None):
     """Select a unique live gateway from observed role/Catalog identity.
 
     ``profile_id`` remains an ignored compatibility argument. Configured hints
@@ -318,27 +320,51 @@ def _target_device(devices, profile_id=None, *, target_host=None):
         if is_gateway and state is not False:
             candidates.append((item, state))
 
+    ssh_identity = ssh_identity if isinstance(ssh_identity, dict) else {}
     configured_address = _runtime_address(target_host)
-    if configured_address is not None and candidates:
-        exact = [item for item, _ in candidates if _runtime_address(_first(
-            item, "management_ip", "managementIp", "ip_address", "ipAddress", "ip"
-        )) == configured_address]
-        if len(exact) == 1:
-            return exact[0]
-        if len(exact) > 1:
-            raise APIError("api_target_ambiguity")
-        addresses = [
-            _runtime_address(_first(item, "management_ip", "managementIp", "ip_address", "ipAddress", "ip"))
-            for item, _ in candidates
-        ]
-        if addresses and all(address is not None for address in addresses):
+    local_addresses = {
+        address for value in ssh_identity.get("local_addresses", [])
+        if (address := _runtime_address(value)) is not None
+    }
+    local_macs = {
+        mac for value in ssh_identity.get("interface_macs", [])
+        if (mac := _normalized_mac(value)) is not None
+    }
+
+    def candidate_address(item):
+        return _runtime_address(_first(item, "management_ip", "managementIp", "ip_address", "ipAddress", "ip"))
+
+    def candidate_mac(item):
+        return _normalized_mac(_first(item, "mac", "mac_address", "macAddress", "hardware_address", "hardwareAddress"))
+
+    # Collect independent positive identity proofs. A configured host may be
+    # an SSH-side interface address while UniFi reports a different management
+    # address; matching the API address to the authenticated SSH interface or
+    # matching the controller MAC to an SSH interface still proves identity.
+    proof_sets = []
+    if configured_address is not None:
+        proof_sets.append({id(item) for item, _ in candidates if candidate_address(item) == configured_address})
+    if local_addresses:
+        proof_sets.append({id(item) for item, _ in candidates if candidate_address(item) in local_addresses})
+    if local_macs:
+        proof_sets.append({id(item) for item, _ in candidates if candidate_mac(item) in local_macs})
+    positive = [proof for proof in proof_sets if proof]
+    if positive:
+        matched_ids = set.intersection(*positive)
+        if not matched_ids:
             raise APIError("api_target_identity_mismatch")
-        # A configured IP with no exact observed match must not fall through
-        # to an unrelated sole-online record when other gateway candidates
-        # lack address evidence. Keep API identity unresolved; SSH collection
-        # remains independent and can still provide generic observations.
+        matched = [item for item, _ in candidates if id(item) in matched_ids]
+        if len(matched) == 1:
+            return matched[0]
+        raise APIError("api_target_ambiguity")
+
+    # The configured SSH destination is not itself proof that the sole API
+    # gateway is the same device. Without a positive cross-source match, keep
+    # the API identity unresolved while retaining site-level observations.
+    if target_host is not None:
         if len(candidates) > 1:
             raise APIError("api_target_ambiguity")
+        raise APIError("api_target_identity_unresolved")
     online = [item for item, state in candidates if state is True]
     unknown_state = [item for item, state in candidates if state is None]
     if len(candidates) > 1 and online and unknown_state:
@@ -363,13 +389,13 @@ def _runtime_address(value):
         return None
 
 
-def _target_address_mismatch(configured_host, target):
-    """Compare only explicit IP identities; DNS names are not guessed/resolved."""
-    configured = _runtime_address(configured_host)
-    if configured is None or not isinstance(target, dict):
-        return False
-    observed = _runtime_address(_first(target, "management_ip", "managementIp", "ip_address", "ipAddress", "ip"))
-    return observed is not None and observed != configured
+def _normalized_mac(value):
+    if not isinstance(value, str):
+        return None
+    normalized = re.sub(r"[:-]", "", value.strip())
+    if len(normalized) != 12 or not re.fullmatch(r"[0-9a-fA-F]{12}", normalized):
+        return None
+    return normalized.lower()
 
 
 def _target_detail_conflicts(target, detail):
@@ -379,6 +405,14 @@ def _target_detail_conflicts(target, detail):
     inventory_id = _identifier(_first(target, "id", "device_id", "deviceId"))
     detail_id = _identifier(_first(detail, "id", "device_id", "deviceId"))
     if inventory_id and detail_id and inventory_id != detail_id:
+        return True
+    inventory_mac = _normalized_mac(_first(target, "mac", "mac_address", "macAddress", "hardware_address", "hardwareAddress"))
+    detail_mac = _normalized_mac(_first(detail, "mac", "mac_address", "macAddress", "hardware_address", "hardwareAddress"))
+    if inventory_mac and detail_mac and inventory_mac != detail_mac:
+        return True
+    inventory_serial = _normalized_token(_first(target, "serial", "serial_number", "serialNumber"))
+    detail_serial = _normalized_token(_first(detail, "serial", "serial_number", "serialNumber"))
+    if inventory_serial and detail_serial and inventory_serial != detail_serial:
         return True
     inventory_model = _text(_first(target, "model", "model_name", "modelName", "device_model"))
     detail_model = _text(_first(detail, "model", "model_name", "modelName", "device_model"))
@@ -1563,8 +1597,6 @@ def _static_ethernet_ports(model):
 
 def _ports(legacy_payload, target, previous_samples, sample_time, target_detail=None, devices=None):
     target_id = _identifier(target.get("id")) if isinstance(target, dict) else None
-    if not target_id:
-        return None, None
     known_devices = {}
     device_models = {}
     for device in [target] + list(devices or []):
@@ -1591,7 +1623,7 @@ def _ports(legacy_payload, target, previous_samples, sample_time, target_detail=
             continue
         matched = True
         matched_device_ids.add(device_id)
-        detail_capabilities = _detail_port_capabilities(target_detail) if device_id == target_id else {}
+        detail_capabilities = _detail_port_capabilities(target_detail) if target_id and device_id == target_id else {}
         static_ports = _static_ethernet_ports(model)
         raw_ports = legacy.get("port_table") if isinstance(legacy.get("port_table"), list) else []
         for port in raw_ports[:MAX_UNIFI_PORTS_PER_DEVICE]:
@@ -1772,7 +1804,7 @@ def _telemetry(payloads, *, site=None, target=None, previous_samples=None, sampl
     extra_wans = [payloads.get(name) for name, _ in WAN_ENDPOINTS if payloads.get(name) is not None]
     extra_wans.extend((_statistics_wans(payloads.get("device_stats")), _statistics_wans(payloads.get("legacy_stat_health")), _statistics_wans(payloads.get("legacy_stat_sysinfo")), _statistics_wans(payloads.get("legacy_stat_device"))))
     wans, uplinks = _wans_and_uplinks(devices, target_detail, extra_wans)
-    ports, port_summary = _ports(payloads.get("legacy_stat_device"), target, previous_samples if previous_samples is not None else {}, sample_time if sample_time is not None else time.monotonic(), target_detail=target_detail, devices=devices) if target is not None and payloads.get("legacy_stat_device") is not None else (None, None)
+    ports, port_summary = _ports(payloads.get("legacy_stat_device"), target, previous_samples if previous_samples is not None else {}, sample_time if sample_time is not None else time.monotonic(), target_detail=target_detail, devices=devices) if payloads.get("legacy_stat_device") is not None else (None, None)
     site_model = None
     if isinstance(site, dict):
         site_model = {"integration_id": site.get("id"), "internal_reference": site.get("internal_reference"), "name": site.get("name")}
@@ -1859,7 +1891,8 @@ class UniFiAPICollector:
         self._port_samples = {}
         self._clock = clock or time.monotonic
 
-    def collect(self):
+    def collect(self, *, ssh_identity=None):
+        ssh_identity = ssh_identity if isinstance(ssh_identity, dict) else None
         attempted = _now()
         deadline = self._clock() + API_COLLECTION_MAX_SECONDS
         try:
@@ -1971,24 +2004,18 @@ class UniFiAPICollector:
             device_records = _items(devices)
             if devices is not None:
                 try:
-                    target = _target_device(device_records, target_host=self.ssh_target_host)
-                    if _target_address_mismatch(self.ssh_target_host, target):
-                        error = _safe_error("api_target_identity_mismatch")
-                        failure_details["target_identity"] = error
-                        for item in endpoint_results:
-                            if item["name"] == "devices":
-                                item.update({"status": "error", "http_status": None, "error": error})
-                                break
-                        failures.append(("target_identity", error, True))
-                        target = None
+                    target = _target_device(
+                        device_records, target_host=self.ssh_target_host,
+                        ssh_identity=ssh_identity,
+                    )
                 except APIError as exc:
                     error = _safe_error(exc.code)
-                    failure_details["devices"] = error
-                    for item in endpoint_results:
-                        if item["name"] == "devices":
-                            item.update({"status": "error", "http_status": None, "error": error})
-                            break
-                    failures.append(("devices", error, True))
+                    failure_details["target_identity"] = error
+                    endpoint_results.append({
+                        "name": "target_identity", "required": True,
+                        "status": "error", "http_status": None, "error": error,
+                    })
+                    failures.append(("target_identity", error, True))
                 if target is not None:
                     device_id = _identifier(target.get("id"))
                     detail = call("device_detail", _site_path(site_id, "devices", device_id), required=True)
@@ -2002,31 +2029,33 @@ class UniFiAPICollector:
                         failures.append(("device_detail", error, True))
                         payloads.pop("device_detail", None)
                         detail = None
-                    stats = call("device_stats", _site_path(site_id, "devices", device_id, "statistics/latest"), required=True)
-                    if detail is None or stats is None:
-                        # The individual required endpoint entries above carry
-                        # the actionable failure. Do not collapse them into a
-                        # duplicate devices error.
-                        pass
-                    call("clients", _site_path(site_id, "clients"), required=False)
-                    call("networks", _site_path(site_id, "networks"), required=False)
-                    internal_reference = _identifier(selected_site.get("internal_reference"))
-                    call("lags", _site_path(site_id, "switching/lags"), required=False)
-                    if internal_reference:
-                        call("legacy_stat_device", _legacy_site_path(internal_reference, "stat/device"), required=False)
-                        call("legacy_stat_health", _legacy_site_path(internal_reference, "stat/health"), required=False)
-                        call("legacy_stat_sysinfo", _legacy_site_path(internal_reference, "stat/sysinfo"), required=False)
-                        call("topology", _v2_site_path(internal_reference, "topology"), required=False)
-                        call("port_anomalies", _v2_site_path(internal_reference, "ports/port-anomalies"), required=False)
-                    call("wan_official", _site_path(site_id, "wans"), required=False)
-                    if internal_reference:
-                        call("wan_enriched", _v2_site_path(internal_reference, "wan/enriched-configuration"), required=False)
-                        call("wan_load_balance", _v2_site_path(internal_reference, "wan/load-balancing/status"), required=False)
-                        call("wan_load_balance_config", _v2_site_path(internal_reference, "wan/load-balancing/configuration"), required=False)
-                        call("wan_slas", _v2_site_path(internal_reference, "wan-slas"), required=False)
-                        groups = _network_groups(payloads.get("wan_enriched"))
-                        if groups:
-                            call_many("wan_isp_status", [_v2_site_path(internal_reference, f"wan/{quote(group, safe='')}/isp-status") for group in groups], identities=groups)
+                        target = None
+                    if target is not None:
+                        call("device_stats", _site_path(site_id, "devices", device_id, "statistics/latest"), required=True)
+
+            # These endpoints describe the selected site, not a single
+            # verified gateway. Keep collecting them even when cross-source
+            # gateway identity is unresolved, so useful site inventory, ports
+            # and RPS data are not discarded with a target-resolution error.
+            call("clients", _site_path(site_id, "clients"), required=False)
+            call("networks", _site_path(site_id, "networks"), required=False)
+            internal_reference = _identifier(selected_site.get("internal_reference"))
+            call("lags", _site_path(site_id, "switching/lags"), required=False)
+            if internal_reference:
+                call("legacy_stat_device", _legacy_site_path(internal_reference, "stat/device"), required=False)
+                call("legacy_stat_health", _legacy_site_path(internal_reference, "stat/health"), required=False)
+                call("legacy_stat_sysinfo", _legacy_site_path(internal_reference, "stat/sysinfo"), required=False)
+                call("topology", _v2_site_path(internal_reference, "topology"), required=False)
+                call("port_anomalies", _v2_site_path(internal_reference, "ports/port-anomalies"), required=False)
+            call("wan_official", _site_path(site_id, "wans"), required=False)
+            if internal_reference:
+                call("wan_enriched", _v2_site_path(internal_reference, "wan/enriched-configuration"), required=False)
+                call("wan_load_balance", _v2_site_path(internal_reference, "wan/load-balancing/status"), required=False)
+                call("wan_load_balance_config", _v2_site_path(internal_reference, "wan/load-balancing/configuration"), required=False)
+                call("wan_slas", _v2_site_path(internal_reference, "wan-slas"), required=False)
+                groups = _network_groups(payloads.get("wan_enriched"))
+                if groups:
+                    call_many("wan_isp_status", [_v2_site_path(internal_reference, f"wan/{quote(group, safe='')}/isp-status") for group in groups], identities=groups)
 
         summary = None
         if "info" in payloads:

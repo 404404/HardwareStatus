@@ -70,10 +70,11 @@ unknown presence as unknown and does not derive it from the integrated SSD.
 The new Server retains the Device v2 identity, authentication, replay checks,
 and existing persistence schema. The compatibility tests exercise the legacy
 wire shape and the new fields in the current source; they are not a binary
-rollback qualification. A strict RC3 Server predates the `auto` profile hint
-and the added storage members, so a 3.0 Client reporting UniFi data to that
-Server is not a supported rollback path. Do not point a 3.0 Client at RC3
-Server and do not let old and new Clients write the same Device v2 identity.
+rollback qualification. A strict RC3 Server predates the `auto` profile hint,
+the added storage members, and the logical `target_identity` endpoint. A 3.0
+Client reporting UniFi data to that Server is not a supported rollback path.
+Do not point a 3.0 Client at RC3 Server and do not let old and new Clients
+write the same Device v2 identity.
 
 Upgrade Server first, retaining the existing state directory and taking a
 consistent, checksummed pre-upgrade snapshot plus the corresponding `~`
@@ -89,7 +90,7 @@ gateway.
 | --- | --- | --- |
 | RC3 Client | 3.0 Server | Intended compatibility; source/contract coverage is not a live-device result. |
 | 3.0 Client | 3.0 Server | Required candidate image smoke and field qualification. |
-| 3.0 Client | RC3 Server | Unsupported for UniFi reports; strict RC3 contracts predate the new hint and storage members. |
+| 3.0 Client | RC3 Server | Unsupported for UniFi reports; strict RC3 contracts predate the new hint, storage members, and `target_identity` endpoint. |
 
 ## Release and deployment boundary
 

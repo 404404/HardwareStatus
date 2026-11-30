@@ -644,7 +644,7 @@ func extensionOpenAPISchemas() map[string]any {
 		"error": nullableRef("ExtensionError"), "devices": map[string]any{"type": "array", "maxItems": MaxUniFiRPSDevices, "items": uniFiRPSDevice},
 	})
 	uniFiAPIEndpoint := requiredObject([]string{"name", "required", "status", "http_status", "error"}, map[string]any{
-		"name":        map[string]any{"type": "string", "enum": []string{"info", "sites", "devices", "device_detail", "device_stats", "normalization", "clients", "networks", "lags", "legacy_stat_device", "legacy_stat_health", "legacy_stat_sysinfo", "topology", "port_anomalies", "wan_official", "wan_enriched", "wan_isp_status", "wan_load_balance", "wan_load_balance_config", "wan_slas"}},
+		"name":        map[string]any{"type": "string", "enum": []string{"info", "sites", "devices", "target_identity", "device_detail", "device_stats", "normalization", "clients", "networks", "lags", "legacy_stat_device", "legacy_stat_health", "legacy_stat_sysinfo", "topology", "port_anomalies", "wan_official", "wan_enriched", "wan_isp_status", "wan_load_balance", "wan_load_balance_config", "wan_slas"}},
 		"required":    map[string]any{"type": "boolean"},
 		"status":      map[string]any{"type": "string", "enum": []string{"ok", "error", "unsupported"}},
 		"http_status": map[string]any{"type": []string{"integer", "null"}, "minimum": 100, "maximum": 599},

@@ -187,7 +187,7 @@ class UniFiContractTests(unittest.TestCase):
         class FakeAPI:
             def __init__(self, *_args, **_kwargs):
                 pass
-            def collect(self):
+            def collect(self, *, ssh_identity=None):
                 return {"telemetry": {"identity": {"model": "Future Gateway"}}}
 
         config = SimpleNamespace(
@@ -213,7 +213,7 @@ class UniFiContractTests(unittest.TestCase):
         class FailedAPI:
             def __init__(self, *_args, **_kwargs):
                 pass
-            def collect(self):
+            def collect(self, *, ssh_identity=None):
                 return {
                     "enabled": True, "status": "unavailable", "last_attempt": "2026-11-29T00:00:00Z",
                     "last_success": None, "endpoints": [], "summary": None, "telemetry": None,
@@ -232,6 +232,31 @@ class UniFiContractTests(unittest.TestCase):
         self.assertIsNone(result["power"])
         self.assertEqual(result["profile"], "auto")
 
+    def test_ssh_identity_evidence_is_internal_and_not_projected_to_device_v2(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        observed = {}
+
+        class CapturingAPI:
+            def __init__(self, *_args, **_kwargs):
+                pass
+            def collect(self, *, ssh_identity=None):
+                observed["ssh_identity"] = copy.deepcopy(ssh_identity)
+                return {"telemetry": {"identity": {"model": "Future Gateway"}}}
+
+        raw = fixture("ucg-max-raw.json")
+        raw["ssh_identity"] = {
+            "local_addresses": ["192.0.2.10"],
+            "interface_macs": ["02:11:22:33:44:55"],
+        }
+        config = SimpleNamespace(profile_hint="auto", host="192.0.2.10", api=SimpleNamespace(enabled=True))
+        with patch("unifi_collector.UniFiAPICollector", CapturingAPI):
+            result = UniFiDomainCollector(config, raw_collector=_Raw([raw])).collect()
+        self.assertEqual(observed["ssh_identity"], raw["ssh_identity"])
+        self.assertNotIn("192.0.2.10", json.dumps(result))
+        self.assertNotIn("02:11:22:33:44:55", json.dumps(result))
+
     def test_verified_runtime_model_selects_adapter_not_configured_hint(self):
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -239,7 +264,7 @@ class UniFiContractTests(unittest.TestCase):
         class FakeAPI:
             def __init__(self, *_args, **_kwargs):
                 pass
-            def collect(self):
+            def collect(self, *, ssh_identity=None):
                 return {"telemetry": {"identity": {"model": "UniFi Dream Wall"}}}
 
         config = SimpleNamespace(

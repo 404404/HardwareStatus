@@ -18,12 +18,20 @@ identity 仍可保留运行时观测，但不会获得推测静态事实。
 
 配置字段 `profile` 只是受限提示：省略等价于 `auto`；旧值 `udw`、`ucg-max` 与安全格式的
 未来机型 slug（如 `udm-se`）均加载同一固定通用策略。提示不会被拼成文件路径、模块、命令或
-目标评分。API Gateway 目标仅由明确 Gateway 角色或 verified Catalog gateway alias 识别；排除
-明确离线项，并要求候选唯一。多个在线 Gateway 只有在配置 SSH/API IP 精确匹配唯一目标时才能绑定；
-否则保持歧义；若所有候选 IP 均已观察且均不匹配，则报告 `api_target_identity_mismatch`。设备名称
+目标评分。API Gateway 目标仅由明确 Gateway 角色或 verified Catalog gateway alias 识别，并排除明确
+离线项。绑定必须有跨来源正向证据：配置/API IP 精确匹配、API 管理地址出现在已通过 SSH 主机密钥
+验证的主机本地地址中，或 API inventory MAC 出现在该主机本地接口 MAC 中；且证据必须唯一指向一个
+Gateway。证据冲突为 `api_target_identity_mismatch`，多个候选为 `api_target_ambiguity`，证据不足为
+`api_target_identity_unresolved`。单一 Gateway、profile、名称或共享平台字符串都不是身份证据。身份
+未解析时仍保留站点级 API 观测，但不请求 Gateway 专属 detail/statistics，也不投影其静态能力。设备名称
 不参与匹配，也不对 DNS 名称做模糊解析。API 不可用时，通用 SSH 采集仍继续，但不选择专属
 adapter，也不投影静态能力。UDW 与 UCG Max 保留已验证 adapter；UDM SE 的脱敏现场证据没有
 证明需要额外机型专属 source，因此使用固定通用策略。升级顺序必须先 Server 后 Client。
+
+身份无法绑定时会记录必需的逻辑 `target_identity` endpoint（不是 HTTP 请求）。该 endpoint 属于
+3.0 扩展合同，严格的 RC3 Server 不接受它。RC3 Client → 3.0 Server 受支持，但 3.0 Client → RC3
+Server 不受支持。回滚必须先停止 3.0 Client，再一起恢复匹配的 RC3 Server/Client、兼容配置和升级前
+状态快照。
 
 物理端口归属键为 `(device_id, port_idx)`。运行时 port record、static row、WAN、uplink、fan、
 storage 和 power 都必须附着于它们所属的 verified device/interface。numeric management-IP 排序独立

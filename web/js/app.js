@@ -668,6 +668,9 @@ function unifiErrorText(unifi){
     api_normalization_failure: 'UniFi API 数据归一化失败',
     api_endpoint_unsupported: 'UniFi API 端点不支持',
     api_partial_failure: 'UniFi API 部分采集失败',
+    api_target_identity_mismatch: 'UniFi API 与 SSH 设备身份冲突',
+    api_target_identity_unresolved: '无法将 UniFi API 网关与 SSH 设备身份匹配',
+    api_target_ambiguity: 'UniFi API 网关身份存在歧义',
     host_key_failure: 'SSH 主机密钥验证失败',
     ssh_auth_failure: 'SSH 身份验证失败',
     ssh_timeout: 'SSH 采集超时',
@@ -800,6 +803,12 @@ function collectionDiagnosticsMarkup(value, unifi = null){
     partial: 'partial', disabled: 'not_configured', not_configured: 'not_configured',
     not_collected: 'not_observed'
   };
+  const endpointErrorLabels = {
+    api_target_identity_mismatch: 'UniFi API 与 SSH 观测到的设备身份冲突',
+    api_target_identity_unresolved: '缺少可将 UniFi API 网关与 SSH 设备匹配的身份观测',
+    api_target_ambiguity: '存在多个无法唯一匹配的 UniFi 网关',
+    api_target_resolution: '未找到可验证的 UniFi 网关目标'
+  };
   const endpoints = unifiIsConfigured(unifi) && Array.isArray(unifi?.api?.endpoints) ? unifi.api.endpoints : [];
   for(const endpoint of endpoints){
     const name = typeof endpoint?.name === 'string' && endpoint.name.trim() ? endpoint.name.trim().slice(0, 160) : 'unknown';
@@ -830,7 +839,7 @@ function collectionDiagnosticsMarkup(value, unifi = null){
       : '';
     const code = diagnostic.code || endpointError.code || '';
     const source = diagnostic.source || endpointError.source || '';
-    const reason = truncationReason || diagnostic.reason || endpointError.message || (status === 'not_configured' ? '该组件未在配置文件中开启采集' : '');
+    const reason = truncationReason || diagnostic.reason || endpointErrorLabels[endpointError.code] || endpointError.message || (status === 'not_configured' ? '该组件未在配置文件中开启采集' : '');
     const required = typeof endpoint?.required === 'boolean' ? (endpoint.required ? '是' : '否') : '-';
     const httpStatus = finiteNumber(endpoint?.http_status) === null ? '-' : formatInteger(endpoint.http_status);
     const component = endpoint?.name || diagnostic.component;

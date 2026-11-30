@@ -102,6 +102,9 @@ async function run(){
   assert.match(appSource, /未配置 UniFi 目标/);
   assert.equal(app.unifiErrorText({error: {code: 'payload_too_large'}}), 'UniFi 遥测数据过大');
   assert.equal(app.unifiErrorText({error: {code: 'api_normalization_failure'}}), 'UniFi API 数据归一化失败');
+  assert.equal(app.unifiErrorText({error: {code: 'api_target_identity_unresolved'}}), '无法将 UniFi API 网关与 SSH 设备身份匹配');
+  const targetIdentityDiagnostic = app.collectionDiagnosticsMarkup([], {configured: true, api: {endpoints: [{name: 'target_identity', required: true, status: 'error', error: {code: 'api_target_identity_unresolved', message: 'fallback'}}]}});
+  assert.match(targetIdentityDiagnostic, /缺少可将 UniFi API 网关与 SSH 设备匹配的身份观测/);
   assert.doesNotMatch(appSource, /已配置 UniFi 目标，但访问失败，请检查 SSH 密码和 API Key/);
   const collectionDiagnostics = app.collectionDiagnosticsMarkup([{domain: "hardware", component: "storage.physical_disks", status: "degraded", code: "smart_value_invalid", field: "hardware.storage.physical_disks[].error", reason: "<script>", source: "smartctl"}]);
   assert.match(collectionDiagnostics, /smart_value_invalid/);

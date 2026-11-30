@@ -308,7 +308,7 @@ func validateUniFiAPI(value *UniFiAPIStats) error {
 	if value.Status == "disabled" || len(value.Endpoints) > MaxUniFiAPIEndpoints {
 		return validationError(validationCodeInvalidValue, "unifi.api", "enabled API state is invalid")
 	}
-	allowed := map[string]bool{"info": true, "sites": true, "devices": true, "device_detail": true, "device_stats": true, "normalization": true, "clients": true, "networks": true, "legacy_stat_device": true, "lags": true, "topology": true, "port_anomalies": true, "wan_official": true, "wan_enriched": true, "wan_isp_status": true, "wan_load_balance": true, "wan_load_balance_config": true, "wan_slas": true, "legacy_stat_health": true, "legacy_stat_sysinfo": true}
+	allowed := map[string]bool{"info": true, "sites": true, "devices": true, "target_identity": true, "device_detail": true, "device_stats": true, "normalization": true, "clients": true, "networks": true, "legacy_stat_device": true, "lags": true, "topology": true, "port_anomalies": true, "wan_official": true, "wan_enriched": true, "wan_isp_status": true, "wan_load_balance": true, "wan_load_balance_config": true, "wan_slas": true, "legacy_stat_health": true, "legacy_stat_sysinfo": true}
 	seen := map[string]bool{}
 	okCount, failedCount := 0, 0
 	for _, endpoint := range value.Endpoints {

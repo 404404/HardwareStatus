@@ -49,9 +49,10 @@ Catalog V2 的存储类型分别投影为 `emmc`、`ssd`、`hdd`、`nvme`、`sat
 显示未知，不从集成 SSD 推断 HDD 已安装。
 
 新 Server 保留 Device v2 identity、认证、重放检查和现有持久化 schema。当前源码合同测试覆盖旧
-wire 形状和新字段，但不等于旧二进制回滚资格。严格的 RC3 Server 早于 `auto` profile hint 和新增
-storage 成员，因此 3.0 Client 将 UniFi 数据报告给该 Server 不属于受支持回滚路径。不得将 3.0
-Client 指向 RC3 Server，也不得让新旧 Client 同时写入同一 Device v2 identity。
+wire 形状和新字段，但不等于旧二进制回滚资格。严格的 RC3 Server 早于 `auto` profile hint、新增
+storage 成员及逻辑 `target_identity` endpoint，因此 3.0 Client 将 UniFi 数据报告给该 Server 不属于
+受支持回滚路径。不得将 3.0 Client 指向 RC3 Server，也不得让新旧 Client 同时写入同一 Device v2
+identity。
 
 升级时先升级 Server，保留现有状态目录，并制作一致且带校验值的升级前状态快照及对应 `~` 备份。
 然后停止旧 Client、确认 writer 数为零，再启动匹配的 3.0 Client。回滚必须先停止 3.0 Client，随后
@@ -63,7 +64,7 @@ SSH host key 或 TLS pin。
 | --- | --- | --- |
 | RC3 Client | 3.0 Server | 目标兼容范围；源码/合同覆盖不代表真实设备结果。 |
 | 3.0 Client | 3.0 Server | 候选镜像 smoke 与现场资格验证的必需项。 |
-| 3.0 Client | RC3 Server | UniFi 报告不支持；RC3 严格合同早于新 hint 与 storage 字段。 |
+| 3.0 Client | RC3 Server | UniFi 报告不支持；RC3 严格合同早于新 hint、storage 字段及 `target_identity` endpoint。 |
 
 ## 发布与部署边界
 

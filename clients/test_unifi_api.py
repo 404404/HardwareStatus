@@ -126,7 +126,7 @@ class UniFiAPITests(unittest.TestCase):
                 }],
             })
 
-        def collect_site(legacy_payload):
+        def collect_site(legacy_payload, *, identity_available=True):
             calls = []
             def request(_config, path, _key):
                 calls.append(path)
@@ -147,7 +147,11 @@ class UniFiAPITests(unittest.TestCase):
                 if path.endswith("/stat/health") or path.endswith("/stat/sysinfo"):
                     return {"data": []}, 200
                 raise AssertionError("unexpected API fixture route")
-            result = UniFiAPICollector(self.config, request=request, target_profile="ucg-max").collect()
+            collector = UniFiAPICollector(
+                self.config, request=request, target_profile="ucg-max",
+                ssh_target_host=None if identity_available else "192.0.2.99",
+            )
+            result = collector.collect()
             self.assertEqual(len(calls), len(set(calls)), "fixture API route was requested more than once")
             return result
 
@@ -178,6 +182,17 @@ class UniFiAPITests(unittest.TestCase):
         promax_ports = [item for item in telemetry["ports"] if item["device_id"] == "promax24-device"]
         self.assertEqual(len(promax_ports), 26)
         self.assertEqual({item["model_id"] for item in promax_ports}, {"USW-Pro-Max-24-PoE"})
+
+        unresolved = collect_site(legacy, identity_available=False)
+        self.assertEqual(unresolved["status"], "partial")
+        self.assertEqual(next(item for item in unresolved["endpoints"] if item["name"] == "devices")["status"], "ok")
+        target_identity = next(item for item in unresolved["endpoints"] if item["name"] == "target_identity")
+        self.assertEqual(target_identity["error"]["code"], "api_target_identity_unresolved")
+        unresolved_telemetry = unresolved["telemetry"]
+        self.assertEqual(unresolved_telemetry["rps"]["devices"][0]["total_output_power_w"], 101)
+        self.assertNotIn("rps-device-01", {item["device_id"] for item in unresolved_telemetry["ports"]})
+        self.assertEqual(len([item for item in unresolved_telemetry["ports"] if item["device_id"] == "promax24-device"]), 26)
+        self.assertIsNone(unresolved_telemetry["identity"])
         self.assertEqual(next(item for item in promax_ports if item["port_idx"] == 1)["poe"]["power_w"], 3.25)
         unknown = next(item for item in telemetry["ports"] if item["device_id"] == "unknown-device")
         self.assertNotIn("model_id", unknown)
@@ -1028,8 +1043,45 @@ class UniFiAPITests(unittest.TestCase):
             {"id": "current", "type": "gateway", "model": "Future Gateway", "managementIp": "192.0.2.11", "state": "ONLINE"},
         ]
         self.assertEqual(_target_device(devices, "ucg-max", target_host="192.0.2.11")["id"], "current")
-        with self.assertRaisesRegex(APIError, "api_target_identity_mismatch"):
+        with self.assertRaisesRegex(APIError, "api_target_ambiguity"):
             _target_device(devices, target_host="192.0.2.12")
+
+    def test_runtime_ssh_interface_mac_proves_gateway_when_management_ip_differs(self):
+        devices = [{
+            "id": "current", "type": "gateway", "model": "UniFi Dream Wall",
+            "managementIp": "10.10.0.1", "macAddress": "02:11:22:33:44:55", "state": "ONLINE",
+        }]
+        selected = _target_device(
+            devices, target_host="192.0.2.1",
+            ssh_identity={"local_addresses": ["192.0.2.1/24"], "interface_macs": ["02:11:22:33:44:55"]},
+        )
+        self.assertEqual(selected["id"], "current")
+
+    def test_sanitized_live_udw_multi_address_fixture_resolves_by_authenticated_interface_mac(self):
+        fixture = json.loads((ROOT / "unifi_fixtures" / "udw-live-multi-address-identity.json").read_text(encoding="utf-8"))
+        self.assertEqual(fixture["fixture_kind"], "sanitized_live_identity_observation")
+        self.assertFalse(fixture["observed_identity_relations"]["api_management_ip_equals_configured_target"])
+        self.assertFalse(fixture["observed_identity_relations"]["api_management_ip_in_ssh_local_addresses"])
+        self.assertTrue(fixture["observed_identity_relations"]["api_mac_in_ssh_interface_macs"])
+        self.assertEqual(fixture["live_projection_summary"]["physical_port_count"], 20)
+        selected = _target_device(
+            [fixture["api_gateway_inventory"]],
+            target_host=fixture["configured_ssh_target"],
+            ssh_identity=fixture["ssh_authenticated_host"],
+        )
+        self.assertEqual(selected["id"], fixture["legacy_stat_device_gateway_ref"])
+        self.assertEqual(selected["model"], "UniFi Dream Wall")
+
+    def test_target_identity_conflicting_ip_and_mac_proofs_fail_closed(self):
+        devices = [
+            {"id": "ip-match", "type": "gateway", "model": "Future Gateway", "managementIp": "192.0.2.1", "macAddress": "02:00:00:00:00:01", "state": "ONLINE"},
+            {"id": "mac-match", "type": "gateway", "model": "Future Gateway", "managementIp": "192.0.2.2", "macAddress": "02:00:00:00:00:02", "state": "ONLINE"},
+        ]
+        with self.assertRaisesRegex(APIError, "api_target_identity_mismatch"):
+            _target_device(
+                devices, target_host="192.0.2.1",
+                ssh_identity={"interface_macs": ["02:00:00:00:00:02"]},
+            )
 
     def test_exact_target_ip_disambiguates_live_and_unknown_state_gateways(self):
         selected = _target_device([
@@ -1059,7 +1111,7 @@ class UniFiAPITests(unittest.TestCase):
                 {"id": "unqualified", "type": "gateway", "model": "Future Gateway", "state": "ONLINE"},
             ], target_host="192.0.2.11")
 
-    def test_api_gateway_address_mismatch_is_explicit_and_does_not_bind_identity(self):
+    def test_unverified_gateway_keeps_site_observations_and_reports_identity_separately(self):
         calls = []
         devices = [{"id": "gateway", "type": "gateway", "model": "UCG Max", "managementIp": "192.0.2.99", "state": "ONLINE"}]
         collector = UniFiAPICollector(
@@ -1068,12 +1120,17 @@ class UniFiAPITests(unittest.TestCase):
         )
         result = collector.collect()
         self.assertEqual(result["status"], "partial")
-        endpoint = next(item for item in result["endpoints"] if item["name"] == "devices")
-        self.assertEqual(endpoint["error"]["code"], "api_target_identity_mismatch")
+        devices_endpoint = next(item for item in result["endpoints"] if item["name"] == "devices")
+        self.assertEqual(devices_endpoint["status"], "ok")
+        endpoint = next(item for item in result["endpoints"] if item["name"] == "target_identity")
+        self.assertEqual(endpoint["error"]["code"], "api_target_identity_unresolved")
         self.assertFalse(any("/statistics/latest" in path for path in calls))
         self.assertNotIn("model", result["telemetry"]["identity"] or {})
+        self.assertTrue(any(path.endswith("/clients") for path in calls))
+        self.assertTrue(any(path.endswith("/stat/device") for path in calls))
+        self.assertEqual(result["telemetry"]["devices"]["total"], 1)
 
-    def test_detail_model_conflict_is_diagnosed_and_inventory_identity_is_retained(self):
+    def test_detail_model_conflict_is_diagnosed_and_target_identity_is_withheld(self):
         calls = []
         devices = [{"id": "udw-1", "model": "UCG Max", "type": "gateway", "state": "ONLINE"}]
         request = self._fixture_request(calls, devices=devices)
@@ -1090,7 +1147,8 @@ class UniFiAPITests(unittest.TestCase):
         ).collect()
         endpoint = next(item for item in result["endpoints"] if item["name"] == "device_detail")
         self.assertEqual(endpoint["error"]["code"], "api_target_identity_mismatch")
-        self.assertEqual(result["telemetry"]["identity"]["model"], "UCG Max")
+        self.assertNotIn("model", result["telemetry"]["identity"] or {})
+        self.assertFalse(any(path.endswith("/statistics/latest") for path in calls))
 
     def test_missing_target_is_explicit_error(self):
         calls = []
@@ -1098,7 +1156,8 @@ class UniFiAPITests(unittest.TestCase):
         result = UniFiAPICollector(self.config, request=self._fixture_request(calls, devices=devices), target_profile="udw").collect()
         self.assertEqual(result["status"], "partial")
         self.assertEqual(result["error"]["code"], "api_partial_failure")
-        self.assertEqual(next(item for item in result["endpoints"] if item["name"] == "devices")["error"]["code"], "api_target_resolution")
+        self.assertEqual(next(item for item in result["endpoints"] if item["name"] == "target_identity")["error"]["code"], "api_target_resolution")
+        self.assertTrue(any(path.endswith("/clients") for path in calls))
 
     def test_optional_endpoint_404_is_unsupported_without_degrading_status(self):
         calls = []

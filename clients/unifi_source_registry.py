@@ -28,6 +28,14 @@ printf '%s\n' '__HS_UPTIME__'
 cat /proc/uptime
 printf '%s\n' '__HS_LOADAVG__'
 cat /proc/loadavg
+printf '%s\n' '__HS_LOCAL_ADDRESSES__'
+if command -v ip >/dev/null 2>&1; then
+  ip -o address show 2>/dev/null | awk '$3 == "inet" || $3 == "inet6" {split($4, address, "/"); print address[1]}' | head -n 64 || true
+fi
+printf '%s\n' '__HS_INTERFACE_MACS__'
+if command -v ip >/dev/null 2>&1; then
+  ip -o link show 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "link/ether") {print $(i + 1); break}}' | head -n 64 || true
+fi
 printf '%s\n' '__HS_END__'
 '''
 

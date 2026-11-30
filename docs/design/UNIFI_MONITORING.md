@@ -25,17 +25,30 @@ legacy `udw`/`ucg-max` plus safe future slugs such as `udm-se` all load the same
 fixed generic strategy. The hint is never used as a file path, module name,
 remote command, target score, or static capability source. Runtime API gateway
 selection requires an explicit gateway role or verified Catalog gateway
-alias; explicitly offline records are excluded, one live candidate is
-required. If several candidates are live, one exact match to the configured
-SSH/API IP may bind the target; otherwise the result remains ambiguous, or an
-`api_target_identity_mismatch` when all candidate IPs are observed and none
-match. Device names and configured hints cannot select a target. DNS names are
-not resolved for fuzzy identity matching. Optional model adapters are selected
+alias; explicitly offline records are excluded. Binding requires positive
+cross-source evidence: exact configured/API IP, an API management address
+observed on the SSH-authenticated host, or an API inventory MAC observed on
+that host. Evidence must identify one unique gateway. Conflicting evidence is
+`api_target_identity_mismatch`, multiple candidates are
+`api_target_ambiguity`, and missing evidence is
+`api_target_identity_unresolved`. A sole gateway, profile, name, or shared
+platform string is not identity proof. Site-level API observations remain
+available when identity is unresolved, while gateway-specific detail,
+statistics, and static capabilities are withheld. Device names and configured
+hints cannot select a target. DNS names are not resolved for fuzzy identity
+matching. Optional model adapters are selected
 from an internal canonical-SKU registry after Catalog resolution. UDW and UCG
 Max retain their qualified adapters; UDM SE uses the fixed generic strategy
 because the sanitized field evidence did not establish an additional
 model-specific source. Without API identity, generic SSH collection remains
 available and model-specific observations/static capabilities remain unknown.
+
+An unresolved binding is recorded as a required logical `target_identity`
+endpoint (not an HTTP request). This endpoint is part of the 3.0 extension
+contract; a strict RC3 Server does not accept it. RC3 Client → 3.0 Server is
+supported, but 3.0 Client → RC3 Server is not. Rollback must stop the 3.0
+Client before restoring the matching RC3 Server/Client, compatible
+configuration, and pre-upgrade state snapshot.
 
 Physical port ownership uses `(device_id, port_idx)`. Runtime port records,
 static rows, WAN data, uplinks, fan readings, storage, and power remain attached

@@ -41,8 +41,9 @@ Upgrade the Server before the Client. Candidate image CI exercises an actual
 digest-pinned RC3 Client against the candidate Server; source and schema
 inspection alone are not binary compatibility evidence. The new Client emits
 `auto` when profile is omitted and may report temperature as unavailable on
-gateways without the optional sensor command. A 3.0 Client's new profile and
-storage members are not supported by a strict RC3 Server. Rollback uses the
-matching previous Server and Client images, configuration, and pre-upgrade
+gateways without the optional sensor command. A 3.0 Client's new profile,
+storage members, and logical `target_identity` endpoint are not supported by
+a strict RC3 Server. Rollback uses matching previous Server and Client images,
+configuration, and pre-upgrade
 persistent state; stopping the Client alone does not downgrade Server
 persistence.

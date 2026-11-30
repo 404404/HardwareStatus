@@ -664,7 +664,7 @@
       "properties": {
         "name": {
           "enum": [
-            "info", "sites", "devices", "device_detail", "device_stats",
+            "info", "sites", "devices", "target_identity", "device_detail", "device_stats",
             "normalization", "clients", "networks", "lags",
             "legacy_stat_device", "legacy_stat_health", "legacy_stat_sysinfo",
             "topology", "port_anomalies", "wan_official", "wan_enriched",
@@ -694,7 +694,22 @@
           "$ref": "agent-update-extension.schema.json#/$defs/error"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "name": "target_identity",
+          "required": true,
+          "status": "error",
+          "http_status": null,
+          "error": {
+            "code": "api_target_identity_unresolved",
+            "message": "UniFi API gateway could not be matched to the SSH-authenticated device",
+            "source": "unifi-api",
+            "retryable": true,
+            "http_status": null
+          }
+        }
+      ]
     },
     "apiSummary": {
       "type": "object",

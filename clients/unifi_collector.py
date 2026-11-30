@@ -84,7 +84,11 @@ class UniFiDomainCollector:
     def collect(self):
         profile_hint = getattr(self.config, "profile_hint", getattr(self.config, "profile_id", "auto"))
         raw = self.raw_collector.collect()
-        api = self.api_collector.collect() if self.api_collector is not None else api_disabled()
+        if self.api_collector is not None:
+            ssh_identity = raw.get("ssh_identity") if raw.get("transport", {}).get("ok") is True else None
+            api = self.api_collector.collect(ssh_identity=ssh_identity)
+        else:
+            api = api_disabled()
         self.model = _runtime_model_from_api(api)
         self.adapter = adapter_for_model(self.model)
         # Diagnostics are a fixed, read-only second pass.  They are kept

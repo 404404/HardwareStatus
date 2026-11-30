@@ -1,12 +1,16 @@
 """Strict parsing for the fixed UniFi prototype collection scripts."""
 import json
+import ipaddress
 import math
 import re
 from datetime import datetime, timezone
 from unifi_ssh_transport import collect_core, collect_diagnostics, collect_udw_filesystem, TransportError
 
-MARKERS = ("__HS_CPU_TEMP__", "__HS_PROC_STAT__", "__HS_MEMINFO__", "__HS_UPTIME__", "__HS_LOADAVG__", "__HS_END__")
+CORE_MARKERS = ("__HS_CPU_TEMP__", "__HS_PROC_STAT__", "__HS_MEMINFO__", "__HS_UPTIME__", "__HS_LOADAVG__", "__HS_END__")
+IDENTITY_MARKERS = ("__HS_LOCAL_ADDRESSES__", "__HS_INTERFACE_MACS__")
+MARKERS = CORE_MARKERS + IDENTITY_MARKERS
 FAN_INPUT_RE = re.compile(r"^fan([1-9][0-9]*)_input$")
+MAC_ADDRESS_RE = re.compile(r"^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
 FILESYSTEM_MARKERS = ("__HS_UDW_SSD_FILESYSTEM__", "__HS_END__")
 
 def _sections(text):
@@ -18,7 +22,7 @@ def _sections(text):
             current = line
         elif current:
             found[current].append(line)
-    if any(marker not in lines for marker in MARKERS) or lines[-1:] != ["__HS_END__"]:
+    if any(marker not in lines for marker in CORE_MARKERS) or lines[-1:] != ["__HS_END__"]:
         raise ValueError("invalid fixed SSH section framing")
     return found
 
@@ -36,7 +40,22 @@ def parse_core(text, target_id=None, profile_id=None):
         if len(fields) != 3 or fields[2] != "kB":
             raise ValueError("invalid meminfo line")
         meminfo[fields[0]] = fields[1]
-    return {"target_id": target_id, "profile_id": profile_id, "collected_at": datetime.now(timezone.utc).isoformat(), "generic": {"cpu_temperature_raw": cpu_temp[0].strip().replace("C", "").replace("°", ""), "proc_stat_cpu": proc_stat[0], "meminfo": meminfo, "uptime_raw": uptime[0], "loadavg_raw": loadavg[0]}, "diagnostics": {}, "transport": {"ok": True, "error": None}}
+    ssh_identity = {"local_addresses": [], "interface_macs": []}
+    for line in sections.get("__HS_LOCAL_ADDRESSES__", [])[:64]:
+        try:
+            address = str(ipaddress.ip_address(line.strip()))
+        except ValueError:
+            continue
+        if address not in ssh_identity["local_addresses"]:
+            ssh_identity["local_addresses"].append(address)
+    for line in sections.get("__HS_INTERFACE_MACS__", [])[:64]:
+        candidate = line.strip().lower()
+        if MAC_ADDRESS_RE.fullmatch(candidate) and candidate not in ssh_identity["interface_macs"]:
+            ssh_identity["interface_macs"].append(candidate)
+    result = {"target_id": target_id, "profile_id": profile_id, "collected_at": datetime.now(timezone.utc).isoformat(), "generic": {"cpu_temperature_raw": cpu_temp[0].strip().replace("C", "").replace("°", ""), "proc_stat_cpu": proc_stat[0], "meminfo": meminfo, "uptime_raw": uptime[0], "loadavg_raw": loadavg[0]}, "diagnostics": {}, "transport": {"ok": True, "error": None}}
+    if any(ssh_identity.values()):
+        result["ssh_identity"] = ssh_identity
+    return result
 
 def _sensor_fans(text, expected_name=None):
     """Extract only driver-labelled fan*_input RPM observations from sensors -j."""

@@ -345,6 +345,44 @@ func TestUniFiOptionalUnsupportedEndpointIsDiagnosticOnly(t *testing.T) {
 	}
 }
 
+func TestUniFiTargetIdentityEndpointIsAcceptedAndRetainsSiteInventory(t *testing.T) {
+	stats := validUniFiFixture("udw")
+	now := "2026-11-30T01:02:03Z"
+	status := 200
+	stats.API = &UniFiAPIStats{
+		Enabled: true, Status: "partial", LastAttempt: &now, LastSuccess: &now,
+		Endpoints: []UniFiAPIEndpoint{
+			{Name: "info", Required: true, Status: "ok", HTTPStatus: &status},
+			{Name: "sites", Required: true, Status: "ok", HTTPStatus: &status},
+			{Name: "devices", Required: true, Status: "ok", HTTPStatus: &status},
+			{Name: "target_identity", Required: true, Status: "error", Error: &ExtensionError{Code: "api_target_identity_unresolved", Message: "UniFi API gateway could not be matched to the SSH-authenticated device", Source: "unifi-api", Retryable: true}},
+			{Name: "clients", Required: false, Status: "ok", HTTPStatus: &status},
+			{Name: "normalization", Required: true, Status: "ok"},
+		},
+		Error: &ExtensionError{Code: "api_partial_failure", Message: "UniFi API returned a partial observation", Source: "unifi-api", Retryable: true},
+	}
+	if err := ValidateUniFiStats(&stats); err != nil {
+		t.Fatalf("site observations with unresolved gateway identity must remain valid: %v", err)
+	}
+	raw, err := json.Marshal(stats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeUniFiStatsJSON(raw)
+	if err != nil {
+		t.Fatalf("target identity endpoint contract rejected: %v", err)
+	}
+	var found bool
+	for _, endpoint := range decoded.API.Endpoints {
+		if endpoint.Name == "target_identity" {
+			found = endpoint.Error != nil && endpoint.Error.Code == "api_target_identity_unresolved"
+		}
+	}
+	if !found {
+		t.Fatalf("target identity failure evidence was not retained: %#v", decoded.API.Endpoints)
+	}
+}
+
 func TestUniFiNormalizationFailureCodeContractAndDiagnostics(t *testing.T) {
 	now := "2026-11-26T00:00:00Z"
 	stats := validUniFiFixture("ucg-max")
