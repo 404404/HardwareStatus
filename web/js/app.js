@@ -1570,6 +1570,52 @@ function unifiRPSBooleanText(value){
   return value === true ? '是' : value === false ? '否' : '未知';
 }
 
+function unifiRPSStateMarkup(value){
+  const tones = {
+    disconnected: 'warn', connecting: 'warn', connected_standby: 'ok',
+    connected: 'ok', delivering_power: 'ok', insufficient_power: 'err',
+    power_overload: 'err', psu_power_overload: 'err', disabled: 'neutral', unknown: 'neutral'
+  };
+  return `<span class="badge ${tones[value] || 'neutral'}">${escapeHtml(unifiRPSStateText(value))}</span>`;
+}
+
+function unifiRPSBooleanMarkup(value){
+  const tone = value === true ? 'ok' : 'neutral';
+  return `<span class="badge ${tone}">${escapeHtml(unifiRPSBooleanText(value))}</span>`;
+}
+
+function unifiRPSStatusMarkup(value){
+  const tone = value === 'online' ? 'ok' : value === 'offline' ? 'warn' : 'neutral';
+  const label = value === 'online' ? '在线' : value === 'offline' ? '离线' : '未知';
+  return `<span class="badge ${tone}">${label}</span>`;
+}
+
+function unifiRPSObservedSum(device, railKey){
+  const ports = Array.isArray(device?.ports) ? device.ports : [];
+  if(ports.length !== 6) return null;
+  const values = ports.map(port => finiteNumber(safeObject(port?.[railKey]).power_w));
+  return values.every(value => value !== null && value >= 0)
+    ? values.reduce((sum, value) => sum + value, 0)
+    : null;
+}
+
+function unifiRPSPowerSummary(label, current, capacity){
+  const currentValue = finiteNumber(current);
+  const capacityValue = finiteNumber(capacity);
+  const value = `${unifiRPSPowerText(currentValue)} / ${unifiRPSPowerText(capacityValue)}`;
+  const percent = currentValue !== null && capacityValue !== null && capacityValue > 0
+    ? (currentValue / capacityValue) * 100
+    : null;
+  return `<div class="unifi-rps-metric"><strong>${escapeHtml(label)}</strong><span class="unifi-rps-metric-value">${escapeHtml(value)}</span>${percent === null ? '' : resourceBar(percent, `${label}使用率`)}</div>`;
+}
+
+function unifiRPSProtectedModelText(value){
+  const model = textOrDash(value);
+  const normalized = model.toLowerCase().replace(/\s+/g, ' ').trim();
+  if(['uniFi dream machine pro se'.toLowerCase(), 'udm-se', 'udm se', 'udmprose'].includes(normalized)) return 'UDM SE';
+  return model;
+}
+
 function unifiRPSSectionVisible(unifi){
   const rps = safeObject(unifi?.rps);
   return rps.observed === true && Array.isArray(rps.devices) && rps.devices.length > 0;
@@ -1582,30 +1628,47 @@ function unifiRPSMarkup(unifi){
       ? '<div class="table-empty">RPS 设备已识别，但当前没有可用的 RPS 遥测。</div>'
       : '<div class="table-empty">当前未观测到 USP-RPS。</div>';
   }
-  const devices = rps.devices.slice(0, 8).map(device => {
+  const rpsDevices = rps.devices.slice(0, 8);
+  const aggregateStatus = rpsDevices.every(device => device.status === 'online')
+    ? 'online'
+    : rpsDevices.every(device => device.status === 'offline') ? 'offline' : 'unknown';
+  const observedAt = rpsDevices.map(device => device.observed_at).filter(value => typeof value === 'string' && value)
+    .sort((left, right) => Date.parse(right) - Date.parse(left))[0] || null;
+  const devices = rpsDevices.map(device => {
     const capabilities = safeObject(device.capabilities);
     const staticRails = Array.isArray(capabilities.dc_power_rails) ? capabilities.dc_power_rails : [];
-    const railText = staticRails.map(rail => `${unifiRPSPowerText(rail.nominal_voltage_v).replace(' W', ' V')} / ${unifiRPSPowerText(rail.max_capacity_w)}`).join(' · ') || '静态额定值未维护';
-    const totalQuality = ({same_sample_port_sum: '六路同次实测合计', unavailable: '未提供'})[device.total_output_power_quality] || '未提供';
-    const totalText = `${unifiRPSPowerText(device.total_output_power_w)}（${totalQuality}）`;
+    const sortedRails = staticRails.slice().sort((left, right) => (finiteNumber(left?.nominal_voltage_v) ?? Infinity) - (finiteNumber(right?.nominal_voltage_v) ?? Infinity));
+    const twelveCapacity = finiteNumber(sortedRails[0]?.max_capacity_w);
+    const fiftyFourCapacity = finiteNumber(sortedRails[1]?.max_capacity_w);
+    const totalCapacity = staticRails.length > 0 && staticRails.every(rail => finiteNumber(rail?.max_capacity_w) !== null)
+      ? staticRails.reduce((sum, rail) => sum + finiteNumber(rail.max_capacity_w), 0)
+      : null;
+    const totalObserved = device.total_output_power_quality === 'same_sample_port_sum'
+      ? finiteNumber(device.total_output_power_w)
+      : null;
+    const powerSummary = [
+      unifiRPSPowerSummary('总功率', totalObserved, totalCapacity),
+      unifiRPSPowerSummary('12V功率', unifiRPSObservedSum(device, 'output_12v'), twelveCapacity),
+      unifiRPSPowerSummary('54V功率', unifiRPSObservedSum(device, 'output_54v'), fiftyFourCapacity)
+    ].join('');
     const portRows = (Array.isArray(device.ports) ? device.ports : []).slice(0, 6).map(port => {
-      const protectedDevice = port.relationship_status === 'matched'
-        ? `${textOrDash(port.protected_device_model)}${port.protected_device_id ? ` · ${port.protected_device_id}` : ''}`
-        : port.relationship_status === 'ambiguous' ? '关联不唯一' : '未观测到精确关联';
-      const railOutputs = `12 V 通道 ${unifiRPSPowerText(safeObject(port.output_12v).power_w)} · 54 V 通道 ${unifiRPSPowerText(safeObject(port.output_54v).power_w)}`;
+      const matched = port.relationship_status === 'matched';
+      const protectedModel = matched ? unifiRPSProtectedModelText(port.protected_device_model) : port.relationship_status === 'ambiguous' ? '关联不唯一' : '未观测到精确关联';
+      const protectedId = matched ? textOrDash(port.protected_device_id) : '—';
       const measured = port.power_quality === 'measured_output_sum' ? unifiRPSPowerText(port.measured_power_w) : '—';
-      return `<tr><td class="strong-cell">DC ${escapeHtml(String(port.index ?? '—'))}</td><td>${escapeHtml(unifiRPSStateText(port.connection_state))}</td><td>${escapeHtml(unifiRPSBooleanText(port.power_active))}</td><td>${escapeHtml(unifiRPSBooleanText(port.power_delivering))}</td><td>${escapeHtml(protectedDevice)}</td><td>${escapeHtml(railOutputs)}</td><td>${escapeHtml(measured)}</td></tr>`;
-    }).join('') || '<tr><td colspan="7" class="table-empty">当前未取得输出口状态。</td></tr>';
+      return `<tr><td class="strong-cell">${escapeHtml(String(port.index ?? '—'))}</td><td>${unifiRPSStateMarkup(port.connection_state)}</td><td>${unifiRPSBooleanMarkup(port.power_active)}</td><td>${unifiRPSBooleanMarkup(port.power_delivering)}</td><td>${escapeHtml(protectedModel)}</td><td class="mono">${escapeHtml(protectedId)}</td><td>${escapeHtml(unifiRPSPowerText(safeObject(port.output_12v).power_w))}</td><td>${escapeHtml(unifiRPSPowerText(safeObject(port.output_54v).power_w))}</td><td>${escapeHtml(measured)}</td></tr>`;
+    }).join('') || '<tr><td colspan="9" class="table-empty">当前未取得输出口状态。</td></tr>';
     const deviceName = textOrDash(device.model) === '-' ? 'USP-RPS' : device.model;
-    const staleText = device.stale ? ' · 遥测已陈旧' : '';
-    return `<article class="unifi-rps-device"><div class="unifi-rps-summary"><strong>${escapeHtml(deviceName)}</strong><span>状态：${escapeHtml(device.status || 'unknown')}</span><span>总实测输出：${escapeHtml(totalText)}</span><span>静态额定轨（分列）：${escapeHtml(railText)}</span><span>采样：${escapeHtml(formatDateTime(device.observed_at))}${staleText}</span></div><div class="table-wrap"><table class="data unifi-rps-table"><thead><tr><th>直流输出</th><th>连接状态</th><th>电源激活</th><th>正在供电</th><th>精确关联设备</th><th>遥测功率通道</th><th>端口实测合计</th></tr></thead><tbody>${portRows}</tbody></table></div></article>`;
+    return `<article class="unifi-rps-device"><div class="unifi-rps-device-name">${escapeHtml(deviceName)}</div><div class="unifi-rps-summary">${powerSummary}</div><div class="table-wrap"><table class="data unifi-rps-table"><thead><tr><th>端口号</th><th>状态</th><th>电源激活</th><th>正在供电</th><th>关联设备型号</th><th>设备编号</th><th>12V功率</th><th>54V功率</th><th>总计功率</th></tr></thead><tbody>${portRows}</tbody></table></div></article>`;
   }).join('');
+  const stale = rpsDevices.some(device => device.stale === true);
+  const staleText = stale ? ' · 数据陈旧' : '';
   const notice = rps.collection_status === 'unavailable'
     ? '<div class="unifi-api-unavailable">已识别 RPS，但当前 RPS 遥测源不可用。</div>'
     : rps.collection_status === 'partial'
       ? '<div class="unifi-api-unavailable">部分 RPS 设备/输出观测不可用。</div>'
       : '';
-  return `<div class="unifi-rps-content">${notice}${devices}</div>`;
+  return `<div class="unifi-rps-content"><div class="unifi-rps-head"><div class="unifi-rps-title"><h2 id="unifiRPSTitle">冗余电源系统（RPS）</h2>${unifiRPSStatusMarkup(aggregateStatus)}</div><div class="section-meta"><span>采样：${escapeHtml(formatDateTime(observedAt))}${staleText}</span> <span>(RPS 输出状态不代表受保护设备的 AC 电源故障)</span></div></div>${notice}${devices}</div>`;
 }
 
 function unifiPortPoeText(port){

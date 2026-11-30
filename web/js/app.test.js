@@ -350,7 +350,7 @@ async function run(){
   const wanMarkup = app.unifiWanMarkup({...udwUniFi, api: {...apiFixture, telemetry: {...apiFixture.telemetry, wans: [{id: 'wan1', name: 'WAN', online: true, role: 'active', isp: 'Example ISP', asn: '64500', link_speed_mbps: 2500, latency_ms: 12.3, speedtest: {observed: true, timestamp: '2026-01-01T00:00:00Z', latency_ms: 2.5, download_mbps: 900, upload_mbps: 100}}]}}});
   const rpsFixture = {
     supported: true, observed: true, collection_status: 'available', stale: false,
-    devices: [{model: 'USP RPS', model_id: 'USP-RPS', status: 'online', stale: false,
+    devices: [{model: 'USP RPS', model_id: 'USP-RPS', status: 'online', stale: false, observed_at: '2026-11-30T03:19:00Z',
       capabilities: {dc_outputs: {items: Array.from({length: 6}, (_, index) => ({index: index + 1, kind: 'dc_power_output'}))},
         dc_power_rails: [{id: 'rail-11v5', nominal_voltage_v: 11.5, max_capacity_w: 350}, {id: 'rail-52v', nominal_voltage_v: 52, max_capacity_w: 600}]},
       total_output_power_w: 101, total_output_power_quality: 'same_sample_port_sum',
@@ -364,17 +364,30 @@ async function run(){
   const rpsUniFi = {...udwUniFi, rps: rpsFixture};
   const rpsMarkup = app.unifiRPSMarkup(rpsUniFi);
   assert.equal(app.unifiRPSSectionVisible(rpsUniFi), true);
+  assert.match(rpsMarkup, /冗余电源系统（RPS）[\s\S]*<span class="badge ok">在线<\/span>/);
+  assert.match(rpsMarkup, /采样：/);
+  assert.match(rpsMarkup, /RPS 输出状态不代表受保护设备的 AC 电源故障/);
+  assert.match(rpsMarkup, /总功率[\s\S]*101 W \/ 950 W/);
+  assert.match(rpsMarkup, /12V功率[\s\S]*34 W \/ 350 W/);
+  assert.match(rpsMarkup, /54V功率[\s\S]*67 W \/ 600 W/);
+  assert.match(rpsMarkup, /总功率使用率/);
+  assert.match(rpsMarkup, /12V功率使用率/);
+  assert.match(rpsMarkup, /54V功率使用率/);
   assert.match(rpsMarkup, /已连接（待命）/);
   assert.match(rpsMarkup, /正在供电/);
   assert.match(rpsMarkup, /101 W/);
-  assert.ok(rpsMarkup.includes("11.5 V / 350 W"));
-  assert.ok(rpsMarkup.includes("52 V / 600 W"));
-  assert.match(rpsMarkup, /12 V 通道 21 W/);
-  assert.match(rpsMarkup, /54 V 通道 67 W/);
+  assert.match(rpsMarkup, /<td>21 W<\/td><td>0 W<\/td><td>21 W<\/td>/);
+  assert.match(rpsMarkup, /<td>13 W<\/td><td>67 W<\/td><td>80 W<\/td>/);
   assert.doesNotMatch(rpsMarkup, /11\.5V 21 W|52V 67 W/);
   assert.match(rpsMarkup, /USW Pro HD 24/);
+  assert.match(rpsMarkup, /<th>端口号<\/th>[\s\S]*<th>状态<\/th>[\s\S]*<th>电源激活<\/th>[\s\S]*<th>正在供电<\/th>[\s\S]*<th>关联设备型号<\/th>[\s\S]*<th>设备编号<\/th>[\s\S]*<th>12V功率<\/th>[\s\S]*<th>54V功率<\/th>[\s\S]*<th>总计功率<\/th>/);
+  assert.match(rpsMarkup, /<td class="strong-cell">5<\/td>/);
+  assert.doesNotMatch(rpsMarkup, /<td class="strong-cell">DC [0-9]/);
   assert.doesNotMatch(rpsMarkup, /<img src=x/);
   assert.doesNotMatch(rpsMarkup, /AC 故障|AC failure|power_source/);
+  const udmSEPort = {...rpsFixture.devices[0].ports[4], protected_device_id: 'c960443c-dd2a-3826-b01e-df361e332f14', protected_device_model: 'UniFi Dream Machine PRO SE'};
+  const udmSERpsMarkup = app.unifiRPSMarkup({...udwUniFi, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [...rpsFixture.devices[0].ports.slice(0, 4), udmSEPort, ...rpsFixture.devices[0].ports.slice(5)]}]}});
+  assert.match(udmSERpsMarkup, /<td>UDM SE<\/td><td class="mono">c960443c-dd2a-3826-b01e-df361e332f14<\/td>/);
   const rpsUnavailable = app.unifiRPSMarkup({...udwUniFi, rps: {...rpsFixture, collection_status: 'unavailable'}});
   assert.match(rpsUnavailable, /RPS 遥测源不可用/);
   assert.equal(app.unifiRPSSectionVisible({...udwUniFi, rps: {supported: true, observed: false, collection_status: 'not_observed', devices: []}}), false);
