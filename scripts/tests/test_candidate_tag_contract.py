@@ -7,6 +7,8 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts/tests"))
+import test_candidate_publish_state as publish_state_tests
 
 
 def load(name, path):
@@ -100,11 +102,9 @@ class CandidateImageReferenceContractTests(unittest.TestCase):
                 IMAGES.validate_image_reference(reference, "server", "registry-digest", CANDIDATE_TAG)
 
     def test_both_workflows_use_the_same_complete_validation_entrypoint(self):
-        import yaml
-
-        ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-        publisher = yaml.safe_load(
-            (ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml").read_text(encoding="utf-8")
+        ci = publish_state_tests.parse_workflow(ROOT / ".github/workflows/ci.yml")
+        publisher = publish_state_tests.parse_workflow(
+            ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml"
         )
         image_steps = ci["jobs"]["images"]["steps"]
         local = next(step for step in image_steps if step.get("name") == "Run shared local image qualification without registry writes")
