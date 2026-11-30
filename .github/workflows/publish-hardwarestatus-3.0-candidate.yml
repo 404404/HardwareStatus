@@ -177,8 +177,11 @@ jobs:
       - name: Verify the selected compiler and target architecture
         run: test "$(go version)" = "go version go1.27.4 linux/amd64"
       - name: Bootstrap workflow and state-machine tests
+        env:
+          HARDWARESTATUS_CANDIDATE_SOURCE_DIR: source
         run: python3 -m unittest discover -s scripts/tests -p 'test_candidate_*.py'
       - run: go mod download
+        working-directory: source/server
       - run: python3 source/scripts/validate_migration_contracts.py
       - run: python3 -m unittest discover -s source/clients -p 'test_*.py'
       - run: python3 -m unittest discover -s source/scripts/tests -p 'test_*.py'
@@ -197,6 +200,11 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           "$(go env GOPATH)/bin/govulncheck" ./...
+      - name: Verify Go validation did not modify candidate dependency manifests
+        working-directory: source/server
+        run: |
+          git diff --exit-code -- go.mod go.sum
+          test -z "$(git status --porcelain -- go.mod go.sum)"
       - run: find source/web -type f -name '*.js' -print0 | xargs -0 -n1 node --check
       - run: node --test source/web/js/app.test.js
       - run: python3 source/scripts/check_release_boundaries.py

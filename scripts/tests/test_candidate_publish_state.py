@@ -1,8 +1,11 @@
+import copy
 import importlib.util
 import json
 import os
 import pathlib
+import re
 import sys
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +23,130 @@ CATALOG_REVISION = "b" * 40
 CATALOG_SHA = "c" * 64
 CREATED = "2026-11-24T00:00:00Z"
 DIGEST = "sha256:" + "d" * 64
+
+
+def parse_workflow(path):
+    """Parse workflow structure with PyYAML or Ruby's standard YAML parser."""
+    text = pathlib.Path(path).read_text(encoding="utf-8")
+    try:
+        import yaml
+    except ImportError:
+        ruby_parser = (
+            "require 'yaml'; require 'json'; "
+            "puts JSON.generate(YAML.safe_load(File.read(ARGV.fetch(0)), aliases: true))"
+        )
+        result = subprocess.run(
+            ["ruby", "-e", ruby_parser, str(path)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return json.loads(result.stdout)
+    return yaml.load(text, Loader=yaml.BaseLoader)
+
+
+def assert_three_zero_go_validation_contract(publisher, source_ci, source_root):
+    jobs = publisher.get("jobs", {})
+    validate = jobs.get("validate", {})
+    steps = validate.get("steps", [])
+    if not steps:
+        raise AssertionError("candidate workflow validate job has no steps")
+
+    candidate_checkouts = [
+        step for step in steps
+        if "actions/checkout@" in step.get("uses", "")
+        and step.get("with", {}).get("path") == "source"
+    ]
+    if len(candidate_checkouts) != 1 or candidate_checkouts[0].get("with", {}).get("ref") != "${{ needs.source.outputs.source_sha }}":
+        raise AssertionError("validate must checkout the trusted source SHA at source/")
+
+    downloads = [step for step in steps if step.get("run", "").strip() == "go mod download"]
+    if len(downloads) != 1:
+        raise AssertionError("validate must have exactly one go mod download step")
+    download = downloads[0]
+    if download.get("working-directory") != "source/server":
+        raise AssertionError("go mod download must run in candidate source/server")
+    if not (pathlib.Path(source_root) / "server/go.mod").is_file():
+        raise AssertionError("candidate source checkout is missing server/go.mod")
+    if not (pathlib.Path(source_root) / "server/go.sum").is_file():
+        raise AssertionError("candidate source checkout is missing server/go.sum")
+
+    go_steps = []
+    for index, step in enumerate(steps):
+        command = step.get("run", "").strip()
+        if re.match(r"^go (test|vet|build|install)\b", command):
+            go_steps.append((index, step, command))
+    required_commands = ("go test ./...", "go test -race ./...", "go vet ./...", "go build ./...")
+    for command in required_commands:
+        matches = [(i, s) for i, s, run in go_steps if run == command]
+        if len(matches) != 1:
+            raise AssertionError(f"validate must run exactly one {command}")
+        index, step = matches[0]
+        if index <= steps.index(download):
+            raise AssertionError(f"{command} must run after go mod download")
+        if step.get("working-directory") != "source/server":
+            raise AssertionError(f"{command} must run in source/server")
+    for _, step, _ in go_steps:
+        if step.get("working-directory") != "source/server":
+            raise AssertionError("all Go validation commands must run in source/server")
+        command = step.get("run", "")
+        if "go mod tidy" in command or "-mod=mod" in command:
+            raise AssertionError("Publisher must not rewrite candidate Go module metadata")
+
+    manifest_guard = next(
+        (step for step in steps if step.get("name") == "Verify Go validation did not modify candidate dependency manifests"),
+        None,
+    )
+    if manifest_guard is None or manifest_guard.get("working-directory") != "source/server":
+        raise AssertionError("Publisher must verify candidate go.mod and go.sum remain unchanged")
+    if not all(fragment in manifest_guard.get("run", "") for fragment in ("git diff --exit-code -- go.mod go.sum", "git status --porcelain -- go.mod go.sum")):
+        raise AssertionError("Publisher dependency manifest guard is incomplete")
+    if steps.index(manifest_guard) <= max(index for index, _, _ in go_steps):
+        raise AssertionError("dependency manifests must be checked after all Go validation")
+
+    publisher_setup = next(
+        (step for step in steps if "actions/setup-go@" in step.get("uses", "")),
+        None,
+    )
+    ci_go = source_ci.get("jobs", {}).get("go", {})
+    ci_steps = ci_go.get("steps", [])
+    ci_setup = next(
+        (step for step in ci_steps if "actions/setup-go@" in step.get("uses", "")),
+        None,
+    )
+    if publisher_setup is None or ci_setup is None:
+        raise AssertionError("both workflows must configure Go")
+    if publisher_setup.get("uses") != ci_setup.get("uses"):
+        raise AssertionError("Publisher and candidate PR CI must use the same pinned setup-go action")
+    publisher_with = publisher_setup.get("with", {})
+    ci_with = ci_setup.get("with", {})
+    if os.environ.get("HARDWARESTATUS_CANDIDATE_SOURCE_DIR"):
+        version_key = "go-version" if "go-version" in ci_with else "go-version-file"
+        if version_key not in publisher_with or publisher_with.get(version_key) != ci_with.get(version_key):
+            raise AssertionError("Publisher Go toolchain selection must match candidate PR CI")
+        if ci_go.get("defaults", {}).get("run", {}).get("working-directory") != "server":
+            raise AssertionError("candidate PR CI must run Go commands from server/")
+    else:
+        # The ordinary PR #48 test checkout does not contain the separate candidate
+        # checkout. The candidate-specific comparison runs again in Publisher validate.
+        if publisher_with.get("go-version") != "1.27.4":
+            raise AssertionError("Publisher must retain the reviewed Go 1.27.4 toolchain")
+        compiler_check = next(
+            (step for step in steps if step.get("name") == "Verify the selected compiler and target architecture"),
+            None,
+        )
+        if compiler_check is None or "go1.27.4 linux/amd64" not in compiler_check.get("run", ""):
+            raise AssertionError("Publisher must verify Go 1.27.4 linux/amd64")
+    publisher_cache = publisher_with.get("cache-dependency-path")
+    ci_cache = ci_with.get("cache-dependency-path")
+    if not isinstance(publisher_cache, str) or not publisher_cache.startswith("source/"):
+        raise AssertionError("Publisher Go cache key must use candidate source/server/go.sum")
+    if publisher_cache[len("source/"):] != ci_cache:
+        raise AssertionError("Publisher Go cache dependency must match candidate PR CI go.sum")
+    if publisher_cache != "source/server/go.sum":
+        raise AssertionError("Publisher Go cache dependency must be source/server/go.sum")
+    if ci_cache != "server/go.sum":
+        raise AssertionError("candidate PR CI Go cache dependency must be server/go.sum")
 
 
 def metadata(
@@ -311,13 +438,42 @@ class CandidatePublishStateTests(unittest.TestCase):
         self.assertNotIn("push:", workflow.split("\non:", 1)[1].split("\nconcurrency:", 1)[0])
 
     def test_three_zero_validation_downloads_go_modules_before_go_tests(self):
-        workflow = (ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml").read_text(encoding="utf-8")
-        validate_section = workflow.split("\n  validate:\n", 1)[1].split("\n  publish:\n", 1)[0]
-        self.assertIn("- run: go mod download", validate_section)
-        self.assertLess(
-            validate_section.index("- run: go mod download"),
-            validate_section.index("- run: go test ./..."),
+        publisher = parse_workflow(ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml")
+        candidate_source = os.environ.get("HARDWARESTATUS_CANDIDATE_SOURCE_DIR")
+        source_root = pathlib.Path(candidate_source) if candidate_source else ROOT
+        source_ci = parse_workflow(source_root / ".github/workflows/ci.yml")
+        assert_three_zero_go_validation_contract(publisher, source_ci, source_root)
+
+    def test_three_zero_validation_rejects_missing_or_wrong_go_module_directory(self):
+        publisher_path = ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml"
+        publisher = parse_workflow(publisher_path)
+        candidate_source = os.environ.get("HARDWARESTATUS_CANDIDATE_SOURCE_DIR")
+        source_root = pathlib.Path(candidate_source) if candidate_source else ROOT
+        source_ci = parse_workflow(source_root / ".github/workflows/ci.yml")
+        download_step = next(
+            step
+            for step in publisher["jobs"]["validate"]["steps"]
+            if step.get("run", "").strip() == "go mod download"
         )
+
+        for bad_directory in (None, "server"):
+            with self.subTest(working_directory=bad_directory):
+                malformed = copy.deepcopy(publisher)
+                bad_step = next(
+                    step
+                    for step in malformed["jobs"]["validate"]["steps"]
+                    if step.get("run", "").strip() == "go mod download"
+                )
+                if bad_directory is None:
+                    bad_step.pop("working-directory", None)
+                else:
+                    bad_step["working-directory"] = bad_directory
+                with self.assertRaises(AssertionError):
+                    assert_three_zero_go_validation_contract(malformed, source_ci, source_root)
+
+        # Guard the fixture itself so a future workflow edit cannot silently make
+        # the negative cases stop targeting the intended step.
+        self.assertEqual(download_step.get("working-directory"), "source/server")
 
     def test_published_digest_validation_runs_in_read_only_job(self):
         workflow = (ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml").read_text(encoding="utf-8")
