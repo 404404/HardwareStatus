@@ -110,6 +110,10 @@ class CandidatePublishStateTests(unittest.TestCase):
         bad_server["labels"]["io.hardwarestatus.build.go.version"] = "1.25.0"
         with self.assertRaisesRegex(MODULE.CandidateStateError, "runtime_label"):
             classify(present("server", bad_server), MODULE.Observation("ABSENT"), "3.0")
+        wrong_runtime = metadata("client", version="3.0")
+        wrong_runtime["labels"]["io.hardwarestatus.runtime.python"] = "3.8"
+        with self.assertRaisesRegex(MODULE.CandidateStateError, "runtime_label"):
+            classify(MODULE.Observation("ABSENT"), present("client", wrong_runtime), "3.0")
         with self.assertRaisesRegex(MODULE.CandidateStateError, "provenance mismatch"):
             classify(present("server"), MODULE.Observation("ABSENT"), "3.0")
         with self.assertRaisesRegex(MODULE.CandidateStateError, "unsupported"):
@@ -307,6 +311,7 @@ class CandidatePublishStateTests(unittest.TestCase):
         self.assertIn("sbom: true", workflow)
         self.assertIn("provenance: mode=max", workflow)
         self.assertIn("io.hardwarestatus.runtime.python=3.14", workflow)
+        self.assertIn("govulncheck@v1.10.0", workflow)
         self.assertEqual(workflow.count("packages: write"), 1)
         publish_section = workflow.split("\n  publish:\n", 1)[1]
         self.assertIn("environment:\n      name: hardwarestatus-3.0-candidate-publish", publish_section)
@@ -314,7 +319,7 @@ class CandidatePublishStateTests(unittest.TestCase):
         self.assertNotIn("io.hermesstatus.", workflow)
         self.assertNotIn("push:", workflow.split("\non:", 1)[1].split("\nconcurrency:", 1)[0])
 
-    def test_post_publish_smoke_isolated_from_package_write_job(self):
+    def test_published_digest_validation_isolated_from_package_write_job(self):
         workflow = (ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml").read_text(encoding="utf-8")
         publish_section = workflow.split("\n  publish:\n", 1)[1].split("\n  published-image-validation:\n", 1)[0]
         validation_section = workflow.split("\n  published-image-validation:\n", 1)[1]

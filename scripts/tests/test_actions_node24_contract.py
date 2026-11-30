@@ -42,6 +42,12 @@ class ActionsNode24ContractTests(unittest.TestCase):
         for workflow in (ci, workflow_27, publisher):
             self.assertIn('node-version: "22"', workflow)
             self.assertIn("package-manager-cache: false", workflow)
+        self.assertIn("published-image-validation:", publisher)
+
+    def test_pull_request_ci_cannot_publish_candidate_images(self):
+        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("publish_2_6_candidate:", ci)
+        self.assertNotIn("packages: write", ci)
 
     def test_pull_request_ci_cannot_publish_candidate_images(self):
         ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")

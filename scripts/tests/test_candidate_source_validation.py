@@ -48,6 +48,17 @@ class CandidateSourceValidationTests(unittest.TestCase):
         images_job = workflow.split("  images:", 1)[1].split("  security:", 1)[0]
         self.assertIn("client-runtime", images_job)
 
+    def test_full_ci_requires_catalog_and_runtime_gates(self):
+        self.assertEqual(
+            MODULE.REQUIRED_CI_JOBS,
+            frozenset({"catalog", "contracts", "go", "python", "client-runtime", "frontend", "compose", "images", "security"}),
+        )
+        jobs = [{"name": name, "conclusion": "success"} for name in MODULE.REQUIRED_CI_JOBS]
+        MODULE.validate_ci_jobs(jobs)
+        for missing_name in ("catalog", "client-runtime", "images"):
+            with self.subTest(missing=missing_name), self.assertRaises(MODULE.SourceValidationError):
+                MODULE.validate_ci_jobs([job for job in jobs if job["name"] != missing_name])
+
     def test_exact_same_repository_ready_pr_head_is_trusted(self):
         selected = MODULE.select_trusted_pull_request([PR], SHA)
         self.assertEqual(selected["number"], 40)
