@@ -581,18 +581,26 @@ def command(args):
     result = subprocess.run(args, capture_output=True, text=True, check=True)
     return (result.stdout + result.stderr).strip()
 
-packages = (
-    "ca-certificates", "python3", "py3-psutil", "py3-yaml", "iproute2",
-    "procps", "smartmontools", "util-linux", "openssh-client-default",
-)
+packages = {
+    "ca-certificates": "ca-certificates",
+    "python3": "python3",
+    "py3-psutil": "py3-psutil",
+    "py3-yaml": "py3-yaml",
+    "iproute2": "iproute2",
+    # Alpine's `procps` compatibility package is provided by procps-ng.
+    "procps": "procps-ng",
+    "smartmontools": "smartmontools",
+    "util-linux": "util-linux",
+    "openssh-client-default": "openssh-client-default",
+}
 manifest = command(["apk", "info", "-vv"]).splitlines()
 installed = {}
-for package in packages:
+for package, apk_name in packages.items():
     # APK names may have subpackages sharing the requested prefix (for example
     # iproute2-ss and python3-pyc). Match the versioned package record, whose
     # version separator is followed by a digit, rather than counting those
     # independently installed subpackages as duplicate base packages.
-    package_prefix = re.compile(r"^" + re.escape(package) + r"-[0-9]")
+    package_prefix = re.compile(r"^" + re.escape(apk_name) + r"-[0-9]")
     matches = [
         line.strip() for line in manifest
         if package_prefix.match(line.strip())

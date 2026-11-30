@@ -121,14 +121,16 @@ class ImageProvenanceTests(unittest.TestCase):
             "python3-3.14.10-r2",
             "python3-ndbm-3.14.10-r3",
             "python3-pyc-3.14.10-r2",
+            "procps-ng-4.0.6-r0",
         ]
-        for package, expected in (
+        for apk_name, expected in (
             ("iproute2", ["iproute2-7.0.0-r0"]),
             ("python3", ["python3-3.14.10-r2"]),
+            ("procps-ng", ["procps-ng-4.0.6-r0"]),
         ):
             exact = [
                 line for line in manifest
-                if re.match(r"^" + re.escape(package) + r"-[0-9]", line)
+                if re.match(r"^" + re.escape(apk_name) + r"-[0-9]", line)
             ]
             self.assertEqual(exact, expected)
 
