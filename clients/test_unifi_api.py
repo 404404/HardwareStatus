@@ -301,13 +301,25 @@ class UniFiAPITests(unittest.TestCase):
             raise AssertionError("unexpected sanitized UDM SE fixture route")
 
         with patch("unifi_api._now", return_value=rps_fixture["captured_at_utc"]):
-            expected = _telemetry(payloads, site=site, target=gateway, previous_samples={}, sample_time=1.0)
-            result = UniFiAPICollector(self.config, request=request, clock=lambda: 1.0).collect()
-        self.assertEqual(result["status"], "available")
-        self.assertIsNone(result["error"])
+            expected_payloads = dict(payloads)
+            expected_payloads.pop("device_detail", None)
+            expected_payloads.pop("device_stats", None)
+            expected = _telemetry(
+                expected_payloads, site=site, target=None,
+                previous_samples={}, sample_time=1.0,
+            )
+            result = UniFiAPICollector(
+                self.config, request=request, ssh_target_host="192.0.2.10",
+                clock=lambda: 1.0,
+            ).collect()
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["error"]["code"], "api_partial_failure")
         self.assertEqual(result["telemetry"], expected)
-        self.assertEqual(result["telemetry"]["identity"]["model"], "UniFi Dream Machine PRO SE")
-        self.assertTrue(all(item["status"] == "ok" for item in result["endpoints"]))
+        self.assertIsNone(result["telemetry"]["identity"])
+        target_identity = next(item for item in result["endpoints"] if item["name"] == "target_identity")
+        self.assertEqual(target_identity["error"]["code"], "api_target_identity_unresolved")
+        self.assertEqual(next(item for item in result["endpoints"] if item["name"] == "devices")["status"], "ok")
+        self.assertFalse(any(item["name"] in {"device_detail", "device_stats"} for item in result["endpoints"]))
 
         telemetry = result["telemetry"]
         rps = telemetry["rps"]["devices"][0]

@@ -112,10 +112,10 @@ class ImageProvenanceTests(unittest.TestCase):
             # threshold; report acceptance must not make archived telemetry fresh.
             "profile": "auto", "stale": True,
             "transport": {"status": "available"},
-            "api": {"status": "available", "telemetry": {
-                "identity": {"model": "UniFi Dream Machine PRO SE"},
-                "ports": udm_ports,
-            }},
+            "api": {"status": "partial", "endpoints": [{
+                "name": "target_identity", "required": True, "status": "error",
+                "error": {"code": "api_target_identity_unresolved"},
+            }], "telemetry": {"identity": None, "ports": udm_ports}},
             "rps": {"stale": True, "devices": [{
                 "device_id": "fixture-rps", "total_output_power_w": 126,
                 "ports": [

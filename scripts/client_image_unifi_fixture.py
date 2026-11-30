@@ -311,18 +311,38 @@ def collect_udm_se_fixture(fixture_directory):
         unifi = domain.collect()
 
     telemetry = unifi["api"]["telemetry"]
-    rps = unifi["rps"]["devices"][0]
+    rps_devices = unifi.get("rps", {}).get("devices", [])
+    rps = rps_devices[0] if rps_devices else {}
     ports = telemetry["ports"]
-    if (unifi.get("stale") is not False
-            or unifi.get("transport", {}).get("status") != "available"
-            or unifi.get("api", {}).get("status") != "available"
-            or telemetry.get("identity", {}).get("model") != "UniFi Dream Machine PRO SE"
-            or rps.get("total_output_power_w") != 126
-            or len(rps.get("ports", [])) != 6
-            or len([port for port in ports if port.get("model_id") == "UDM-SE"]) != 11
-            or len([port for port in ports if port.get("model_id") == "USW-Pro-Max-24-PoE"]) != 26
-            or any(port.get("device_id") == rps.get("device_id") for port in ports)):
-        raise RuntimeError("UDM SE/RPS fixture projection violated the expected bounded contract")
+    endpoints = unifi.get("api", {}).get("endpoints", [])
+    identity_endpoint = next(
+        (item for item in endpoints if item.get("name") == "target_identity"),
+        None,
+    )
+    checks = {
+        "fresh": unifi.get("stale") is False,
+        "ssh": unifi.get("transport", {}).get("status") == "available",
+        # This sanitized UDM SE evidence intentionally omits stable MAC/address
+        # joins. Strict target binding must stay unresolved while site-level
+        # inventory, Ethernet, and RPS observations remain usable.
+        "api_partial": unifi.get("api", {}).get("status") == "partial",
+        "identity_unresolved": (
+            (telemetry.get("identity") is None)
+            and isinstance(identity_endpoint, dict)
+            and identity_endpoint.get("status") == "error"
+            and identity_endpoint.get("error", {}).get("code") == "api_target_identity_unresolved"
+        ),
+        "rps_output": rps.get("total_output_power_w") == 126,
+        "rps_ports": len(rps.get("ports", [])) == 6,
+        "udm_ports": len([port for port in ports if port.get("model_id") == "UDM-SE"]) == 11,
+        "promax_ports": len([port for port in ports if port.get("model_id") == "USW-Pro-Max-24-PoE"]) == 26,
+        "rps_ethernet_isolation": not any(
+            port.get("device_id") == rps.get("device_id") for port in ports
+        ),
+    }
+    if not all(checks.values()):
+        summary = ",".join(key + "=" + ("pass" if ok else "fail") for key, ok in checks.items())
+        raise RuntimeError("UDM SE/RPS fixture checks: " + summary)
 
     return unifi, rps_fixture["captured_at_utc"]
 
@@ -332,6 +352,8 @@ def _send_udm_se_fixture_report(fixture_directory):
     _send_normalized_unifi_report(unifi)
     print("UDM_SE_FIXTURE_NORMALIZATION=PASS")
     print("UDM_SE_FIXTURE_REPORT=ACCEPTED")
+    print("UDM_SE_API_STATUS=partial")
+    print("UDM_SE_TARGET_IDENTITY=unresolved_as_expected")
     print("UDM_SE_RPS_OUTPUT_W=126")
     print("UDM_SE_ETHERNET_PORTS=11")
     print("UDM_SE_PROMAX24_ETHERNET_PORTS=26")

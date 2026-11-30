@@ -348,6 +348,11 @@ def _wait_for_unifi_fixture_report(server_name, device_id, previous_received_at,
 def _verify_unifi_fixture_projection(unifi, scenario):
     transport = unifi.get("transport") if isinstance(unifi.get("transport"), dict) else {}
     api = unifi.get("api") if isinstance(unifi.get("api"), dict) else {}
+    endpoints = api.get("endpoints") if isinstance(api.get("endpoints"), list) else []
+    target_identity = next(
+        (item for item in endpoints if isinstance(item, dict) and item.get("name") == "target_identity"),
+        None,
+    )
     telemetry = api.get("telemetry") if isinstance(api.get("telemetry"), dict) else {}
     rps = unifi.get("rps") if isinstance(unifi.get("rps"), dict) else {}
     rps_devices = rps.get("devices") if isinstance(rps.get("devices"), list) else []
@@ -367,8 +372,9 @@ def _verify_unifi_fixture_projection(unifi, scenario):
     # freshness window); its fresh Device v2 report must retain the data while
     # keeping the UniFi domain stale. The generated RC3 fixture is current.
     expected_stale = scenario == "udm-se"
+    expected_api_status = "partial" if scenario == "udm-se" else "available"
     if (transport.get("status") != "available"
-            or unifi.get("stale") is not expected_stale or api.get("status") != "available"
+            or unifi.get("stale") is not expected_stale or api.get("status") != expected_api_status
             or len(rps_devices) != 1 or rps_port_counts != [6]):
         raise SmokeFailure(
             "Server UniFi fixture completeness mismatch: transport="
@@ -393,11 +399,15 @@ def _verify_unifi_fixture_projection(unifi, scenario):
             raise SmokeFailure("Server changed the RC3 RPS, UDW, or Pro Max 24 PoE projection")
         return
     if (unifi.get("profile") != "auto"
-            or telemetry.get("identity", {}).get("model") != "UniFi Dream Machine PRO SE"
+            or api.get("status") != "partial"
+            or telemetry.get("identity") is not None
+            or not isinstance(target_identity, dict)
+            or target_identity.get("status") != "error"
+            or target_identity.get("error", {}).get("code") != "api_target_identity_unresolved"
             or rps_device.get("total_output_power_w") != 126
             or rps.get("stale") is not True
             or "power_source" in rps_device):
-        raise SmokeFailure("Server changed UDM SE identity, source freshness, or same-snapshot RPS sum")
+        raise SmokeFailure("Server changed UDM SE unresolved-identity, source freshness, or same-snapshot RPS semantics")
     by_sku = {}
     keys = set()
     for port in ports:
@@ -471,7 +481,12 @@ def _run_unifi_fixture_in_client_image(
         "/ci/client_image_unifi_fixture.py",
         "--fixture-directory", mount_target, "--scenario", scenario, "--send-report",
     ])
-    result = _run(command, timeout=90)
+    operation = (
+        "actual Client UDM SE fixture normalization/report"
+        if scenario == "udm-se"
+        else "actual Client UCG Max fixture normalization/report"
+    )
+    result = _run(command, timeout=90, operation=operation)
     scenario_prefix = "UDM_SE" if scenario == "udm-se" else "UNIFI"
     if (scenario_prefix + "_FIXTURE_REPORT=ACCEPTED") not in result.stdout:
         if scenario != "udm-se" or "UNIFI_FIXTURE_REPORT=ACCEPTED" not in result.stdout:
@@ -487,8 +502,10 @@ def _run_unifi_fixture_in_client_image(
         or "UDM_SE_RPS_OUTPUT_W=126" not in result.stdout
         or "UDM_SE_ETHERNET_PORTS=11" not in result.stdout
         or "UDM_SE_PROMAX24_ETHERNET_PORTS=26" not in result.stdout
+        or "UDM_SE_API_STATUS=partial" not in result.stdout
+        or "UDM_SE_TARGET_IDENTITY=unresolved_as_expected" not in result.stdout
     ):
-        raise SmokeFailure("actual Client image UDM SE fixture totals did not match bounded projections")
+        raise SmokeFailure("actual Client image UDM SE fixture identity or site projection did not match the bounded contract")
     device = _wait_for_unifi_fixture_report(
         server_name, device_id, previous_received_at, arguments, scenario
     )
