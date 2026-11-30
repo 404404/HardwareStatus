@@ -229,6 +229,8 @@ class CandidatePublishStateTests(unittest.TestCase):
 
     def test_three_zero_uses_separate_immutable_tag_and_provenance(self):
         self.assertEqual(MODULE.candidate_tag(SOURCE_SHA, "3.0"), "3.0-" + SOURCE_SHA)
+        with self.assertRaises(MODULE.CandidateStateError):
+            MODULE.candidate_tag("a" * 12, "3.0")
         plan = classify(MODULE.Observation("ABSENT"), MODULE.Observation("ABSENT"), "3.0")
         self.assertEqual(plan["candidate_tag"], "3.0-" + SOURCE_SHA)
         server = present("server", metadata("server", version="3.0"))

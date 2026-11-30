@@ -193,6 +193,24 @@ class CandidatePublisherOutputContractTests(unittest.TestCase):
     def test_all_five_jobs_have_consistent_steps_outputs_needs_and_artifacts(self):
         assert_publisher_output_contract(self.workflow)
 
+    def test_published_image_validation_uses_shared_digest_only_entrypoint(self):
+        validation = self.workflow["jobs"]["published-image-validation"]
+        step = next(
+            item for item in validation["steps"]
+            if item.get("name") == "Run shared qualification against published immutable digests"
+        )
+        self.assertIn("--reference-mode registry-digest", step["run"])
+        self.assertIn("source/scripts/validate_candidate_images.py", step["run"])
+
+        broken = copy.deepcopy(self.workflow)
+        step = next(
+            item for item in broken["jobs"]["published-image-validation"]["steps"]
+            if item.get("name") == "Run shared qualification against published immutable digests"
+        )
+        step["run"] = "python3 source/scripts/validate_image_provenance.py"
+        with self.assertRaisesRegex(AssertionError, "shared candidate qualification entrypoint"):
+            assert_publisher_output_contract(broken)
+
     def test_missing_verify_id_is_rejected(self):
         broken = copy.deepcopy(self.workflow)
         verify = next(
