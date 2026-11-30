@@ -5,6 +5,18 @@ release announcement: PR #40 remains subject to review, complete CI, protected
 candidate publication, and field qualification. The 2.8 RC1–RC3 records and
 images remain historical and unchanged.
 
+## Runtime modernization status
+
+The proposed 3.0 build pins Alpine 3.24.4 for both images, runs the Client on
+the stable Alpine Python 3.14 package, and compiles the Server with Go 1.27.4
+(`go 1.25.0` remains the module language minimum). The Server build remains
+CGO-free for linux/amd64 with GOAMD64=v1. CI validates actual image runtime
+versions, emits package inventory and SPDX SBOM artifacts, and fails on known
+HIGH/CRITICAL image vulnerabilities. These checks are candidate-build evidence,
+not RS820+/DSM device compatibility evidence. The DSM read-only test remains
+required before declaring production qualification; see
+[Client runtime compatibility](design/CLIENT_RUNTIME_COMPATIBILITY.md).
+
 ## Catalog and runtime identity
 
 The Client bundle is locked to UniFi_Catalog revision

@@ -23,7 +23,7 @@
 | [2.8 候选发布](CANDIDATE_PUBLICATION_2_8.md) | 精确 SHA 源码信任、CI 门禁、不可变镜像与受保护审批。 |
 | [EasyTier 设计](EASYTIER_MONITORING.md) | 只读采集、汇总/展示上限与不确定性。 |
 | [硬件设计](HARDWARE_MONITORING.md) | SMART、文件系统、资源诊断与安全回退。 |
-| [Client 运行时兼容性](design/CLIENT_RUNTIME_COMPATIBILITY.md) | Python 3.8 镜像契约与真实镜像 smoke 门禁。 |
+| [Client 运行时兼容性](design/CLIENT_RUNTIME_COMPATIBILITY.md) | 2.8 历史 Python 3.8 合同、拟议的 3.0 Python 3.14/Alpine 3.24 基线及群晖资格边界。 |
 | [UniFi 设计](UNIFI_MONITORING.md) | Catalog 权威性、运行时身份、WAN/端口归属与只读传输。 |
 
 同一次文档更新中应保持中英文语义同步。

@@ -26,7 +26,7 @@ see [Rename compatibility](RENAME_COMPATIBILITY.md) and the root [README](../REA
 | [2.8 Candidate publication](CANDIDATE_PUBLICATION_2_8.md) | Exact-SHA source trust, CI gates, immutable images, and protected approval. |
 | [EasyTier design](design/EASYTIER_MONITORING.md) | Read-only collection, aggregate/display bounds, and uncertainty. |
 | [Hardware design](design/HARDWARE_MONITORING.md) | SMART, filesystems, resource diagnostics, and safe fallbacks. |
-| [Client runtime compatibility](design/CLIENT_RUNTIME_COMPATIBILITY.md) | Python 3.8 image contract and real-image smoke gate. |
+| [Client runtime compatibility](design/CLIENT_RUNTIME_COMPATIBILITY.md) | Historical 2.8 Python 3.8 contract, proposed 3.0 Python 3.14/Alpine 3.24 baseline, and DSM qualification boundary. |
 | [UniFi design](design/UNIFI_MONITORING.md) | Catalog authority, runtime identity, WAN/port ownership, and read-only transport. |
 
 Keep English and Chinese documents semantically synchronized in one change.

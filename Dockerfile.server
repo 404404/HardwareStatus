@@ -1,4 +1,13 @@
-FROM golang:1.25-alpine AS builder
+ARG GO_BUILDER_IMAGE=golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+ARG SERVER_BASE_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+ARG GO_TOOLCHAIN_VERSION=1.27.4
+ARG GOAMD64=v1
+
+FROM ${GO_BUILDER_IMAGE} AS builder
+
+ARG GO_BUILDER_IMAGE
+ARG GO_TOOLCHAIN_VERSION
+ARG GOAMD64
 
 ARG VERSION=3.0
 ARG VCS_REF=unknown
@@ -13,12 +22,17 @@ RUN go mod download
 COPY server/*.go ./
 COPY server/contracts ./contracts
 
-RUN CGO_ENABLED=0 GOOS=linux go build \
+RUN set -eu; \
+    test "$(go env GOVERSION)" = "go${GO_TOOLCHAIN_VERSION}"; \
+    test "$(go env GOARCH)" = "amd64"; \
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=${GOAMD64} go build \
     -trimpath \
     -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${VCS_REF} -X main.buildTime=${BUILD_DATE}" \
-    -o /out/hardwarestatus-server .
+    -o /out/hardwarestatus-server .; \
+    go version -m /out/hardwarestatus-server | grep -F "go${GO_TOOLCHAIN_VERSION}"; \
+    printf 'SERVER_BINARY_GO_BUILD=%s\n' "$(go version -m /out/hardwarestatus-server | sed -n '1s/.*: //p')"
 
-FROM alpine:3.22
+FROM ${SERVER_BASE_IMAGE}
 
 ARG VERSION=3.0
 ARG VCS_REF=unknown
@@ -27,6 +41,10 @@ ARG SOURCE_URL=https://github.com/404404/HardwareStatus
 ARG CATALOG_REVISION=3d05efff7b20affe33545b12cdb939acc7846275
 ARG CATALOG_SCHEMA_VERSION=2
 ARG CATALOG_SHA256=961dc85df5c58c91650e8a6785b373147ad33c6c6cc79f1959ca7b027aa842ef
+ARG SERVER_BASE_IMAGE
+ARG GO_BUILDER_IMAGE
+ARG GO_TOOLCHAIN_VERSION
+ARG GOAMD64
 
 LABEL maintainer="cppla <https://cpp.la>" \
     org.opencontainers.image.title="HardwareStatus Server" \
@@ -37,6 +55,11 @@ LABEL maintainer="cppla <https://cpp.la>" \
     org.opencontainers.image.source="${SOURCE_URL}" \
     org.opencontainers.image.licenses="MIT" \
     io.hardwarestatus.component="server" \
+    io.hardwarestatus.runtime.alpine="3.24.4" \
+    io.hardwarestatus.runtime.base="${SERVER_BASE_IMAGE}" \
+    io.hardwarestatus.build.go.version="${GO_TOOLCHAIN_VERSION}" \
+    io.hardwarestatus.build.go.base="${GO_BUILDER_IMAGE}" \
+    io.hardwarestatus.build.goamd64="${GOAMD64}" \
     io.hardwarestatus.unifi.catalog.revision="${CATALOG_REVISION}" \
     io.hardwarestatus.unifi.catalog.schema_version="${CATALOG_SCHEMA_VERSION}" \
     io.hardwarestatus.unifi.catalog.sha256="${CATALOG_SHA256}"

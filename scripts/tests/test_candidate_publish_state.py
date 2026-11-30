@@ -48,6 +48,8 @@ def metadata(
     labels[prefix + ".unifi.catalog.revision"] = catalog_revision
     labels[prefix + ".unifi.catalog.schema_version"] = "2"
     labels[prefix + ".unifi.catalog.sha256"] = catalog_sha
+    if version == "3.0":
+        labels.update(MODULE.RUNTIME_LABELS[component])
     env = []
     if component == "client":
         env = [
@@ -104,6 +106,10 @@ class CandidatePublishStateTests(unittest.TestCase):
         server = present("server", metadata("server", version="3.0"))
         client = present("client", metadata("client", version="3.0"))
         self.assertEqual(classify(server, client, "3.0")["action"], "ALREADY_PUBLISHED")
+        bad_server = metadata("server", version="3.0")
+        bad_server["labels"]["io.hardwarestatus.build.go.version"] = "1.25.0"
+        with self.assertRaisesRegex(MODULE.CandidateStateError, "runtime_label"):
+            classify(present("server", bad_server), MODULE.Observation("ABSENT"), "3.0")
         with self.assertRaisesRegex(MODULE.CandidateStateError, "provenance mismatch"):
             classify(present("server"), MODULE.Observation("ABSENT"), "3.0")
         with self.assertRaisesRegex(MODULE.CandidateStateError, "unsupported"):
@@ -296,12 +302,33 @@ class CandidatePublishStateTests(unittest.TestCase):
         self.assertIn("merge-base --is-ancestor", workflow)
         self.assertIn("org.opencontainers.image.version=3.0", workflow)
         self.assertIn("VERSION=3.0", workflow)
+        self.assertIn('python-version: "3.14.10"', workflow)
+        self.assertIn('go-version: "1.27.4"', workflow)
+        self.assertIn("sbom: true", workflow)
+        self.assertIn("provenance: mode=max", workflow)
+        self.assertIn("io.hardwarestatus.runtime.python=3.14", workflow)
         self.assertEqual(workflow.count("packages: write"), 1)
         publish_section = workflow.split("\n  publish:\n", 1)[1]
         self.assertIn("environment:\n      name: hardwarestatus-3.0-candidate-publish", publish_section)
         self.assertNotIn(":latest", workflow)
         self.assertNotIn("io.hermesstatus.", workflow)
         self.assertNotIn("push:", workflow.split("\non:", 1)[1].split("\nconcurrency:", 1)[0])
+
+    def test_post_publish_smoke_isolated_from_package_write_job(self):
+        workflow = (ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml").read_text(encoding="utf-8")
+        publish_section = workflow.split("\n  publish:\n", 1)[1].split("\n  published-image-validation:\n", 1)[0]
+        validation_section = workflow.split("\n  published-image-validation:\n", 1)[1]
+        self.assertIn("server_digest: ${{ steps.verify.outputs.SERVER_DIGEST }}", publish_section)
+        self.assertIn("client_digest: ${{ steps.verify.outputs.CLIENT_DIGEST }}", publish_section)
+        self.assertNotIn("source/scripts/client_image_smoke.py", publish_section)
+        self.assertNotIn("source/scripts/install_trivy.sh", publish_section)
+        self.assertIn("packages: read", validation_section)
+        self.assertNotIn("packages: write", validation_section)
+        self.assertIn("needs.publish.outputs.server_digest", validation_section)
+        self.assertIn("needs.publish.outputs.client_digest", validation_section)
+        self.assertIn("python3 source/scripts/validate_image_provenance.py", validation_section)
+        self.assertIn("python3 source/scripts/client_image_smoke.py", validation_section)
+        self.assertIn("--exit-code 1", validation_section)
 
 
 if __name__ == "__main__":

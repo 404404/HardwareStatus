@@ -1,6 +1,4 @@
-# Keep the established Python 3.8 Client runtime until a separate DSM/SMART/
-# psutil compatibility qualification approves a base-image change.
-ARG ALPINE_IMAGE=alpine:3.13
+ARG ALPINE_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 ARG VERSION=3.0
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
@@ -26,15 +24,27 @@ LABEL org.opencontainers.image.title="HardwareStatus Client" \
     org.opencontainers.image.source="${SOURCE_URL}" \
     org.opencontainers.image.licenses="MIT" \
     io.hardwarestatus.component="client" \
+    io.hardwarestatus.runtime.alpine="3.24.4" \
+    io.hardwarestatus.runtime.base="${ALPINE_IMAGE}" \
+    io.hardwarestatus.runtime.python="3.14" \
+    io.hardwarestatus.runtime.package-source="alpine-v3.24-main-community" \
     io.hardwarestatus.unifi.catalog.revision="${CATALOG_REVISION}" \
     io.hardwarestatus.unifi.catalog.schema_version="${CATALOG_SCHEMA_VERSION}" \
     io.hardwarestatus.unifi.catalog.sha256="${CATALOG_SHA256}"
 WORKDIR /app
 
 # smartmontools reads the configured host device; util-linux provides lscpu.
-RUN apk add --no-cache python3 py3-psutil py3-yaml iproute2 procps smartmontools util-linux openssh-client \
+RUN apk add --no-cache ca-certificates python3 py3-psutil py3-yaml iproute2 procps smartmontools util-linux openssh-client-default \
     && mkdir -p /host/etc.defaults \
-    && touch /host/etc.defaults/VERSION
+    && touch /host/etc.defaults/VERSION \
+    && test "$(cat /etc/alpine-release)" = "3.24.4" \
+    && python3 -c 'import sys; assert sys.version_info[:2] == (3, 14)' \
+    && python3 -c 'import psutil, yaml; assert psutil.__version__; assert yaml.__version__' \
+    && command -v smartctl >/dev/null \
+    && command -v lsblk >/dev/null \
+    && command -v lscpu >/dev/null \
+    && command -v ssh >/dev/null \
+    && command -v ss >/dev/null
 
 COPY clients/client-linux.py /app/client-linux.py
 COPY clients/client-psutil.py /app/client-psutil.py

@@ -2,6 +2,8 @@ module github.com/cppla/serverstatus/server
 
 go 1.25.0
 
+toolchain go1.27.4
+
 require (
 	github.com/gin-gonic/gin v1.12.0
 	golang.org/x/sys v0.45.0

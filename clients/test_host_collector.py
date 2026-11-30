@@ -1221,7 +1221,7 @@ class HostCollectorTests(unittest.TestCase):
             })
         )
 
-    def test_client_build_metadata_aliases_are_python38_compatible_and_unambiguous(self):
+    def test_client_build_metadata_aliases_are_runtime_compatible_and_unambiguous(self):
         revision = "b" * 40
         canonical = {
             "HARDWARESTATUS_CLIENT_VERSION": "2.8",

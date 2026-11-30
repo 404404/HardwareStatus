@@ -1,5 +1,6 @@
 import copy
 import importlib.util
+import json
 import pathlib
 from types import SimpleNamespace
 import unittest
@@ -38,6 +39,7 @@ def valid_inspect():
                 "org.opencontainers.image.source": SOURCE,
                 "org.opencontainers.image.licenses": "MIT",
                 "io.hardwarestatus.component": "server",
+                **MODULE.SERVER_RUNTIME_LABELS,
             },
             "Env": [
                 "HARDWARESTATUS_CLIENT_VERSION=" + PRODUCT_VERSION,
@@ -61,6 +63,54 @@ def validate(payload):
 
 
 class ImageProvenanceTests(unittest.TestCase):
+    def test_3_0_runtime_provenance_is_explicit_and_fail_closed(self):
+        config = {"Labels": dict(MODULE.SERVER_RUNTIME_LABELS)}
+        MODULE.validate_runtime_labels(config, component="server", version="3.0")
+        config["Labels"].pop("io.hardwarestatus.build.go.version")
+        with self.assertRaises(MODULE.ValidationError):
+            MODULE.validate_runtime_labels(config, component="server", version="3.0")
+        # Historical image contracts retain their original runtime metadata.
+        MODULE.validate_runtime_labels({"Labels": {}}, component="server", version="2.8")
+
+    def test_3_0_client_runtime_provenance_requires_pinned_python_and_alpine(self):
+        MODULE.validate_runtime_labels(
+            {"Labels": dict(MODULE.CLIENT_RUNTIME_LABELS)},
+            component="client",
+            version="3.0",
+        )
+        wrong = dict(MODULE.CLIENT_RUNTIME_LABELS)
+        wrong["io.hardwarestatus.runtime.python"] = "3.8"
+        with self.assertRaises(MODULE.ValidationError):
+            MODULE.validate_runtime_labels({"Labels": wrong}, component="client", version="3.0")
+
+    def test_actual_client_runtime_inventory_requires_supported_versions_and_stable_repositories(self):
+        packages = {
+            "ca-certificates": "ca-certificates-2026-r0",
+            "python3": "python3-3.14.10-r2",
+            "py3-psutil": "py3-psutil-7.2.2-r0",
+            "py3-yaml": "py3-yaml-6.0.3-r2",
+            "iproute2": "iproute2-1-r0",
+            "procps": "procps-1-r0",
+            "smartmontools": "smartmontools-7.5-r0",
+            "util-linux": "util-linux-2.42.3-r1",
+            "openssh-client-default": "openssh-client-default-10-r0",
+        }
+        report = {
+            "alpine_release": "3.24.4", "python": "3.14.10", "architecture": "x86_64",
+            "psutil": "7.2.2", "pyyaml": "6.0.3", "smartctl": "smartctl 7.5",
+            "openssh": "OpenSSH_10.3", "openssl": "OpenSSL 3",
+            "tls_default_ca_exists": True, "packages": packages,
+            "package_policy": {key: "https://dl-cdn.alpinelinux.org/alpine/v3.24/main" for key in packages},
+            "apk_repositories": ["https://dl-cdn.alpinelinux.org/alpine/v3.24/main"],
+        }
+        result = SimpleNamespace(stdout=json.dumps(report))
+        with patch.object(SMOKE, "_run", return_value=result):
+            self.assertEqual(SMOKE._inspect_client_runtime("candidate")["python"], "3.14.10")
+        report["alpine_release"] = "3.13.12"
+        with patch.object(SMOKE, "_run", return_value=SimpleNamespace(stdout=json.dumps(report))):
+            with self.assertRaises(SMOKE.SmokeFailure):
+                SMOKE._inspect_client_runtime("wrong-runtime")
+
     def test_smoke_failure_names_safe_operation_without_echoing_command_or_stderr(self):
         secret = "smoke-secret-must-not-appear"
         stderr = "private docker diagnostic must not appear"

@@ -33,6 +33,21 @@ SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 CATALOG_SHA_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 UTC_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+RUNTIME_LABELS = {
+    "server": {
+        "io.hardwarestatus.runtime.alpine": "3.24.4",
+        "io.hardwarestatus.runtime.base": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+        "io.hardwarestatus.build.go.version": "1.27.4",
+        "io.hardwarestatus.build.go.base": "golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280",
+        "io.hardwarestatus.build.goamd64": "v1",
+    },
+    "client": {
+        "io.hardwarestatus.runtime.alpine": "3.24.4",
+        "io.hardwarestatus.runtime.base": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+        "io.hardwarestatus.runtime.python": "3.14",
+        "io.hardwarestatus.runtime.package-source": "alpine-v3.24-main-community",
+    },
+}
 
 
 class CandidateStateError(ValueError):
@@ -124,6 +139,7 @@ def safe_image_metadata(payload: Any, component: str) -> dict[str, Any]:
                 "io.hardwarestatus.unifi.catalog.revision",
                 "io.hardwarestatus.unifi.catalog.schema_version",
                 "io.hardwarestatus.unifi.catalog.sha256",
+                *RUNTIME_LABELS[component],
             )
         },
         "runtime": {
@@ -193,6 +209,11 @@ def validate_image_metadata(
     for key, expected in expected_labels.items():
         if labels.get(key) != expected:
             return False, "label"
+    if version == "3.0" and any(
+        labels.get(key) != expected
+        for key, expected in RUNTIME_LABELS[component].items()
+    ):
+        return False, "runtime_label"
     created = metadata.get("created")
     if not isinstance(created, str) or not UTC_PATTERN.fullmatch(created):
         return False, "created"

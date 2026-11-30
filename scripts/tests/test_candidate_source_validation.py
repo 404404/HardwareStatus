@@ -28,8 +28,9 @@ PR = {
 
 
 class CandidateSourceValidationTests(unittest.TestCase):
-    def test_python38_client_runtime_gate_is_required_for_source_trust(self):
+    def test_catalog_and_python314_client_runtime_gates_are_required_for_source_trust(self):
         self.assertIn("client-runtime", MODULE.REQUIRED_CI_JOBS)
+        self.assertIn("catalog", MODULE.REQUIRED_CI_JOBS)
         jobs_without_runtime = [
             {"name": name, "conclusion": "success"}
             for name in MODULE.REQUIRED_CI_JOBS
@@ -39,7 +40,11 @@ class CandidateSourceValidationTests(unittest.TestCase):
             MODULE.validate_ci_jobs(jobs_without_runtime)
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertIn("client-runtime:", workflow)
-        self.assertIn('python-version: "3.8"', workflow)
+        self.assertIn('python-version: "3.14.10"', workflow)
+        self.assertIn('go-version: "1.27.4"', workflow)
+        self.assertIn("govulncheck@v1.10.0", workflow)
+        self.assertIn('name: Run all Client tests on Python 3.14', workflow)
+        self.assertIn('"catalog"', (ROOT / "scripts/validate_candidate_source.py").read_text(encoding="utf-8"))
         images_job = workflow.split("  images:", 1)[1].split("  security:", 1)[0]
         self.assertIn("client-runtime", images_job)
 
@@ -76,11 +81,14 @@ class CandidateSourceValidationTests(unittest.TestCase):
         MODULE.validate_ci_jobs(jobs)
         with self.assertRaises(MODULE.SourceValidationError):
             MODULE.validate_ci_jobs(jobs[:-1])
-        without_python38_runtime = [
+        without_client_runtime = [
             job for job in jobs if job["name"] != "client-runtime"
         ]
         with self.assertRaises(MODULE.SourceValidationError):
-            MODULE.validate_ci_jobs(without_python38_runtime)
+            MODULE.validate_ci_jobs(without_client_runtime)
+        without_catalog = [job for job in jobs if job["name"] != "catalog"]
+        with self.assertRaises(MODULE.SourceValidationError):
+            MODULE.validate_ci_jobs(without_catalog)
         failed = [dict(job) for job in jobs]
         failed[0]["conclusion"] = "failure"
         with self.assertRaises(MODULE.SourceValidationError):

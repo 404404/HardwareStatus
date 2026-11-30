@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
+          python-version: "3.14.10"
       - name: Read Catalog lock
         id: lock
         shell: bash
@@ -60,7 +60,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
+          python-version: "3.14.10"
       - run: python3 scripts/validate_migration_contracts.py
 
   go:
@@ -73,8 +73,10 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
-          go-version-file: server/go.mod
+          go-version: "1.27.4"
           cache-dependency-path: server/go.sum
+      - name: Verify the selected compiler and target architecture
+        run: test "$(go version)" = "go version go1.27.4 linux/amd64"
       - run: go mod download
       - name: Check gofmt
         run: |
@@ -87,6 +89,10 @@ jobs:
       - run: go test -race ./...
       - run: go vet ./...
       - run: go build ./...
+      - name: Audit reachable Go vulnerabilities with the pinned official tool
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
 
   python:
     needs: catalog
@@ -100,59 +106,28 @@ jobs:
           path: clients/unifi_catalog
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
+          python-version: "3.14.10"
       - run: python3 -m unittest discover -s clients -p 'test_*.py'
       - run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
       - run: python3 -m py_compile clients/client-linux.py clients/client-psutil.py clients/host_collector.py scripts/export-hermes-status.py scripts/hermes_config_summary.py
-      - run: sh -n clients/entrypoint.sh && bash -n status.sh
+      - run: sh -n clients/entrypoint.sh && bash -n status.sh && bash -n scripts/install_trivy.sh
 
   client-runtime:
     needs: catalog
-    # Python 3.8 is not available from setup-python on the current ubuntu-latest image.
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           name: hardwarestatus-ci-catalog
           path: clients/unifi_catalog
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.8"
+          python-version: "3.14.10"
       - name: Install the Client's runtime test dependencies
-        run: python3 -m pip install --disable-pip-version-check --no-input "psutil==6.1.1" "PyYAML==6.0.2"
-      - name: Reproduce the failed candidate's Python 3.8 metadata crash
-        shell: bash
-        run: |
-          set -euo pipefail
-          old_source="$RUNNER_TEMP/failed-host-collector.py"
-          git show 05d5d51e943bad1a46d181f63b8496b0752de3be:clients/host_collector.py > "$old_source"
-          PYTHONPATH="$GITHUB_WORKSPACE/clients" FAILED_HOST_COLLECTOR="$old_source" python3 - <<'PY'
-          import importlib.util
-          import os
-
-          path = os.environ["FAILED_HOST_COLLECTOR"]
-          spec = importlib.util.spec_from_file_location("failed_candidate_host_collector", path)
-          module = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(module)
-          metadata = {
-              "HARDWARESTATUS_CLIENT_VERSION": "3.0",
-              "HARDWARESTATUS_CLIENT_REVISION": "a" * 40,
-              "HARDWARESTATUS_CLIENT_PROTOCOL": "device_v2",
-          }
-          try:
-              module.collect_client_build(metadata)
-          except AttributeError as error:
-              if "removeprefix" not in str(error):
-                  raise
-              print("FAILED_CANDIDATE_REPRODUCED=PASS")
-          else:
-              raise SystemExit("failed candidate no longer reproduces the known Python 3.8 error")
-          PY
-      - name: Run all Client tests on Python 3.8
+        run: python3 -m pip install --disable-pip-version-check --no-input "psutil==7.2.2" "PyYAML==6.0.3"
+      - name: Run all Client tests on Python 3.14
         run: python3 -m unittest discover -s clients -p 'test_*.py'
       - name: Compile every Python source copied into the Client image
         run: >-
@@ -233,6 +208,7 @@ jobs:
         with:
           context: .
           file: Dockerfile.server
+          platforms: linux/amd64
           push: false
           load: true
           tags: hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }}
@@ -244,6 +220,8 @@ jobs:
             CATALOG_REVISION=${{ needs.catalog.outputs.revision }}
             CATALOG_SCHEMA_VERSION=${{ needs.catalog.outputs.schema_version }}
             CATALOG_SHA256=${{ needs.catalog.outputs.sha256 }}
+            GO_TOOLCHAIN_VERSION=1.27.4
+            GOAMD64=v1
           cache-from: type=gha,scope=server
           cache-to: type=gha,mode=max,scope=server
       - run: docker image inspect hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }} --format '{{json .Config.Entrypoint}}' | grep hardwarestatus-server
@@ -251,6 +229,7 @@ jobs:
         with:
           context: .
           file: Dockerfile.client
+          platforms: linux/amd64
           push: false
           load: true
           tags: hardwarestatus-client:${{ steps.provenance.outputs.candidate_tag }}
@@ -290,7 +269,36 @@ jobs:
             --version "${{ steps.provenance.outputs.product_version }}" \
             --catalog-revision "${{ needs.catalog.outputs.revision }}" \
             --catalog-schema-version "${{ needs.catalog.outputs.schema_version }}" \
-            --catalog-sha256 "${{ needs.catalog.outputs.sha256 }}"
+            --catalog-sha256 "${{ needs.catalog.outputs.sha256 }}" \
+            --runtime-report "$RUNNER_TEMP/hardwarestatus-client-runtime.json"
+      - name: Install checksum-verified Trivy
+        run: bash scripts/install_trivy.sh "$RUNNER_TEMP"
+      - name: Generate image SBOMs and fail on known HIGH or CRITICAL vulnerabilities
+        shell: bash
+        run: |
+          set -euo pipefail
+          trivy="$RUNNER_TEMP/trivy"
+          server="hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }}"
+          client="hardwarestatus-client:${{ steps.provenance.outputs.candidate_tag }}"
+          "$trivy" image --scanners vuln --format spdx-json \
+            --output "$RUNNER_TEMP/server.spdx.json" "$server"
+          "$trivy" image --scanners vuln --format spdx-json \
+            --output "$RUNNER_TEMP/client.spdx.json" "$client"
+          "$trivy" image --scanners vuln --severity HIGH,CRITICAL \
+            --exit-code 1 --format json --output "$RUNNER_TEMP/server-vulnerabilities.json" "$server"
+          "$trivy" image --scanners vuln --severity HIGH,CRITICAL \
+            --exit-code 1 --format json --output "$RUNNER_TEMP/client-vulnerabilities.json" "$client"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hardwarestatus-3.0-runtime-and-supply-chain-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/hardwarestatus-client-runtime.json
+            ${{ runner.temp }}/server.spdx.json
+            ${{ runner.temp }}/client.spdx.json
+            ${{ runner.temp }}/server-vulnerabilities.json
+            ${{ runner.temp }}/client-vulnerabilities.json
+          if-no-files-found: ignore
 
   security:
     runs-on: ubuntu-latest

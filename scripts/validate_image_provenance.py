@@ -29,6 +29,19 @@ LEGACY_BUILD_ENV_PREFIXES = ("HERMESSTATUS_CLIENT_", "HERMESSTATUS_UNIFI_CATALOG
 SECRET_PATTERN = re.compile(
     r"(?i)(authorization\s*:|bearer\s+|api[_-]?key|password|private[_-]?key|token[_-]?secret)"
 )
+SERVER_RUNTIME_LABELS = {
+    "io.hardwarestatus.runtime.alpine": "3.24.4",
+    "io.hardwarestatus.runtime.base": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "io.hardwarestatus.build.go.version": "1.27.4",
+    "io.hardwarestatus.build.go.base": "golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280",
+    "io.hardwarestatus.build.goamd64": "v1",
+}
+CLIENT_RUNTIME_LABELS = {
+    "io.hardwarestatus.runtime.alpine": "3.24.4",
+    "io.hardwarestatus.runtime.base": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+    "io.hardwarestatus.runtime.python": "3.14",
+    "io.hardwarestatus.runtime.package-source": "alpine-v3.24-main-community",
+}
 
 
 class ValidationError(ValueError):
@@ -188,6 +201,18 @@ def validate_component(config: dict, expected_component: str) -> None:
         raise ValidationError("legacy image component label conflicts with canonical metadata")
 
 
+def validate_runtime_labels(config: dict, *, component: str, version: str) -> None:
+    if version != "3.0":
+        return
+    expected = SERVER_RUNTIME_LABELS if component == "server" else CLIENT_RUNTIME_LABELS
+    labels = config.get("Labels") or {}
+    mismatches = [key for key, value in expected.items() if labels.get(key) != value]
+    if mismatches:
+        raise ValidationError(
+            "3.0 runtime provenance labels are missing or inconsistent: " + ", ".join(mismatches)
+        )
+
+
 def parse_server_version(output: str) -> dict:
     match = re.fullmatch(r"hardwarestatus-server (?P<version>[^\s]+) commit=(?P<revision>[^\s]+) built=(?P<created>[^\s]+)\s*", output)
     if match is None:
@@ -254,6 +279,11 @@ def validate_inspect(
     if not SHA_PATTERN.fullmatch(revision):
         raise ValidationError("image revision must be a full lowercase Git SHA")
     validate_created(created)
+    validate_runtime_labels(
+        config,
+        component="server" if expected_title.endswith("Server") else "client",
+        version=version,
+    )
 
     if config.get("Entrypoint") != expected_entrypoint:
         raise ValidationError("image entrypoint changed")
@@ -262,6 +292,8 @@ def validate_inspect(
         if SECRET_PATTERN.search(rendered):
             raise ValidationError("secret-like content detected in image labels")
 
+    component = "server" if expected_title.endswith("Server") else "client"
+    runtime_labels = SERVER_RUNTIME_LABELS if component == "server" else CLIENT_RUNTIME_LABELS
     return {
         "image_id": inspect.get("Id"),
         "version": version,
@@ -269,6 +301,9 @@ def validate_inspect(
         "created": created,
         "source": source,
         "entrypoint": expected_entrypoint,
+        "runtime_labels": {
+            key: labels.get(key) for key in runtime_labels
+        } if version == "3.0" else {},
     }
 
 

@@ -3,6 +3,15 @@
 本文描述 PR #40 上提议的 3.0 集成，不是正式发布公告。PR #40 仍需代码审查、完整 CI、
 受保护候选发布和现场资格验证。2.8 RC1–RC3 记录及镜像保持历史状态，不作修改。
 
+## 运行时现代化状态
+
+拟议的 3.0 构建将两个镜像固定到 Alpine 3.24.4，Client 使用 Alpine 稳定仓库中的
+Python 3.14，Server 使用 Go 1.27.4 编译（`go 1.25.0` 仍是模块语言最低版本）。
+Server 继续以 CGO 关闭、linux/amd64、GOAMD64=v1 构建。CI 核验实际镜像运行时版本，
+生成软件包清单及 SPDX SBOM，并在镜像存在已知 HIGH/CRITICAL 漏洞时失败。这些是候选
+构建证据，不代表 RS820+/DSM 设备兼容性已经通过。宣布生产资格前仍需完成 DSM 只读测试；
+详见[Client 运行时兼容性](design/CLIENT_RUNTIME_COMPATIBILITY.md)。
+
 ## Catalog 与运行时身份
 
 Client 内嵌 Catalog 锁定至 UniFi_Catalog revision

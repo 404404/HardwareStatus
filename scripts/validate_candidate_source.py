@@ -17,6 +17,7 @@ TRUSTED_REPOSITORY = "404404/HardwareStatus"
 BASE_BRANCH = "2.0"
 REQUIRED_CI_JOBS = frozenset(
     {
+        "catalog",
         "contracts",
         "go",
         "python",

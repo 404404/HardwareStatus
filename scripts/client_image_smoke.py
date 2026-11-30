@@ -574,6 +574,78 @@ def _verify_catalog_in_client_image(image):
     ], timeout=30)
 
 
+def _inspect_client_runtime(image):
+    code = r'''import importlib.metadata, json, pathlib, platform, psutil, ssl, subprocess, sys, yaml
+
+def command(args):
+    result = subprocess.run(args, capture_output=True, text=True, check=True)
+    return (result.stdout + result.stderr).strip()
+
+packages = (
+    "ca-certificates", "python3", "py3-psutil", "py3-yaml", "iproute2",
+    "procps", "smartmontools", "util-linux", "openssh-client-default",
+)
+manifest = command(["apk", "info", "-vv"]).splitlines()
+installed = {}
+for package in packages:
+    matches = [line.strip() for line in manifest if line.strip().startswith(package + "-")]
+    if len(matches) != 1:
+        raise SystemExit("runtime package inventory is incomplete: " + package)
+    installed[package] = matches[0]
+policy = {package: command(["apk", "policy", package]) for package in packages}
+smartctl = command(["smartctl", "--version"]).splitlines()[0]
+ssh = command(["ssh", "-V"])
+report = {
+    "alpine_release": pathlib.Path("/etc/alpine-release").read_text().strip(),
+    "architecture": platform.machine(),
+    "python": platform.python_version(),
+    "psutil": psutil.__version__,
+    "pyyaml": yaml.__version__,
+    "openssl": ssl.OPENSSL_VERSION,
+    "tls_default_ca_file": ssl.get_default_verify_paths().cafile,
+    "tls_default_ca_exists": pathlib.Path(ssl.get_default_verify_paths().cafile or "").is_file(),
+    "smartctl": smartctl,
+    "openssh": ssh,
+    "apk_repositories": pathlib.Path("/etc/apk/repositories").read_text().splitlines(),
+    "packages": installed,
+    "package_policy": policy,
+}
+print(json.dumps(report, sort_keys=True))
+'''
+    result = _run([
+        "docker", "run", "--rm", "--network", "none",
+        "--entrypoint", "python3", image, "-c", code,
+    ], timeout=30, operation="Client image runtime inventory")
+    try:
+        report = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise SmokeFailure("Client image runtime inventory was not valid JSON") from exc
+    if report.get("alpine_release") != "3.24.4":
+        raise SmokeFailure("Client image Alpine release does not match the pinned 3.24.4 runtime")
+    if not re.fullmatch(r"3\.14\.[0-9]+", str(report.get("python", ""))):
+        raise SmokeFailure("Client image does not run the pinned Python 3.14 line")
+    if report.get("architecture") != "x86_64":
+        raise SmokeFailure("Client image runtime architecture is not linux/amd64")
+    if not report.get("tls_default_ca_exists"):
+        raise SmokeFailure("Client image has no default TLS trust bundle")
+    if not all(report.get("packages", {}).values()):
+        raise SmokeFailure("Client image runtime package manifest is incomplete")
+    if not all(
+        any(f"/v3.24/{channel}" in text for channel in ("main", "community"))
+        for text in report.get("package_policy", {}).values()
+    ):
+        raise SmokeFailure("Client runtime packages are not resolved from Alpine 3.24 stable repositories")
+    return report
+
+
+def _write_runtime_report(report, destination):
+    if not destination:
+        return
+    path = Path(destination)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def _populate_client_secret_volume(image, client_secrets, volume_name):
     _run([
         "docker", "run", "--rm", "--network", "none",
@@ -666,6 +738,10 @@ def _run_rc3_client_compatibility_smoke(
     ], timeout=30, operation="RC3 Client runtime version check").stdout.strip()
     if not re.match(r"^Python 3\.8\.", python_version):
         raise SmokeFailure("pinned RC3 Client no longer uses the qualified Python 3.8 runtime")
+    smartctl_version = _run([
+        "docker", "run", "--rm", "--network", "none",
+        "--entrypoint", "smartctl", image, "--version",
+    ], timeout=30, operation="RC3 smartmontools version check").stdout.splitlines()[0].strip()
 
     legacy_id = "hardwarestatus-smoke-rc3-client-" + secrets.token_hex(5)
     # Device v2 stats are projected by Device ID; wait beyond second-resolution
@@ -740,6 +816,7 @@ def _run_rc3_client_compatibility_smoke(
             server_name, legacy_id, device_id, previous_received_at
         )
         print("RC3_CLIENT_PYTHON=" + python_version)
+        print("RC3_CLIENT_SMARTCTL=" + smartctl_version)
         print("RC3_CLIENT_TO_3_0_SERVER=PASS")
         print("RC3_CLIENT_REPORT_RECEIVED_AT=" + str(device.get("received_at")))
     finally:
@@ -796,13 +873,19 @@ def run_smoke(arguments):
     if rc3_client_image.get("Id") == client_image.get("Id"):
         raise SmokeFailure("RC3 and 3.0 Client image identities unexpectedly match")
 
-    python_version = _run([
-        "docker", "run", "--rm", "--network", "none",
-        "--entrypoint", "python3", arguments.client_image, "--version",
-    ], timeout=30).stdout.strip()
-    if not re.match(r"^Python 3\.8\.", python_version):
-        raise SmokeFailure("built Client image is not running the required Python 3.8 runtime")
-    print("CLIENT_IMAGE_PYTHON=" + python_version)
+    runtime_report = _inspect_client_runtime(arguments.client_image)
+    _write_runtime_report(runtime_report, arguments.runtime_report)
+    print("CLIENT_IMAGE_ALPINE=" + runtime_report["alpine_release"])
+    print("CLIENT_IMAGE_PYTHON=" + runtime_report["python"])
+    print("CLIENT_IMAGE_ARCH=" + runtime_report["architecture"])
+    print("CLIENT_IMAGE_PSUTIL=" + runtime_report["psutil"])
+    print("CLIENT_IMAGE_PYYAML=" + runtime_report["pyyaml"])
+    print("CLIENT_IMAGE_SMARTCTL=" + runtime_report["smartctl"])
+    print("CLIENT_IMAGE_OPENSSH=" + runtime_report["openssh"])
+    print("CLIENT_IMAGE_TLS=" + runtime_report["openssl"])
+    for package, version in sorted(runtime_report["packages"].items()):
+        print("CLIENT_IMAGE_APK=" + package + ":" + version)
+    print("CLIENT_IMAGE_APK_REPOSITORIES=" + ",".join(runtime_report["apk_repositories"]))
     _verify_catalog_in_client_image(arguments.client_image)
 
     suffix = secrets.token_hex(5)
@@ -964,6 +1047,7 @@ def parse_args(argv):
     parser.add_argument("--catalog-revision", required=True)
     parser.add_argument("--catalog-schema-version", required=True, type=int)
     parser.add_argument("--catalog-sha256", required=True)
+    parser.add_argument("--runtime-report")
     arguments = parser.parse_args(argv)
     if not re.fullmatch(r"[0-9a-f]{40}", arguments.source_sha):
         parser.error("--source-sha must be a full lowercase Git SHA")
