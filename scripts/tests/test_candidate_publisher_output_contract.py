@@ -282,6 +282,7 @@ class CandidatePublisherOutputContractTests(unittest.TestCase):
         lint = next(step for step in steps if step.get("name") == "Run pinned actionlint v1.7.12")
         self.assertIn("actionlint_version=1.7.12", lint["run"])
         self.assertIn("8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8", lint["run"])
+        self.assertIn('actionlint" -shellcheck=', lint["run"])
         self.assertIn(".github/workflows/*.yml", lint["run"])
 
 
