@@ -348,6 +348,7 @@ jobs:
           sbom: true
           provenance: mode=max
       - name: Verify both immutable manifests and report digests
+        id: verify
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -393,6 +394,23 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Validate published image digest references
+        shell: bash
+        env:
+          SERVER_IMAGE: ghcr.io/404404/hardwarestatus-server@${{ needs.publish.outputs.server_digest }}
+          CLIENT_IMAGE: ghcr.io/404404/hardwarestatus-client@${{ needs.publish.outputs.client_digest }}
+        run: |
+          set -euo pipefail
+          server_pattern='^ghcr\.io/404404/hardwarestatus-server@sha256:[0-9a-f]{64}$'
+          client_pattern='^ghcr\.io/404404/hardwarestatus-client@sha256:[0-9a-f]{64}$'
+          [[ "$SERVER_IMAGE" =~ $server_pattern ]] || {
+            echo "published Server image reference is not an expected digest-pinned reference" >&2
+            exit 1
+          }
+          [[ "$CLIENT_IMAGE" =~ $client_pattern ]] || {
+            echo "published Client image reference is not an expected digest-pinned reference" >&2
+            exit 1
+          }
       - name: Pull exact published digests and pinned RC3 compatibility image
         env:
           SERVER_IMAGE: ghcr.io/404404/hardwarestatus-server@${{ needs.publish.outputs.server_digest }}

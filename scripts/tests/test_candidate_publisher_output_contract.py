@@ -1,0 +1,289 @@
+import copy
+import contextlib
+import io
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts/tests"))
+import test_candidate_publish_state as publish_state_tests  # noqa: E402
+
+parse_workflow = publish_state_tests.parse_workflow
+
+
+PUBLISHER_PATH = ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml"
+CI_PATH = ROOT / ".github/workflows/ci.yml"
+SERVER_DIGEST = "sha256:" + "a" * 64
+CLIENT_DIGEST = "sha256:" + "b" * 64
+
+STEP_OUTPUT_KEYS = {
+    ("source", "trust"): {"SOURCE_SHA", "TRUSTED_PULL_REQUEST", "FULL_CI_RUN_ID"},
+    ("catalog", "lock"): {"revision", "schema_version", "sha256"},
+    ("publish", "plan"): {"CANDIDATE_TAG", "CREATED", "PUBLISH_SERVER", "PUBLISH_CLIENT"},
+    ("publish", "verify"): {"SERVER_DIGEST", "CLIENT_DIGEST"},
+}
+
+EXPECTED_NEEDS = {
+    "source": set(),
+    "catalog": {"source"},
+    "validate": {"source", "catalog"},
+    "publish": {"source", "catalog", "validate"},
+    "published-image-validation": {"source", "catalog", "publish"},
+}
+
+STEP_OUTPUT_REFERENCE = re.compile(r"\bsteps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
+NEEDS_REFERENCE = re.compile(
+    r"\bneeds\.([A-Za-z0-9_-]+)\.(?:outputs\.([A-Za-z0-9_-]+)|result)"
+)
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            yield from _strings(key)
+            yield from _strings(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _strings(child)
+
+
+def _needs(job):
+    needs = job.get("needs", [])
+    if isinstance(needs, str):
+        return {needs}
+    return set(needs or [])
+
+
+def assert_publisher_output_contract(workflow, root=ROOT):
+    jobs = workflow.get("jobs", {})
+    if not set(EXPECTED_NEEDS).issubset(jobs):
+        raise AssertionError("3.0 publisher is missing a required publication job")
+
+    for job_id, expected_dependencies in EXPECTED_NEEDS.items():
+        job = jobs[job_id]
+        if _needs(job) != expected_dependencies:
+            raise AssertionError(f"{job_id} job dependencies changed unexpectedly")
+        steps = job.get("steps", [])
+        step_ids = [step["id"] for step in steps if step.get("id")]
+        if len(step_ids) != len(set(step_ids)):
+            raise AssertionError(f"{job_id} contains duplicate step IDs")
+
+        for value in _strings(job):
+            for step_id, output_key in STEP_OUTPUT_REFERENCE.findall(value):
+                producers = [step for step in steps if step.get("id") == step_id]
+                if len(producers) != 1:
+                    raise AssertionError(f"{job_id} references missing or ambiguous step output {step_id}.{output_key}")
+                if output_key not in STEP_OUTPUT_KEYS.get((job_id, step_id), set()):
+                    raise AssertionError(f"{job_id} references undeclared producer output {step_id}.{output_key}")
+
+            for dependency, output_key in NEEDS_REFERENCE.findall(value):
+                if dependency not in expected_dependencies:
+                    raise AssertionError(f"{job_id} references undeclared dependency {dependency}")
+                if output_key:
+                    declared = jobs.get(dependency, {}).get("outputs", {})
+                    if output_key not in declared:
+                        raise AssertionError(f"{job_id} references missing job output {dependency}.{output_key}")
+
+    source_steps = jobs["source"]["steps"]
+    trust = next((step for step in source_steps if step.get("id") == "trust"), None)
+    if trust is None or "scripts/validate_candidate_source.py" not in trust.get("run", ""):
+        raise AssertionError("source trust outputs are not produced by the trusted validation script")
+    trust_script = (root / "scripts/validate_candidate_source.py").read_text(encoding="utf-8")
+    for key in STEP_OUTPUT_KEYS[("source", "trust")]:
+        if not re.search(rf'print\(f?["\']{key}=', trust_script):
+            raise AssertionError(f"source trust script does not emit {key}")
+    if '>> "$GITHUB_OUTPUT"' not in trust.get("run", ""):
+        raise AssertionError("source trust outputs are not exported to GITHUB_OUTPUT")
+
+    lock = next((step for step in jobs["catalog"]["steps"] if step.get("id") == "lock"), None)
+    if lock is None:
+        raise AssertionError("Catalog lock output producer is missing")
+    for key in STEP_OUTPUT_KEYS[("catalog", "lock")]:
+        if f'print("{key}=' not in lock.get("run", ""):
+            raise AssertionError(f"Catalog lock step does not emit {key}")
+    if '>> "$GITHUB_OUTPUT"' not in lock.get("run", ""):
+        raise AssertionError("Catalog lock outputs are not exported to GITHUB_OUTPUT")
+
+    publish_steps = jobs["publish"]["steps"]
+    plan = next((step for step in publish_steps if step.get("id") == "plan"), None)
+    verify = next((step for step in publish_steps if step.get("id") == "verify"), None)
+    if plan is None or "candidate_publish_state.py plan" not in plan.get("run", ""):
+        raise AssertionError("publish plan outputs are not produced by the state machine")
+    if verify is None or "candidate_publish_state.py verify" not in verify.get("run", ""):
+        raise AssertionError("verify step is not running candidate_publish_state.py verify")
+    for producer in (plan, verify):
+        if '>> "$GITHUB_OUTPUT"' not in producer.get("run", ""):
+            raise AssertionError(f"{producer.get('id')} outputs are not exported to GITHUB_OUTPUT")
+
+    state_machine = (root / "scripts/candidate_publish_state.py").read_text(encoding="utf-8")
+    if 'print(f"{key.upper()}={rendered}")' not in state_machine:
+        raise AssertionError("candidate state machine no longer exports plan values to GITHUB_OUTPUT")
+    for key in STEP_OUTPUT_KEYS[("publish", "verify")]:
+        if f'print(f"{key}=' not in state_machine:
+            raise AssertionError(f"candidate state machine verify mode does not emit {key}")
+
+    outputs = jobs["publish"].get("outputs", {})
+    if outputs.get("server_digest") != "${{ steps.verify.outputs.SERVER_DIGEST }}":
+        raise AssertionError("publish server_digest must be wired to verify.SERVER_DIGEST")
+    if outputs.get("client_digest") != "${{ steps.verify.outputs.CLIENT_DIGEST }}":
+        raise AssertionError("publish client_digest must be wired to verify.CLIENT_DIGEST")
+
+    artifacts = []
+    for job_id, job in jobs.items():
+        for step in job.get("steps", []):
+            uses = step.get("uses", "")
+            if uses.startswith("actions/upload-artifact@") or uses.startswith("actions/download-artifact@"):
+                artifacts.append((job_id, uses.split("@", 1)[0], step.get("with", {}).get("name")))
+    expected_artifact = "hardwarestatus-3.0-catalog-${{ needs.source.outputs.source_sha }}"
+    if artifacts.count(("catalog", "actions/upload-artifact", expected_artifact)) != 1:
+        raise AssertionError("Catalog artifact must be uploaded once with the trusted source SHA")
+    for consumer in ("validate", "publish"):
+        if artifacts.count((consumer, "actions/download-artifact", expected_artifact)) != 1:
+            raise AssertionError(f"{consumer} must download the exact Catalog artifact")
+        if "catalog" not in _needs(jobs[consumer]):
+            raise AssertionError(f"{consumer} must depend on the Catalog artifact producer")
+
+
+class CandidatePublisherOutputContractTests(unittest.TestCase):
+    def setUp(self):
+        self.workflow = parse_workflow(PUBLISHER_PATH)
+
+    def test_all_five_jobs_have_consistent_steps_outputs_needs_and_artifacts(self):
+        assert_publisher_output_contract(self.workflow)
+
+    def test_missing_verify_id_is_rejected(self):
+        broken = copy.deepcopy(self.workflow)
+        verify = next(
+            step for step in broken["jobs"]["publish"]["steps"]
+            if step.get("name") == "Verify both immutable manifests and report digests"
+        )
+        verify.pop("id", None)
+        with self.assertRaisesRegex(AssertionError, "missing or ambiguous step output verify"):
+            assert_publisher_output_contract(broken)
+
+    def test_wrong_step_or_job_output_reference_is_rejected(self):
+        broken_step = copy.deepcopy(self.workflow)
+        broken_step["jobs"]["publish"]["outputs"]["server_digest"] = "${{ steps.plan.outputs.SERVER_DIGEST }}"
+        with self.assertRaisesRegex(AssertionError, "undeclared producer output plan.SERVER_DIGEST"):
+            assert_publisher_output_contract(broken_step)
+
+        broken_job = copy.deepcopy(self.workflow)
+        validation = broken_job["jobs"]["published-image-validation"]
+        pull = next(step for step in validation["steps"] if step.get("name") == "Pull exact published digests and pinned RC3 compatibility image")
+        pull["env"]["SERVER_IMAGE"] = "ghcr.io/404404/hardwarestatus-server@${{ needs.publish.outputs.invalid_server_digest }}"
+        with self.assertRaisesRegex(AssertionError, "missing job output publish.invalid_server_digest"):
+            assert_publisher_output_contract(broken_job)
+
+    def test_verification_step_exports_both_digests(self):
+        verify = next(
+            step for step in self.workflow["jobs"]["publish"]["steps"]
+            if step.get("id") == "verify"
+        )
+        self.assertIn("candidate_publish_state.py verify", verify["run"])
+        self.assertIn('>> "$GITHUB_OUTPUT"', verify["run"])
+        state_machine = (ROOT / "scripts/candidate_publish_state.py").read_text(encoding="utf-8")
+        self.assertIn('print(f"SERVER_DIGEST={server.digest}")', state_machine)
+        self.assertIn('print(f"CLIENT_DIGEST={client.digest}")', state_machine)
+
+    def test_state_machine_verify_mode_emits_both_registry_digests(self):
+        state_machine = publish_state_tests.MODULE
+        server = publish_state_tests.present(
+            "server", publish_state_tests.metadata("server", version="3.0")
+        )
+        client = publish_state_tests.present(
+            "client", publish_state_tests.metadata("client", version="3.0")
+        )
+        argv = [
+            "candidate_publish_state.py", "verify", "--version", "3.0",
+            "--source-sha", publish_state_tests.SOURCE_SHA,
+            "--catalog-revision", publish_state_tests.CATALOG_REVISION,
+            "--catalog-schema-version", "2",
+            "--catalog-sha256", publish_state_tests.CATALOG_SHA,
+            "--created", publish_state_tests.CREATED,
+        ]
+        output = io.StringIO()
+        with patch.object(state_machine, "probe_component", side_effect=(server, client)), \
+                patch.object(sys, "argv", argv), contextlib.redirect_stdout(output):
+            exit_code = state_machine.main()
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("SERVER_DIGEST=" + publish_state_tests.DIGEST, output.getvalue().splitlines())
+        self.assertIn("CLIENT_DIGEST=" + publish_state_tests.DIGEST, output.getvalue().splitlines())
+        self.assertIn("PUBLICATION_STATE=VERIFIED", output.getvalue().splitlines())
+
+    def test_digest_guard_executes_before_first_pull_and_fails_closed(self):
+        validation = self.workflow["jobs"]["published-image-validation"]
+        steps = validation["steps"]
+        guard = next(step for step in steps if step.get("name") == "Validate published image digest references")
+        pull = next(step for step in steps if step.get("name") == "Pull exact published digests and pinned RC3 compatibility image")
+        self.assertLess(steps.index(guard), steps.index(pull))
+        self.assertEqual(
+            guard["env"]["SERVER_IMAGE"],
+            "ghcr.io/404404/hardwarestatus-server@${{ needs.publish.outputs.server_digest }}",
+        )
+        self.assertEqual(
+            guard["env"]["CLIENT_IMAGE"],
+            "ghcr.io/404404/hardwarestatus-client@${{ needs.publish.outputs.client_digest }}",
+        )
+
+        def run_guard(server_image, client_image):
+            env = {"PATH": os.environ.get("PATH", ""), "SERVER_IMAGE": server_image, "CLIENT_IMAGE": client_image}
+            return subprocess.run(
+                ["bash", "--noprofile", "--norc", "-euo", "pipefail", "-c", guard["run"]],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        valid = run_guard(
+            "ghcr.io/404404/hardwarestatus-server@" + SERVER_DIGEST,
+            "ghcr.io/404404/hardwarestatus-client@" + CLIENT_DIGEST,
+        )
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+
+        invalid_server_refs = (
+            "",
+            "ghcr.io/404404/hardwarestatus-server@",
+            "ghcr.io/404404/hardwarestatus-server:3.0-candidate",
+            "ghcr.io/404404/other-server@" + SERVER_DIGEST,
+            "ghcr.io/404404/hardwarestatus-server@sha256:" + "A" * 64,
+            "ghcr.io/404404/hardwarestatus-server@sha256:" + "a" * 63,
+        )
+        for reference in invalid_server_refs:
+            with self.subTest(component="server", reference=reference):
+                result = run_guard(reference, "ghcr.io/404404/hardwarestatus-client@" + CLIENT_DIGEST)
+                self.assertNotEqual(result.returncode, 0)
+
+        invalid_client_refs = (
+            "",
+            "ghcr.io/404404/hardwarestatus-client@",
+            "ghcr.io/404404/hardwarestatus-client:3.0-candidate",
+            "ghcr.io/404404/other-client@" + CLIENT_DIGEST,
+            "ghcr.io/404404/hardwarestatus-client@sha256:" + "A" * 64,
+            "ghcr.io/404404/hardwarestatus-client@sha256:" + "b" * 63,
+        )
+        for reference in invalid_client_refs:
+            with self.subTest(component="client", reference=reference):
+                result = run_guard("ghcr.io/404404/hardwarestatus-server@" + SERVER_DIGEST, reference)
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_actionlint_is_pinned_and_lints_workflow_files_in_ci(self):
+        ci = parse_workflow(CI_PATH)
+        steps = ci["jobs"]["contracts"]["steps"]
+        lint = next(step for step in steps if step.get("name") == "Run pinned actionlint v1.7.12")
+        self.assertIn("actionlint_version=1.7.12", lint["run"])
+        self.assertIn("8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8", lint["run"])
+        self.assertIn(".github/workflows/*.yml", lint["run"])
+
+
+if __name__ == "__main__":
+    unittest.main()
