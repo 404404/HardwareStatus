@@ -77,8 +77,24 @@ func TestDeviceV2StateWriteIsIndependentFromLegacyStatsFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Device v2 state was not written after legacy stats failure: %v", err)
 	}
-	if !bytes.Contains(state, []byte(`"device_id":"device-alpha"`)) {
-		t.Fatalf("persisted Device v2 state omitted the accepted device: %s", state)
+	var persisted map[string]any
+	if err := json.Unmarshal(state, &persisted); err != nil {
+		t.Fatalf("Device v2 state written after stats failure is invalid JSON: %v", err)
+	}
+	devices, ok := persisted["devices"].([]any)
+	if !ok {
+		t.Fatalf("persisted Device v2 state has no devices array: %#v", persisted)
+	}
+	foundDevice := false
+	for _, rawDevice := range devices {
+		device, ok := rawDevice.(map[string]any)
+		if ok && device["device_id"] == "device-alpha" {
+			foundDevice = true
+			break
+		}
+	}
+	if !foundDevice {
+		t.Fatalf("persisted Device v2 state omitted the accepted device: %#v", persisted["devices"])
 	}
 	status := app.persistenceHealthStatus()
 	if status["stats"] != "error" || status["device_v2_state"] != "ok" {
