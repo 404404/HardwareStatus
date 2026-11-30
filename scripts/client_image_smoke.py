@@ -532,42 +532,73 @@ def _run_unifi_fixture_in_client_image(
 def _verify_unifi_frontend_render(unifi, repository_root, scenario):
     if scenario == "udm-se":
         source = (
-            "const assert=require('node:assert/strict');\n"
             "const app=require(" + json.dumps(str(repository_root / "web" / "js" / "app.js")) + ");\n"
             "let input=''; process.stdin.setEncoding('utf8');\n"
             "process.stdin.on('data',chunk=>input+=chunk);\n"
+            "const check=(name,ok)=>{if(!ok){console.log('FRONTEND_ASSERTION_FAILED='+name);process.exitCode=1;}};\n"
             "process.stdin.on('end',()=>{const u=JSON.parse(input);"
             "const r=app.unifiRPSMarkup(u); const p=app.unifiPortTelemetryMarkup(u);"
             "const s=app.unifiStorageMarkup(u);"
-            "assert.match(r,/126 W/); assert.match(r,/DC 6/);"
-            "assert.match(p,/Port 11/); assert.match(p,/Port 26/);"
-            "assert.match(s,/HDD/); assert.match(s,/未知/);"
-            "assert.doesNotMatch(p,/USP RPS/); console.log('FRONTEND_RENDER=PASS');});\n"
+            "check('rps-total-power',r.includes('126 W'));"
+            "check('rps-output-6-numeric',r.includes('<td class=\"strong-cell\">6</td>'));"
+            "check('udm-se-port-11',p.includes('Port 11'));"
+            "check('promax24-port-26',p.includes('Port 26'));"
+            "check('hdd-capability',s.includes('HDD'));"
+            "check('unknown-hdd-presence',s.includes('未知'));"
+            "check('rps-not-in-ethernet',!p.includes('USP RPS'));"
+            "if(!process.exitCode) console.log('FRONTEND_RENDER=PASS');});\n"
         )
         result = _run(
             ["node", "-e", source], timeout=30,
+            check=False,
             input_text=json.dumps(unifi, separators=(",", ":")),
             operation="render isolated UDM SE/RPS frontend fixture",
         )
+        if result.returncode:
+            failures = re.findall(
+                r"^FRONTEND_ASSERTION_FAILED=([a-z0-9-]{1,64})$",
+                result.stdout, re.MULTILINE,
+            )
+            if failures:
+                raise SmokeFailure(
+                    "UDM SE frontend fixture failed assertions: "
+                    + ",".join(failures)
+                )
+            raise SmokeFailure("UDM SE frontend fixture runner failed without a classified assertion")
         if "FRONTEND_RENDER=PASS" not in result.stdout:
             raise SmokeFailure("frontend did not render the UDM SE/RPS/storage fixture")
         return
     source = (
-        "const assert=require('node:assert/strict');\n"
         "const app=require(" + json.dumps(str(repository_root / "web" / "js" / "app.js")) + ");\n"
         "let input=''; process.stdin.setEncoding('utf8');\n"
         "process.stdin.on('data',chunk=>input+=chunk);\n"
+        "const check=(name,ok)=>{if(!ok){console.log('FRONTEND_ASSERTION_FAILED='+name);process.exitCode=1;}};\n"
         "process.stdin.on('end',()=>{const u=JSON.parse(input);"
         "const r=app.unifiRPSMarkup(u); const p=app.unifiPortTelemetryMarkup(u);"
-        "assert.match(r,/101 W/); assert.match(r,/DC 6/);"
-        "assert.match(p,/Fixture Pro Max 24/); assert.match(p,/Port 26/);"
-        "assert.doesNotMatch(p,/rps-device-01/); console.log('FRONTEND_RENDER=PASS');});\n"
+        "check('rps-total-power',r.includes('101 W'));"
+        "check('rps-output-6-numeric',r.includes('<td class=\"strong-cell\">6</td>'));"
+        "check('promax24-device-name',p.includes('Fixture Pro Max 24'));"
+        "check('promax24-port-26',p.includes('Port 26'));"
+        "check('rps-not-in-ethernet',!p.includes('rps-device-01'));"
+        "if(!process.exitCode) console.log('FRONTEND_RENDER=PASS');});\n"
     )
     result = _run(
         ["node", "-e", source], timeout=30,
+        check=False,
         input_text=json.dumps(unifi, separators=(",", ":")),
         operation="render isolated RPS/Pro Max frontend fixture",
     )
+    if result.returncode:
+        failures = re.findall(
+            r"^FRONTEND_ASSERTION_FAILED=([a-z0-9-]{1,64})$",
+            result.stdout, re.MULTILINE,
+        )
+        if failures:
+            raise SmokeFailure(
+                "RPS/Pro Max frontend fixture failed assertions: "
+                + ",".join(failures)
+            )
+        raise SmokeFailure("RPS/Pro Max frontend fixture runner failed without a classified assertion")
     if "FRONTEND_RENDER=PASS" not in result.stdout:
         raise SmokeFailure("frontend did not render the Server-projected RPS and Pro Max fixture")
 

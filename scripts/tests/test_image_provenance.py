@@ -204,7 +204,7 @@ class ImageProvenanceTests(unittest.TestCase):
 
         def record_run(*args, **kwargs):
             operations.append(kwargs.get("operation"))
-            return SimpleNamespace(stdout="FRONTEND_RENDER=PASS")
+            return SimpleNamespace(returncode=0, stdout="FRONTEND_RENDER=PASS")
 
         with patch.object(SMOKE, "_run", side_effect=record_run):
             SMOKE._verify_unifi_frontend_render({}, pathlib.Path("."), "udm-se")
