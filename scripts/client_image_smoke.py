@@ -24,7 +24,10 @@ class SmokeFailure(RuntimeError):
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _run(command, *, timeout=90, check=True, input_text=None):
+def _run(
+    command, *, timeout=90, check=True, input_text=None,
+    operation="test infrastructure",
+):
     result = subprocess.run(
         command,
         input=input_text,
@@ -38,15 +41,15 @@ def _run(command, *, timeout=90, check=True, input_text=None):
         # Do not echo argv, environment, or stderr: Docker diagnostics can
         # include container configuration, and the test handles credentials.
         raise SmokeFailure(
-            "test infrastructure command failed (exit code "
+            operation + " failed (exit code "
             + str(result.returncode)
             + ")"
         )
     return result
 
 
-def _docker_json(*arguments):
-    result = _run(["docker", *arguments])
+def _docker_json(*arguments, operation="Docker inspection"):
+    result = _run(["docker", *arguments], operation=operation)
     try:
         return json.loads(result.stdout)
     except json.JSONDecodeError as exc:
@@ -230,8 +233,8 @@ def _create_tls_material(directory):
     return certificate, proxy_config, certificate_directory
 
 
-def _container_state(name):
-    item = _docker_json("inspect", name)[0]
+def _container_state(name, *, operation="container status check"):
+    item = _docker_json("inspect", name, operation=operation)[0]
     state = item.get("State") or {}
     return {
         "running": state.get("Running") is True,
@@ -270,11 +273,11 @@ def _wait_for_server_health(name, timeout_seconds=60):
     raise SmokeFailure("isolated candidate Server health timed out")
 
 
-def _server_stats(server_name):
+def _server_stats(server_name, *, operation="isolated Server stats probe"):
     result = _run([
         "docker", "exec", server_name,
         "wget", "-q", "-O-", "http://127.0.0.1/json/stats.json",
-    ], timeout=15)
+    ], timeout=15, operation=operation)
     try:
         return json.loads(result.stdout)
     except json.JSONDecodeError as exc:
@@ -284,7 +287,7 @@ def _server_stats(server_name):
 def _wait_for_accepted_report(server_name, client_name, device_id, arguments):
     deadline = time.monotonic() + 150
     while time.monotonic() < deadline:
-        state = _container_state(client_name)
+        state = _container_state(client_name, operation="candidate Client status check")
         if not state["running"] or state["restart_count"] != 0:
             raise SmokeFailure(
                 "actual Client entrypoint exited or restarted ("
@@ -572,14 +575,18 @@ def _populate_client_secret_volume(image, client_secrets, volume_name):
 def _wait_for_rc3_accepted_report(server_name, client_name, device_id, previous_received_at):
     deadline = time.monotonic() + 150
     while time.monotonic() < deadline:
-        state = _container_state(client_name)
+        state = _container_state(
+            client_name, operation="RC3 compatibility Client status check"
+        )
         if not state["running"] or state["restart_count"] != 0:
             raise SmokeFailure(
                 "RC3 Client entrypoint exited or restarted ("
                 + _safe_client_exit_summary(client_name, state)
                 + ")"
             )
-        snapshot = _server_stats(server_name)
+        snapshot = _server_stats(
+            server_name, operation="RC3 compatibility Server stats probe"
+        )
         devices = snapshot.get("servers")
         if isinstance(devices, list):
             for device in devices:
@@ -639,7 +646,7 @@ def _run_rc3_client_compatibility_smoke(
     python_version = _run([
         "docker", "run", "--rm", "--network", "none",
         "--entrypoint", "python3", image, "--version",
-    ], timeout=30).stdout.strip()
+    ], timeout=30, operation="RC3 Client runtime version check").stdout.strip()
     if not re.match(r"^Python 3\.8\.", python_version):
         raise SmokeFailure("pinned RC3 Client no longer uses the qualified Python 3.8 runtime")
 
@@ -697,7 +704,7 @@ def _run_rc3_client_compatibility_smoke(
             "--entrypoint", "sh", image, "-c",
             "cp /source/rc3-client-config.json /run/secrets/rc3-client-config.json && "
             "chmod 0600 /run/secrets/rc3-client-config.json",
-        ], timeout=30)
+        ], timeout=30, operation="copy isolated RC3 configuration")
         created.append(legacy_id)
         _run([
             "docker", "run", "--detach", "--name", legacy_id,
@@ -711,7 +718,7 @@ def _run_rc3_client_compatibility_smoke(
             "--env", "HARDWARESTATUS_CONFIG_FILE=/run/secrets/rc3-client-config.json",
             "--env", "HERMES_EXPORT_ENABLED=false",
             image,
-        ], timeout=30)
+        ], timeout=30, operation="start isolated RC3 compatibility Client")
         device = _wait_for_rc3_accepted_report(
             server_name, legacy_id, device_id, previous_received_at
         )

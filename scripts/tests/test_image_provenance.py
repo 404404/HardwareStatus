@@ -1,6 +1,7 @@
 import copy
 import importlib.util
 import pathlib
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -60,6 +61,23 @@ def validate(payload):
 
 
 class ImageProvenanceTests(unittest.TestCase):
+    def test_smoke_failure_names_safe_operation_without_echoing_command_or_stderr(self):
+        secret = "smoke-secret-must-not-appear"
+        stderr = "private docker diagnostic must not appear"
+        result = SimpleNamespace(returncode=1, stdout="", stderr=stderr)
+        with patch.object(SMOKE.subprocess, "run", return_value=result):
+            with self.assertRaises(SMOKE.SmokeFailure) as caught:
+                SMOKE._run(
+                    ["docker", "run", "--env", "DEVICE_TOKEN=" + secret],
+                    operation="RC3 compatibility Client startup",
+                )
+        message = str(caught.exception)
+        self.assertIn("RC3 compatibility Client startup", message)
+        self.assertIn("exit code 1", message)
+        self.assertNotIn("docker", message)
+        self.assertNotIn(secret, message)
+        self.assertNotIn(stderr, message)
+
     def test_server_image_smoke_checks_udw_only_in_site_fixture_that_contains_it(self):
         def port_records(device_id, model_id, count):
             return [
