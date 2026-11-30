@@ -588,7 +588,15 @@ packages = (
 manifest = command(["apk", "info", "-vv"]).splitlines()
 installed = {}
 for package in packages:
-    matches = [line.strip() for line in manifest if line.strip().startswith(package + "-")]
+    # APK names may have subpackages sharing the requested prefix (for example
+    # iproute2-ss and python3-pyc). Match the versioned package record, whose
+    # version separator is followed by a digit, rather than counting those
+    # independently installed subpackages as duplicate base packages.
+    package_prefix = re.compile(r"^" + re.escape(package) + r"-[0-9]")
+    matches = [
+        line.strip() for line in manifest
+        if package_prefix.match(line.strip())
+    ]
     if len(matches) != 1:
         raise SystemExit("runtime package inventory is incomplete: " + package)
     installed[package] = matches[0]

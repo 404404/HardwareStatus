@@ -2,6 +2,7 @@ import copy
 import importlib.util
 import json
 import pathlib
+import re
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -110,6 +111,26 @@ class ImageProvenanceTests(unittest.TestCase):
         with patch.object(SMOKE, "_run", return_value=SimpleNamespace(stdout=json.dumps(report))):
             with self.assertRaises(SMOKE.SmokeFailure):
                 SMOKE._inspect_client_runtime("wrong-runtime")
+
+    def test_apk_runtime_inventory_does_not_count_subpackages_as_base_packages(self):
+        manifest = [
+            "iproute2-7.0.0-r0",
+            "iproute2-minimal-7.0.0-r0",
+            "iproute2-ss-7.0.0-r0",
+            "iproute2-tc-7.0.0-r0",
+            "python3-3.14.10-r2",
+            "python3-ndbm-3.14.10-r3",
+            "python3-pyc-3.14.10-r2",
+        ]
+        for package, expected in (
+            ("iproute2", ["iproute2-7.0.0-r0"]),
+            ("python3", ["python3-3.14.10-r2"]),
+        ):
+            exact = [
+                line for line in manifest
+                if re.match(r"^" + re.escape(package) + r"-[0-9]", line)
+            ]
+            self.assertEqual(exact, expected)
 
     def test_smoke_failure_names_safe_operation_without_echoing_command_or_stderr(self):
         secret = "smoke-secret-must-not-appear"
