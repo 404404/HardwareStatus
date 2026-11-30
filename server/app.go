@@ -116,13 +116,13 @@ type App struct {
 	certMu sync.RWMutex
 	certs  map[string]*CertState
 
-	statsWake           chan struct{}
-	persistMu           sync.Mutex
-	logger              *log.Logger
-	persistenceFailure  atomic.Bool
-	persistenceLastLog  atomic.Int64
-	statsWriteStatus    atomic.Int32
-	stateWriteStatus    atomic.Int32
+	statsWake          chan struct{}
+	persistMu          sync.Mutex
+	logger             *log.Logger
+	persistenceFailure atomic.Bool
+	persistenceLastLog atomic.Int64
+	statsWriteStatus   atomic.Int32
+	stateWriteStatus   atomic.Int32
 }
 
 const (
@@ -541,7 +541,7 @@ func (a *App) persistenceHealthStatus() map[string]string {
 		}
 	}
 	return map[string]string{
-		"stats":          status(a.statsWriteStatus.Load()),
+		"stats":           status(a.statsWriteStatus.Load()),
 		"device_v2_state": status(a.stateWriteStatus.Load()),
 	}
 }
