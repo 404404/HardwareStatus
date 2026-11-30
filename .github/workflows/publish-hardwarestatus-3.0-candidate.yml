@@ -30,7 +30,7 @@ jobs:
       pull_request: ${{ steps.trust.outputs.TRUSTED_PULL_REQUEST }}
       ci_run_id: ${{ steps.trust.outputs.FULL_CI_RUN_ID }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           ref: "2.0"
           persist-credentials: false
@@ -54,13 +54,13 @@ jobs:
       schema_version: ${{ steps.lock.outputs.schema_version }}
       sha256: ${{ steps.lock.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           ref: ${{ needs.source.outputs.source_sha }}
           path: source
           fetch-depth: 1
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
         with:
           python-version: "3.x"
       - name: Read and constrain Catalog lock
@@ -78,7 +78,7 @@ jobs:
           print("schema_version=2")
           print("sha256=" + str(lock["catalog_sha256"]))
           PY
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           repository: 404404/UniFi_Catalog
           ref: ${{ steps.lock.outputs.revision }}
@@ -116,7 +116,7 @@ jobs:
           python3 source/scripts/acquire_unifi_catalog.py \
             --source-dir external/UniFi_Catalog \
             --output-dir source/clients/unifi_catalog
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
         with:
           name: hardwarestatus-3.0-catalog-${{ needs.source.outputs.source_sha }}
           path: source/clients/unifi_catalog
@@ -128,11 +128,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           ref: "2.0"
           persist-credentials: false
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           ref: ${{ needs.source.outputs.source_sha }}
           path: source
@@ -149,7 +149,7 @@ jobs:
           shutil.rmtree(target, ignore_errors=True)
           target.mkdir(parents=True)
           PY
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (node24)
         with:
           name: hardwarestatus-3.0-catalog-${{ needs.source.outputs.source_sha }}
           path: source/clients/unifi_catalog
@@ -160,13 +160,14 @@ jobs:
           set -euo pipefail
           test "$EXPECTED_SHA" = "$(git -C source rev-parse HEAD)"
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
         with:
           python-version: "3.x"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0 (node24)
         with:
           node-version: "22"
-      - uses: actions/setup-go@v6
+          package-manager-cache: false
+      - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0 (node24)
         with:
           go-version-file: source/server/go.mod
           cache-dependency-path: source/server/go.sum
@@ -203,11 +204,11 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           ref: "2.0"
           persist-credentials: false
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           ref: ${{ needs.source.outputs.source_sha }}
           path: source
@@ -224,12 +225,12 @@ jobs:
           shutil.rmtree(target, ignore_errors=True)
           target.mkdir(parents=True)
           PY
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (node24)
         with:
           name: hardwarestatus-3.0-catalog-${{ needs.source.outputs.source_sha }}
           path: source/clients/unifi_catalog
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0 (node24)
+      - uses: docker/login-action@b45d80f862d83dbcd57f89517bcf500b2ab88fb2 # v4.0.0 (node24)
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -251,7 +252,7 @@ jobs:
             --catalog-revision "$CATALOG_REVISION" \
             --catalog-schema-version "$CATALOG_SCHEMA_VERSION" \
             --catalog-sha256 "$CATALOG_SHA256" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7.0.0 (node24)
         id: server_image
         if: ${{ steps.plan.outputs.PUBLISH_SERVER == 'true' }}
         with:
@@ -279,7 +280,7 @@ jobs:
             CATALOG_REVISION=${{ needs.catalog.outputs.revision }}
             CATALOG_SCHEMA_VERSION=2
             CATALOG_SHA256=${{ needs.catalog.outputs.sha256 }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7.0.0 (node24)
         id: client_image
         if: ${{ steps.plan.outputs.PUBLISH_CLIENT == 'true' }}
         with:
