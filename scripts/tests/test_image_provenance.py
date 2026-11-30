@@ -4,12 +4,14 @@ import inspect
 import json
 import pathlib
 import re
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 
 SCRIPT = pathlib.Path(__file__).parents[1] / "validate_image_provenance.py"
+sys.path.insert(0, str(SCRIPT.parent))
 SPEC = importlib.util.spec_from_file_location("validate_image_provenance", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
@@ -24,7 +26,7 @@ REVISION = "a" * 40
 CREATED = "2026-07-21T00:00:00Z"
 SOURCE = "https://github.com/404404/HardwareStatus"
 PRODUCT_VERSION = "3.0"
-CANDIDATE_TAG = "3.0-" + REVISION[:12]
+CANDIDATE_TAG = "3.0-" + REVISION
 
 
 def valid_inspect():
@@ -335,18 +337,44 @@ class ImageProvenanceTests(unittest.TestCase):
         workflow = (
             pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
         ).read_text(encoding="utf-8")
-        self.assertIn('echo "candidate_tag=3.0-${GITHUB_SHA::12}"', workflow)
+        self.assertIn("scripts/candidate_tag_contract.py --version 3.0 --revision", workflow)
+        self.assertNotIn("GITHUB_SHA::12", workflow)
+        self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
+        self.assertIn('test "$SOURCE_SHA" = "$(git rev-parse HEAD)"', workflow)
         self.assertIn('echo "product_version=3.0"', workflow)
         self.assertIn("VERSION=${{ steps.provenance.outputs.product_version }}", workflow)
         self.assertIn("hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }}", workflow)
         self.assertIn("hardwarestatus-client:${{ steps.provenance.outputs.candidate_tag }}", workflow)
         self.assertIn("CATALOG_SCHEMA_VERSION=${{ needs.catalog.outputs.schema_version }}", workflow)
-        self.assertIn("--require-server-catalog-provenance", workflow)
+        self.assertIn("python3 scripts/validate_candidate_images.py", workflow)
+        self.assertIn("--reference-mode local", workflow)
 
-    def test_3_0_candidate_tag_uses_formal_version_and_full_source_prefix(self):
-        MODULE.validate_candidate_tag("3.0-" + REVISION[:12], "3.0", REVISION)
+    def test_3_0_candidate_tag_uses_exact_full_source_sha(self):
+        from candidate_publish_state import candidate_tag
+
+        complete = candidate_tag(REVISION, "3.0")
+        self.assertEqual(complete, "3.0-" + REVISION)
+        MODULE.validate_candidate_tag(complete, "3.0", REVISION)
+        same_prefix_other_sha = "a" * 12 + "b" * 28
+        for bad_tag in (
+            "3.0-" + REVISION[:12],
+            "3.0-" + same_prefix_other_sha,
+            "3.0-" + "a" * 13,
+            "3.0-" + "a" * 39,
+            "3.0-" + "a" * 41,
+            "3.0-" + "A" * 40,
+            "3.1-" + REVISION,
+            "2.8-" + REVISION,
+        ):
+            with self.subTest(candidate_tag=bad_tag), self.assertRaises(MODULE.ValidationError):
+                MODULE.validate_candidate_tag(bad_tag, "3.0", REVISION)
         with self.assertRaises(MODULE.ValidationError):
-            MODULE.validate_candidate_tag("3.0-" + "b" * 12, "3.0", REVISION)
+            MODULE.validate_candidate_tag(complete, "3.0", "b" * 40)
+
+    def test_historical_2x_candidate_tag_shapes_remain_supported(self):
+        for version in ("2.5", "2.7", "2.8"):
+            MODULE.validate_candidate_tag(version + "-" + REVISION[:12], version, REVISION)
+            MODULE.validate_candidate_tag(version + "-" + REVISION, version, REVISION)
 
     def test_rc3_client_smoke_requires_exact_immutable_image_identity(self):
         inspect_data = {

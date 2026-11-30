@@ -12,6 +12,20 @@ Server 继续以 CGO 关闭、linux/amd64、GOAMD64=v1 构建。CI 核验实际�
 构建证据，不代表 RS820+/DSM 设备兼容性已经通过。宣布生产资格前仍需完成 DSM 只读测试；
 详见[Client 运行时兼容性](design/CLIENT_RUNTIME_COMPATIBILITY.md)。
 
+## 候选身份与资格验证
+
+3.0 候选标签必须精确为 `3.0-<完整40位小写源码 SHA>`。OCI revision、Client
+runtime revision 和 Server binary revision 必须全部等于该完整源码 SHA。PR merge-tree CI
+仍测试合并后的树；本地镜像资格步骤则 checkout 并构建精确 PR head，不把合成 merge commit
+当作可发布源码。PR 镜像 job 和受保护 Publisher 的发布后验证使用同一个镜像资格入口：前者使用
+本地 `push:false` 镜像，后者要求精确 Registry digest 引用。部署记录必须固定已验证的 OCI index
+digest，不能只记录候选 tag。
+
+历史 2.x provenance 继续兼容原有 12 位候选标签，也兼容后续 2.x 候选使用的完整 SHA 标签；这不
+代表允许 3.x 使用短 SHA。源码为
+`4a62c50f0bcdabaff7c81b58dc953373a01b98f8` 的第五组 3.0 候选仍保留为
+`PUBLISHED_BUT_NOT_QUALIFIED`；不得改写其 Registry 镜像或失败验证记录，也不得将其当作资格证据。
+
 ## Catalog 与运行时身份
 
 Client 内嵌 Catalog 锁定至 UniFi_Catalog revision

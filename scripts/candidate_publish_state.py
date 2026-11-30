@@ -21,6 +21,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from candidate_tag_contract import CandidateTagError, build_candidate_tag
+
 
 VERSION = "2.8"
 SUPPORTED_VERSIONS = frozenset({"2.8", "3.0"})
@@ -83,11 +85,12 @@ def validate_inputs(
 
 
 def candidate_tag(source_sha: str, version: str = VERSION) -> str:
-    if not SHA_PATTERN.fullmatch(source_sha):
-        raise CandidateStateError("source SHA is not a full lowercase Git SHA")
     if version not in SUPPORTED_VERSIONS:
         raise CandidateStateError("unsupported candidate version")
-    return f"{version}-{source_sha}"
+    try:
+        return build_candidate_tag(version, source_sha)
+    except CandidateTagError as exc:
+        raise CandidateStateError(str(exc)) from exc
 
 
 def _environment(config: dict[str, Any]) -> dict[str, str]:

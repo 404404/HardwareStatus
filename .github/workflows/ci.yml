@@ -198,6 +198,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          # The PR merge tree is tested by the other jobs; the candidate image
+          # smoke must carry the actual feature-head identity instead.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (node24)
         with:
           name: hardwarestatus-ci-catalog
@@ -215,10 +220,32 @@ jobs:
       - name: Prepare image provenance
         id: provenance
         shell: bash
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          CATALOG_REVISION: ${{ needs.catalog.outputs.revision }}
+          CATALOG_SCHEMA_VERSION: ${{ needs.catalog.outputs.schema_version }}
+          CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
         run: |
-          echo "candidate_tag=3.0-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$SOURCE_SHA" = "$(git rev-parse HEAD)"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          lock = json.loads(Path("unifi-catalog.lock.json").read_text(encoding="utf-8"))
+          expected = {
+              "revision": os.environ["CATALOG_REVISION"],
+              "schema_version": int(os.environ["CATALOG_SCHEMA_VERSION"]),
+              "catalog_sha256": os.environ["CATALOG_SHA256"],
+          }
+          if any(lock.get(key) != value for key, value in expected.items()):
+              raise SystemExit("Catalog artifact metadata does not match the exact Client source lock")
+          PY
+          candidate_tag="$(python3 scripts/candidate_tag_contract.py --version 3.0 --revision "$SOURCE_SHA")"
+          echo "candidate_tag=$candidate_tag" >> "$GITHUB_OUTPUT"
           echo "product_version=3.0" >> "$GITHUB_OUTPUT"
-          echo "vcs_ref=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "vcs_ref=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "build_date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
           echo "source=https://github.com/404404/HardwareStatus" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7.0.0 (node24)
@@ -261,11 +288,14 @@ jobs:
           cache-from: type=gha,scope=client
           cache-to: type=gha,mode=max,scope=client
       - run: docker image inspect hardwarestatus-client:${{ steps.provenance.outputs.candidate_tag }} --format '{{json .Config.Entrypoint}}' | grep entrypoint.sh
-      - name: Validate image provenance
+      - name: Run shared local image qualification without registry writes
         run: |
-          python3 scripts/validate_image_provenance.py \
-            --server-image hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }} \
-            --client-image hardwarestatus-client:${{ steps.provenance.outputs.candidate_tag }} \
+          set -euo pipefail
+          python3 scripts/validate_candidate_images.py \
+            --reference-mode local \
+            --server-image "hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }}" \
+            --client-image "hardwarestatus-client:${{ steps.provenance.outputs.candidate_tag }}" \
+            --rc3-client-image "ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd" \
             --candidate-tag "${{ steps.provenance.outputs.candidate_tag }}" \
             --version "${{ steps.provenance.outputs.product_version }}" \
             --revision "${{ steps.provenance.outputs.vcs_ref }}" \
@@ -274,41 +304,11 @@ jobs:
             --catalog-revision "${{ needs.catalog.outputs.revision }}" \
             --catalog-schema-version "${{ needs.catalog.outputs.schema_version }}" \
             --catalog-sha256 "${{ needs.catalog.outputs.sha256 }}" \
-            --require-server-catalog-provenance
-      - name: Exercise the actual Client entrypoint against the isolated Server
-        run: |
-          set -euo pipefail
-          python3 scripts/client_image_smoke.py \
-            --server-image "hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }}" \
-            --client-image "hardwarestatus-client:${{ steps.provenance.outputs.candidate_tag }}" \
-            --rc3-client-image "ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd" \
-            --source-sha "${GITHUB_SHA}" \
-            --version "${{ steps.provenance.outputs.product_version }}" \
-            --catalog-revision "${{ needs.catalog.outputs.revision }}" \
-            --catalog-schema-version "${{ needs.catalog.outputs.schema_version }}" \
-            --catalog-sha256 "${{ needs.catalog.outputs.sha256 }}" \
-            --runtime-report "$RUNNER_TEMP/hardwarestatus-client-runtime.json"
-      - name: Install checksum-verified Trivy
-        run: bash scripts/install_trivy.sh "$RUNNER_TEMP"
-      - name: Generate image SBOMs and fail on known HIGH or CRITICAL vulnerabilities
-        shell: bash
-        run: |
-          set -euo pipefail
-          trivy="$RUNNER_TEMP/trivy"
-          server="hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }}"
-          client="hardwarestatus-client:${{ steps.provenance.outputs.candidate_tag }}"
-          "$trivy" image --scanners vuln --format spdx-json \
-            --output "$RUNNER_TEMP/server.spdx.json" "$server"
-          "$trivy" image --scanners vuln --format spdx-json \
-            --output "$RUNNER_TEMP/client.spdx.json" "$client"
-          "$trivy" image --scanners vuln --severity HIGH,CRITICAL \
-            --exit-code 1 --format json --output "$RUNNER_TEMP/server-vulnerabilities.json" "$server"
-          "$trivy" image --scanners vuln --severity HIGH,CRITICAL \
-            --exit-code 1 --format json --output "$RUNNER_TEMP/client-vulnerabilities.json" "$client"
+            --output-dir "$RUNNER_TEMP"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
         if: always()
         with:
-          name: hardwarestatus-3.0-runtime-and-supply-chain-${{ github.sha }}
+          name: hardwarestatus-3.0-runtime-and-supply-chain-${{ steps.provenance.outputs.vcs_ref }}
           path: |
             ${{ runner.temp }}/hardwarestatus-client-runtime.json
             ${{ runner.temp }}/server.spdx.json

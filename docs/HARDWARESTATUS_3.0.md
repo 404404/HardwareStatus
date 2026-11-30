@@ -17,6 +17,25 @@ not RS820+/DSM device compatibility evidence. The DSM read-only test remains
 required before declaring production qualification; see
 [Client runtime compatibility](design/CLIENT_RUNTIME_COMPATIBILITY.md).
 
+## Candidate identity and qualification
+
+A 3.0 candidate tag is exactly `3.0-<full-lowercase-40-character-source-SHA>`.
+The OCI revision, Client runtime revision, and Server binary revision must all
+equal that complete source SHA. PR merge-tree CI continues to test the merged
+tree, while the local image qualification job checks out and builds the exact
+PR head; it does not treat the synthetic merge commit as a publishable source.
+The PR image job and the protected Publisher's post-publication job use the
+same image-qualification entrypoint. The former uses local `push:false` images;
+the latter requires exact Registry digest references. Deployment records must
+use the verified OCI index digest, never the candidate tag alone.
+
+Historical 2.x provenance remains readable with its original 12-character
+candidate tags and with full-SHA tags used by later 2.x candidates. This
+compatibility does not authorize short 3.x tags. The fifth 3.0 candidate for
+`4a62c50f0bcdabaff7c81b58dc953373a01b98f8` remains preserved as
+`PUBLISHED_BUT_NOT_QUALIFIED`; its Registry artifacts and failed validation
+record are not rewritten or reused as qualification evidence.
+
 ## Catalog and runtime identity
 
 The Client bundle is locked to UniFi_Catalog revision
