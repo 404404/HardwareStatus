@@ -17,6 +17,8 @@ services:
     tmpfs:
       - /tmp:size=16m,mode=1777,nosuid,nodev,noexec
     environment:
+      HARDWARESTATUS_STATS_PATH: /app/data/stats.json
+      HARDWARESTATUS_PERSISTENCE_PATH: /app/data/state-v2.json
       HARDWARESTATUS_ADMIN_TOKEN: "${HARDWARESTATUS_ADMIN_TOKEN-${ADMIN_TOKEN-}}"
       ADMIN_TOKEN: "${ADMIN_TOKEN-${HARDWARESTATUS_ADMIN_TOKEN-}}"
       HARDWARESTATUS_HTTP_ADDR: "${HARDWARESTATUS_HTTP_ADDR-${HTTP_ADDR-:80}}"

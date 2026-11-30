@@ -198,6 +198,7 @@ func (a *App) healthHandler(c *gin.Context) {
 		"ok": true, "enabled": a.opts.AdminToken != "",
 		"service":    gin.H{"running": true, "pid": os.Getpid(), "version": version, "uptime": int64(time.Since(a.startedAt).Seconds()), "generation": a.generation.Load()},
 		"agent":      gin.H{"running": running, "address": a.opts.AgentAddr},
+		"persistence": a.persistenceHealthStatus(),
 		"configPath": a.opts.ConfigPath,
 	})
 }

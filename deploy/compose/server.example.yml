@@ -20,6 +20,8 @@ services:
       - ${SERVER_STATE_HOST:-./server-state}:/app/data
     environment:
       HARDWARESTATUS_CONFIG_PATH: /etc/hardwarestatus/config.json
+      HARDWARESTATUS_STATS_PATH: /app/data/stats.json
+      HARDWARESTATUS_PERSISTENCE_PATH: /app/data/state-v2.json
       HARDWARESTATUS_ADMIN_TOKEN: "${HARDWARESTATUS_ADMIN_TOKEN-${ADMIN_TOKEN-}}"
       ADMIN_TOKEN: "${ADMIN_TOKEN-${HARDWARESTATUS_ADMIN_TOKEN-}}"
       HARDWARESTATUS_HTTP_ADDR: "${HARDWARESTATUS_HTTP_ADDR-${HTTP_ADDR-:80}}"

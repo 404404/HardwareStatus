@@ -5,6 +5,7 @@ import json
 import pathlib
 import re
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -400,7 +401,7 @@ class ImageProvenanceTests(unittest.TestCase):
             with self.assertRaises(SMOKE.SmokeFailure):
                 SMOKE._check_rc3_client_image("wrong-rc3")
 
-    def test_ci_image_smoke_pins_rc3_and_checks_readonly_persistence(self):
+    def test_ci_image_smoke_pins_rc3_and_checks_restartable_readonly_root_persistence(self):
         workflow = (
             pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
         ).read_text(encoding="utf-8")
@@ -409,10 +410,57 @@ class ImageProvenanceTests(unittest.TestCase):
         self.assertIn("--rc3-client-image \"" + digest + "\"", workflow)
         smoke = SMOKE_SCRIPT.read_text(encoding="utf-8")
         for argument in (
-            "--read-only", "/app/data:size=32m", "--stats=/app/data/stats.json",
-            "--state=/app/data/device-state-v2.json", "RC3_CLIENT_TO_3_0_SERVER=PASS",
+            "--read-only", "dst=/app/data", "--stats=/app/data/stats.json",
+            "--state=/app/data/state-v2.json", "docker", "restart", "SERVER_DEVICE_V2_RESTART_RECOVERY=PASS",
+            "RC3_CLIENT_TO_3_0_SERVER=PASS",
         ):
             self.assertIn(argument, smoke)
+        self.assertIn('"SERVER_PERSISTENCE_" + key.upper() + "_SHA256_BEFORE="', smoke)
+        self.assertIn('"SERVER_PERSISTENCE_" + key.upper() + "_SHA256_AFTER="', smoke)
+        self.assertIn('"SERVER_PERSISTENCE_" + key.upper() + "_MTIME_NS_BEFORE="', smoke)
+        self.assertIn('"SERVER_PERSISTENCE_" + key.upper() + "_MTIME_NS_AFTER="', smoke)
+        self.assertNotIn('"--tmpfs", "/app/data:', smoke)
+        self.assertIn('"type=volume,src=" + state_volume_name + ",dst=/app/data"', smoke)
+
+    def test_persisted_smoke_report_requires_device_identity_and_generation(self):
+        device_id = "ci-smoke-abc123"
+        valid_state = {
+            "version": 2,
+            "devices": [{
+                "device_id": device_id,
+                "protocol_mode": "device_v2",
+                "last_accepted_generation": 7,
+                "last_seen": "2026-11-30T10:00:00Z",
+            }],
+        }
+        valid_stats = {"servers": [{"device_id": device_id, "protocol_mode": "device_v2"}]}
+        def copy_fixture(_server, _source, destination):
+            value = valid_state if destination.name == "state-v2.json" else valid_stats
+            destination.write_text(json.dumps(value), encoding="utf-8")
+            return value
+
+        with tempfile.TemporaryDirectory() as raw_directory:
+            with patch.object(
+                SMOKE, "_copy_server_persistence_file",
+                side_effect=copy_fixture,
+            ):
+                generation = SMOKE._verify_persisted_smoke_report(
+                    "server", pathlib.Path(raw_directory), device_id,
+                )
+        self.assertEqual(generation[0], 7)
+        self.assertRegex(generation[1]["state"]["sha256"], r"^[0-9a-f]{64}$")
+        self.assertGreater(generation[1]["state"]["mtime_ns"], 0)
+
+        invalid_state = copy.deepcopy(valid_state)
+        invalid_state["devices"][0]["last_accepted_generation"] = 0
+        with tempfile.TemporaryDirectory() as raw_directory:
+            with patch.object(
+                SMOKE, "_copy_server_persistence_file", return_value=invalid_state,
+            ):
+                with self.assertRaises(SMOKE.SmokeFailure):
+                    SMOKE._verify_persisted_smoke_report(
+                        "server", pathlib.Path(raw_directory), device_id,
+                    )
 
     def test_server_dockerfile_copies_multi_device_contract_package(self):
         dockerfile = (

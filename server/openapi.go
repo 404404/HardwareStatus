@@ -5,7 +5,7 @@ import "strings"
 func openAPISpec() map[string]any {
 	paths := map[string]any{
 		"/api/health": map[string]any{
-			"get": publicOperation("health", "服务健康状态", objectResponse("Go 服务、Agent TCP 与配置状态")),
+			"get": publicOperation("health", "服务健康状态", objectResponse("Go HTTP/Agent 状态与独立 stats/Device v2 持久化结果")),
 		},
 		"/api/schema": map[string]any{
 			"get": publicOperation("schema", "HardwareStatus API 简表", objectResponse("端点和集合描述")),

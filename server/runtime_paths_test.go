@@ -103,6 +103,36 @@ func TestExplicitRelativePersistencePathRuleAndTraversal(t *testing.T) {
 	}
 }
 
+func TestDefaultPersistencePathsUseWritableDataMount(t *testing.T) {
+	root := t.TempDir()
+	resolved, err := resolveOptionsPaths(Options{
+		ConfigPath: filepath.Join(root, "config.json"),
+		WebDir:     filepath.Join(root, "web"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.StatsPath != "/app/data/stats.json" ||
+		resolved.PersistencePath != "/app/data/state-v2.json" {
+		t.Fatalf("default persistence escaped the writable data mount: stats=%q state=%q",
+			resolved.StatsPath, resolved.PersistencePath)
+	}
+}
+
+func TestStatsDirectoryPreflightRequiresAtomicWritableDirectory(t *testing.T) {
+	directory := t.TempDir()
+	blockingFile := filepath.Join(directory, "not-a-directory")
+	if err := os.WriteFile(blockingFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := probeStatsDirectory(blockingFile); err == nil {
+		t.Fatal("stats persistence preflight accepted a non-directory path")
+	}
+	if err := probeStatsDirectory(directory); err != nil {
+		t.Fatalf("writable directory failed atomic-write preflight: %v", err)
+	}
+}
+
 func TestPersistenceWriterRejectsSymlinkBeforeAnyWrite(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "target.json")

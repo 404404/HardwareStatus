@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -63,9 +62,6 @@ func main() {
 		}
 		return
 	}
-	if opts.StatsPath == "" {
-		opts.StatsPath = filepath.Join(opts.WebDir, "json", "stats.json")
-	}
 	var pathErr error
 	opts, pathErr = resolveOptionsPaths(opts)
 	if pathErr != nil {
@@ -80,9 +76,6 @@ func main() {
 	opts.AdminToken = envAlias("HARDWARESTATUS_ADMIN_TOKEN", "ADMIN_TOKEN", "")
 	opts.CORSOrigin = envAlias("HARDWARESTATUS_ADMIN_CORS_ORIGIN", "ADMIN_CORS_ORIGIN", "")
 
-	if err := os.MkdirAll(filepath.Dir(opts.StatsPath), 0o755); err != nil {
-		fatalf("create stats directory: %v", err)
-	}
 	app, err := NewApp(opts)
 	if err != nil {
 		fatalf("start: %v", err)

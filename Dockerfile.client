@@ -49,6 +49,7 @@ RUN apk add --no-cache ca-certificates python3 py3-psutil py3-yaml iproute2 proc
 
 COPY clients/client-linux.py /app/client-linux.py
 COPY clients/client-psutil.py /app/client-psutil.py
+COPY clients/runtime_sampling.py /app/runtime_sampling.py
 COPY clients/multi_device_contracts.py /app/multi_device_contracts.py
 COPY clients/client_config_v1.py /app/client_config_v1.py
 COPY clients/secure_file.py /app/secure_file.py

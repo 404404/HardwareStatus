@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -40,8 +41,9 @@ func resolveOptionsPaths(opts Options) (Options, error) {
 	opts.ConfigPath = filepath.Clean(configPath)
 	configDirectory := filepath.Dir(opts.ConfigPath)
 
+	statsPathConfigured := opts.StatsPath != ""
 	if opts.StatsPath == "" {
-		opts.StatsPath = filepath.Join(opts.WebDir, "json", "stats.json")
+		opts.StatsPath = "/app/data/stats.json"
 	}
 	opts.StatsPath, err = resolvePathFromDirectory(configDirectory, opts.StatsPath)
 	if err != nil {
@@ -49,7 +51,14 @@ func resolveOptionsPaths(opts Options) (Options, error) {
 	}
 
 	if opts.PersistencePath == "" {
-		opts.PersistencePath = opts.StatsPath + ".state-v2"
+		if statsPathConfigured {
+			// Preserve the historical default for deployments that explicitly
+			// selected a stats path but did not separately configure Device v2
+			// persistence. Changing this derivation would orphan their state.
+			opts.PersistencePath = opts.StatsPath + ".state-v2"
+		} else {
+			opts.PersistencePath = "/app/data/state-v2.json"
+		}
 	} else {
 		if containsParentTraversal(opts.PersistencePath) {
 			return Options{}, errUnsafeRuntimePath
@@ -63,6 +72,44 @@ func resolveOptionsPaths(opts Options) (Options, error) {
 		}
 	}
 	return opts, nil
+}
+
+// probeStatsPath verifies that the configured projection is a regular file
+// (or absent) and its parent supports the atomic replacement used at runtime.
+func probeStatsPath(path string) error {
+	info, err := os.Lstat(path)
+	if err == nil && !info.Mode().IsRegular() {
+		return errUnsafeRuntimePath
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return probeStatsDirectory(filepath.Dir(path))
+}
+
+// probeStatsDirectory verifies that the atomic stats-file replacement used at
+// runtime is possible before the Server starts accepting reports.
+func probeStatsDirectory(directory string) error {
+	file, err := os.CreateTemp(directory, ".hardwarestatus-stats-preflight-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := file.Name()
+	defer os.Remove(name)
+	if _, err := file.Write([]byte("ok")); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	renamed := name + ".renamed"
+	defer os.Remove(renamed)
+	return os.Rename(name, renamed)
 }
 
 func resolvePathFromDirectory(directory, path string) (string, error) {

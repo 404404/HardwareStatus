@@ -21,6 +21,14 @@ func TestHTTPAPIAndStaticUI(t *testing.T) {
 	if response.Code != 200 || !strings.Contains(response.Body.String(), `"enabled":true`) {
 		t.Fatalf("health: status=%d body=%s", response.Code, response.Body.String())
 	}
+	var health map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &health); err != nil {
+		t.Fatal(err)
+	}
+	persistence, ok := health["persistence"].(map[string]any)
+	if !ok || persistence["stats"] != "not_yet_checked" || persistence["device_v2_state"] != "not_configured" {
+		t.Fatalf("health did not expose separate persistence state: %#v", health["persistence"])
+	}
 	response = performRequest(router, http.MethodGet, "/api/openapi.json", "", "")
 	if response.Code != 200 {
 		t.Fatalf("openapi: status=%d body=%s", response.Code, response.Body.String())

@@ -21,6 +21,14 @@ Device v2 identity。避开并发写入，私有地备份并校验 Server 状态
 资格环境与生产环境不得共享可写 Server state。保持既有只读 mount、tmpfs、设备 mapping、
 TLS/SSH 材料和单 writer 身份约束。
 
+Server root filesystem 保持只读，并将独立可写状态目录挂载到 `/app/data`。显式设置
+`HARDWARESTATUS_STATS_PATH=/app/data/stats.json` 和
+`HARDWARESTATUS_PERSISTENCE_PATH=/app/data/state-v2.json`；不要再向 `/app/web` 写入。
+启动时会验证 stats 目录支持原子写入。legacy stats 投影失败会单独报告，不会阻止 Device v2
+状态独立落盘。`GET /api/health` 将 HTTP/Agent 进程可用性与
+`persistence.stats`、`persistence.device_v2_state` 分开返回（`not_yet_checked`、`ok`、`error`、
+`not_configured`）；HTTP 200 本身不代表任一文件已成功写入。
+
 ## 标准顺序
 
 1. 不启动容器，先验证渲染后的 Compose。

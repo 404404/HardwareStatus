@@ -25,6 +25,18 @@ Do not share writable Server state between qualification and production
 projects. Preserve existing read-only mounts, tmpfs, device mappings, TLS/SSH
 material, and the single-writer identity contract.
 
+Keep the Server root filesystem read-only and mount its dedicated writable
+state directory at `/app/data`. Set both
+`HARDWARESTATUS_STATS_PATH=/app/data/stats.json` and
+`HARDWARESTATUS_PERSISTENCE_PATH=/app/data/state-v2.json`; do not write the
+stats projection under `/app/web`. Startup verifies that the stats directory
+supports atomic writes. A failure of the legacy stats projection is reported
+separately and does not prevent an independent Device v2 state write.
+`GET /api/health` reports HTTP/Agent process availability separately from
+`persistence.stats` and `persistence.device_v2_state` (`not_yet_checked`, `ok`,
+`error`, or `not_configured`); an HTTP 200 is not proof that either file was
+written.
+
 ## Normal sequence
 
 1. Validate the rendered Compose configuration without starting containers.

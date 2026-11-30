@@ -38,6 +38,15 @@ For EasyTier, use `null`/not observable rather than false when direct/relay or
 IPv6 UDP evidence is insufficient. For UniFi, verify device/interface identity
 before associating a WAN result, fan, port, or static capability.
 
+Client `io_read`/`io_write` are non-negative byte deltas accumulated over one
+configured sampling interval, not bytes per second. Linux aggregation excludes
+partitions and block devices with upper-layer holders to avoid counting both a
+whole disk and its partitions or both RAID/device-mapper layers and members.
+The process field counts visible PIDs; the thread field is the total Linux
+scheduling-entity count from `/proc/loadavg`. The collector does not inspect
+per-PID I/O, command lines, or usernames. Unavailable observations are omitted
+instead of being sent as fabricated zeroes.
+
 ## Backup, restart, and rollback
 
 Before changing a Server, privately back up the exact state file and its `~`

@@ -287,6 +287,64 @@ def _server_stats(server_name, *, operation="isolated Server stats probe"):
         raise SmokeFailure("isolated Server stats response was invalid JSON") from exc
 
 
+def _copy_server_persistence_file(server_name, container_path, destination):
+    _run(
+        ["docker", "cp", server_name + ":" + container_path, str(destination)],
+        timeout=30,
+        operation="inspect isolated Server persistence artifact",
+    )
+    try:
+        return json.loads(destination.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SmokeFailure("isolated Server persistence artifact was invalid") from exc
+
+
+def _persistence_file_evidence(path):
+    try:
+        data = path.read_bytes()
+        modified_ns = path.stat().st_mtime_ns
+    except OSError as exc:
+        raise SmokeFailure("isolated Server persistence evidence was unavailable") from exc
+    return {
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "mtime_ns": modified_ns,
+    }
+
+
+def _verify_persisted_smoke_report(server_name, directory, device_id):
+    state_path = directory / "state-v2.json"
+    state = _copy_server_persistence_file(server_name, "/app/data/state-v2.json", state_path)
+    if not isinstance(state, dict) or state.get("version") != 2:
+        raise SmokeFailure("isolated Server did not persist Device v2 state version 2")
+    devices = state.get("devices")
+    persisted = next((
+        item for item in devices if isinstance(item, dict)
+        and item.get("device_id") == device_id
+    ), None) if isinstance(devices, list) else None
+    if (
+        not isinstance(persisted, dict)
+        or persisted.get("protocol_mode") != "device_v2"
+        or not isinstance(persisted.get("last_accepted_generation"), int)
+        or persisted["last_accepted_generation"] < 1
+        or not isinstance(persisted.get("last_seen"), str)
+    ):
+        raise SmokeFailure("isolated Server persistence lost the accepted Device v2 identity")
+
+    stats_path = directory / "persisted-stats.json"
+    stats = _copy_server_persistence_file(server_name, "/app/data/stats.json", stats_path)
+    rows = stats.get("servers") if isinstance(stats, dict) else None
+    row = next((
+        item for item in rows if isinstance(item, dict)
+        and item.get("device_id") == device_id
+    ), None) if isinstance(rows, list) else None
+    if not isinstance(row, dict) or row.get("protocol_mode") != "device_v2":
+        raise SmokeFailure("isolated Server stats projection omitted the accepted device")
+    return persisted["last_accepted_generation"], {
+        "state": _persistence_file_evidence(state_path),
+        "stats": _persistence_file_evidence(stats_path),
+    }
+
+
 def _wait_for_accepted_report(server_name, client_name, device_id, arguments):
     deadline = time.monotonic() + 150
     while time.monotonic() < deadline:
@@ -979,10 +1037,11 @@ def run_smoke(arguments):
     proxy_name = "hardwarestatus-smoke-proxy-" + suffix
     client_name = "hardwarestatus-smoke-client-" + suffix
     secret_volume_name = "hardwarestatus-smoke-secrets-" + suffix
+    state_volume_name = "hardwarestatus-smoke-state-" + suffix
     device_id = "ci-smoke-" + suffix
     created = []
     network_created = False
-    volume_created = False
+    volumes_created = []
     with tempfile.TemporaryDirectory(prefix="hardwarestatus-client-smoke-") as raw_directory:
         directory = Path(raw_directory)
         token_path = _create_test_documents(directory, device_id)
@@ -996,11 +1055,15 @@ def run_smoke(arguments):
         client_ca.write_bytes(certificate.read_bytes())
         client_ca.chmod(0o600)
         try:
-            _run(
-                ["docker", "volume", "create", secret_volume_name],
-                operation="create isolated smoke secret volume",
-            )
-            volume_created = True
+            for volume_name, purpose in (
+                (secret_volume_name, "secret"),
+                (state_volume_name, "persistent Server state"),
+            ):
+                _run(
+                    ["docker", "volume", "create", volume_name],
+                    operation="create isolated smoke " + purpose + " volume",
+                )
+                volumes_created.append(volume_name)
             _populate_client_secret_volume(
                 arguments.client_image, client_secrets, secret_volume_name
             )
@@ -1017,7 +1080,7 @@ def run_smoke(arguments):
                 "--read-only",
                 "--security-opt", "no-new-privileges:true",
                 "--tmpfs", "/tmp:size=16m,mode=1777,nosuid,nodev,noexec",
-                "--tmpfs", "/app/data:size=32m,mode=0750,nosuid,nodev,noexec",
+                "--mount", "type=volume,src=" + state_volume_name + ",dst=/app/data",
                 "--network", network_name, "--ip", server_ip,
                 "--network-alias", "hardwarestatus-smoke-server",
                 "--mount", "type=bind,src=" + str(directory / "registry.json") + ",dst=/ci/registry.json,readonly",
@@ -1032,7 +1095,7 @@ def run_smoke(arguments):
                 "--device-trusted-proxy-cidrs=" + proxy_ip + "/32",
                 "--config=/app/config/config.json",
                 "--stats=/app/data/stats.json",
-                "--state=/app/data/device-state-v2.json",
+                "--state=/app/data/state-v2.json",
                 "--web-dir=/app/web",
                 "--http=:80",
                 "--agent=127.0.0.1:35601",
@@ -1108,14 +1171,32 @@ def run_smoke(arguments):
                 secret_volume_name, certificate, server_name,
                 fixture_device.get("received_at"),
             )
-            _run(
-                ["docker", "exec", server_name, "test", "-s", "/app/data/stats.json"],
-                operation="verify isolated Server stats persistence",
+            generation_before_restart, evidence_before_restart = _verify_persisted_smoke_report(
+                server_name, directory, device_id,
             )
             _run(
-                ["docker", "exec", server_name, "test", "-s", "/app/data/device-state-v2.json"],
-                operation="verify isolated Server Device v2 state persistence",
+                ["docker", "restart", server_name],
+                timeout=30,
+                operation="restart isolated Server with retained state volume",
             )
+            _wait_for_server_health(server_name)
+            recovered = _server_stats(
+                server_name, operation="verify Server stats after persistent recovery",
+            )
+            recovered_rows = recovered.get("servers") if isinstance(recovered, dict) else None
+            recovered_row = next((
+                item for item in recovered_rows if isinstance(item, dict)
+                and item.get("device_id") == device_id
+            ), None) if isinstance(recovered_rows, list) else None
+            generation_after_restart, evidence_after_restart = _verify_persisted_smoke_report(
+                server_name, directory, device_id,
+            )
+            if (
+                not isinstance(recovered_row, dict)
+                or recovered_row.get("protocol_mode") != "device_v2"
+                or generation_after_restart < generation_before_restart
+            ):
+                raise SmokeFailure("Server restart did not recover the accepted Device v2 state")
             print("CLIENT_IMAGE_SMOKE=PASS")
             print("DEVICE_V2_REPORT=ACCEPTED")
             print("DEVICE_ID=" + device_id)
@@ -1125,13 +1206,23 @@ def run_smoke(arguments):
             print("ACTUAL_IMAGE_UDM_SE_FIXTURE=PASS")
             print("SERVER_UDM_SE_RPS_OUTPUT_W=126")
             print("SERVER_READ_ONLY_ROOT_PERSISTENCE=PASS")
+            print("SERVER_WRITABLE_STATE_VOLUME=PASS")
+            print("SERVER_DEVICE_V2_RESTART_RECOVERY=PASS")
+            print("SERVER_PERSISTED_GENERATION=" + str(generation_after_restart))
+            for key in ("state", "stats"):
+                before = evidence_before_restart[key]
+                after = evidence_after_restart[key]
+                print("SERVER_PERSISTENCE_" + key.upper() + "_SHA256_BEFORE=" + before["sha256"])
+                print("SERVER_PERSISTENCE_" + key.upper() + "_SHA256_AFTER=" + after["sha256"])
+                print("SERVER_PERSISTENCE_" + key.upper() + "_MTIME_NS_BEFORE=" + str(before["mtime_ns"]))
+                print("SERVER_PERSISTENCE_" + key.upper() + "_MTIME_NS_AFTER=" + str(after["mtime_ns"]))
         finally:
             for name in reversed(created):
                 _run(["docker", "rm", "--force", name], check=False, timeout=30)
             if network_created:
                 _run(["docker", "network", "rm", network_name], check=False, timeout=30)
-            if volume_created:
-                _run(["docker", "volume", "rm", secret_volume_name], check=False, timeout=30)
+            for volume_name in reversed(volumes_created):
+                _run(["docker", "volume", "rm", volume_name], check=False, timeout=30)
 
 
 def parse_args(argv):
