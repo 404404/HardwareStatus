@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-import re
 import argparse
+import re
 import sys
 
 
