@@ -28,15 +28,18 @@ def _run(
     command, *, timeout=90, check=True, input_text=None,
     operation="test infrastructure",
 ):
-    result = subprocess.run(
-        command,
-        input=input_text,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            command,
+            input=input_text,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise SmokeFailure(operation + " timed out") from None
     if check and result.returncode != 0:
         # Do not echo argv, environment, or stderr: Docker diagnostics can
         # include container configuration, and the test handles credentials.
@@ -622,10 +625,7 @@ for package, apk_name in packages.items():
         print(json.dumps({"probe_error": "apk-package-record:" + package}))
         sys.exit(0)
     installed[package] = matches[0]
-policy = {
-    package: command(["apk", "policy", apk_name])
-    for package, apk_name in packages.items()
-}
+apk_repositories = pathlib.Path("/etc/apk/repositories").read_text().splitlines()
 smartctl = command(["smartctl", "--version"]).splitlines()[0]
 ssh = command(["ssh", "-V"])
 report = {
@@ -639,9 +639,8 @@ report = {
     "tls_default_ca_exists": pathlib.Path(ssl.get_default_verify_paths().cafile or "").is_file(),
     "smartctl": smartctl,
     "openssh": ssh,
-    "apk_repositories": pathlib.Path("/etc/apk/repositories").read_text().splitlines(),
+    "apk_repositories": apk_repositories,
     "packages": installed,
-    "package_policy": policy,
 }
 print(json.dumps(report, sort_keys=True))
 '''
@@ -668,11 +667,14 @@ print(json.dumps(report, sort_keys=True))
         raise SmokeFailure("Client image has no default TLS trust bundle")
     if not all(report.get("packages", {}).values()):
         raise SmokeFailure("Client image runtime package manifest is incomplete")
-    if not all(
-        any(f"/v3.24/{channel}" in text for channel in ("main", "community"))
-        for text in report.get("package_policy", {}).values()
-    ):
-        raise SmokeFailure("Client runtime packages are not resolved from Alpine 3.24 stable repositories")
+    repository_channels = []
+    for repository in report.get("apk_repositories", []):
+        match = re.search(r"/v3\.24/(main|community)/?$", repository)
+        if not match:
+            raise SmokeFailure("Client image contains a non-stable APK repository")
+        repository_channels.append(match.group(1))
+    if set(repository_channels) != {"main", "community"}:
+        raise SmokeFailure("Client image does not configure both Alpine 3.24 stable repositories")
     return report
 
 

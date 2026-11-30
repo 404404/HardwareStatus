@@ -102,8 +102,10 @@ class ImageProvenanceTests(unittest.TestCase):
             "psutil": "7.2.2", "pyyaml": "6.0.3", "smartctl": "smartctl 7.5",
             "openssh": "OpenSSH_10.3", "openssl": "OpenSSL 3",
             "tls_default_ca_exists": True, "packages": packages,
-            "package_policy": {key: "https://dl-cdn.alpinelinux.org/alpine/v3.24/main" for key in packages},
-            "apk_repositories": ["https://dl-cdn.alpinelinux.org/alpine/v3.24/main"],
+            "apk_repositories": [
+                "https://dl-cdn.alpinelinux.org/alpine/v3.24/main",
+                "https://dl-cdn.alpinelinux.org/alpine/v3.24/community",
+            ],
         }
         result = SimpleNamespace(stdout=json.dumps(report))
         with patch.object(SMOKE, "_run", return_value=result):
@@ -112,6 +114,15 @@ class ImageProvenanceTests(unittest.TestCase):
         with patch.object(SMOKE, "_run", return_value=SimpleNamespace(stdout=json.dumps(report))):
             with self.assertRaises(SMOKE.SmokeFailure):
                 SMOKE._inspect_client_runtime("wrong-runtime")
+        report["alpine_release"] = "3.24.4"
+        report["apk_repositories"].append(
+            "https://dl-cdn.alpinelinux.org/alpine/edge/testing"
+        )
+        with patch.object(SMOKE, "_run", return_value=SimpleNamespace(stdout=json.dumps(report))):
+            with self.assertRaisesRegex(
+                SMOKE.SmokeFailure, "non-stable APK repository"
+            ):
+                SMOKE._inspect_client_runtime("testing-repository")
 
     def test_apk_runtime_inventory_does_not_count_subpackages_as_base_packages(self):
         manifest = [
@@ -168,6 +179,25 @@ class ImageProvenanceTests(unittest.TestCase):
         self.assertNotIn("docker", message)
         self.assertNotIn(secret, message)
         self.assertNotIn(stderr, message)
+
+    def test_smoke_timeout_does_not_echo_command_or_output(self):
+        secret = "timeout-secret-must-not-appear"
+        with patch.object(
+            SMOKE.subprocess,
+            "run",
+            side_effect=SMOKE.subprocess.TimeoutExpired(
+                cmd=["docker", "run", secret], timeout=30, output=secret, stderr=secret
+            ),
+        ):
+            with self.assertRaises(SMOKE.SmokeFailure) as caught:
+                SMOKE._run(
+                    ["docker", "run", secret],
+                    timeout=30,
+                    operation="Client image runtime inventory",
+                )
+        message = str(caught.exception)
+        self.assertEqual(message, "Client image runtime inventory timed out")
+        self.assertNotIn(secret, message)
 
     def test_server_image_smoke_checks_udw_only_in_site_fixture_that_contains_it(self):
         def port_records(device_id, model_id, count):
