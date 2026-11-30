@@ -9,8 +9,8 @@ from pathlib import Path
 
 CATALOG_SCHEMA_VERSION = 2
 SUPPORTED_CATALOG_SCHEMA_VERSIONS = frozenset({1, CATALOG_SCHEMA_VERSION})
-CATALOG_SOURCE_REVISION = "3d05efff7b20affe33545b12cdb939acc7846275"
-CATALOG_BUNDLE_SHA256 = "961dc85df5c58c91650e8a6785b373147ad33c6c6cc79f1959ca7b027aa842ef"
+CATALOG_SOURCE_REVISION = "1387116c9daa723ef29c7dee6164ee27b696e147"
+CATALOG_BUNDLE_SHA256 = "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6"
 CATALOG_BUNDLE_PATH = Path(__file__).with_name("unifi_catalog") / "catalog.json"
 CATALOG_PROVENANCE_PATH = CATALOG_BUNDLE_PATH.with_name("catalog-provenance.json")
 # Compatibility name only; this is a bundle path, not a model-table directory.

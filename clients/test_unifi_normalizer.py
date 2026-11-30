@@ -68,6 +68,7 @@ class NormalizerTests(unittest.TestCase):
             "api": None,
         }
         first = normalize(profile, raw, model=model, profile_hint="udm-se")
+        self.assertEqual(first["system"]["cpu_model"], "Annapurna AL324")
         self.assertIsNone(first["system"]["cpu_usage_percent"])
         self.assertEqual(first["system"]["cpu_usage_reason"], "insufficient_delta")
         self.assertEqual(first["system"]["cpu_temperature_c"], 48.2)

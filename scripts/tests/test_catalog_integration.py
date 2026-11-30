@@ -85,8 +85,8 @@ class CatalogAcquisitionTests(unittest.TestCase):
         provenance = json.loads(
             (ROOT / "clients/unifi_catalog/catalog-provenance.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(lock["revision"], "3d05efff7b20affe33545b12cdb939acc7846275")
-        self.assertEqual(lock["catalog_sha256"], "961dc85df5c58c91650e8a6785b373147ad33c6c6cc79f1959ca7b027aa842ef")
+        self.assertEqual(lock["revision"], "1387116c9daa723ef29c7dee6164ee27b696e147")
+        self.assertEqual(lock["catalog_sha256"], "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6")
         self.assertEqual(lock["schema_version"], 2)
         self.assertEqual(provenance, {
             "catalog_sha256": lock["catalog_sha256"],
@@ -102,12 +102,12 @@ class CatalogAcquisitionTests(unittest.TestCase):
             output = pathlib.Path(directory)
             (output / "catalog.json").write_bytes(bundle)
             (output / "catalog.sha256").write_text(
-                "961dc85df5c58c91650e8a6785b373147ad33c6c6cc79f1959ca7b027aa842ef  catalog.json\n",
+                "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6  catalog.json\n",
                 encoding="ascii",
             )
             (output / "manifest.json").write_text(
                 json.dumps({
-                    "bundle_sha256": "961dc85df5c58c91650e8a6785b373147ad33c6c6cc79f1959ca7b027aa842ef",
+                    "bundle_sha256": "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6",
                     "catalog_schema_version": 2,
                     "model_count": len(json.loads(bundle)["models"]),
                 }, sort_keys=True),

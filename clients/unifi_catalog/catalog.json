@@ -860,6 +860,15 @@
       "canonical_sku": "UDM-SE",
       "display_name": "Dream Machine Special Edition",
       "device_type": "gateway",
+      "processor": {
+        "model": "Annapurna AL324",
+        "architecture": "ARM Cortex-A57",
+        "cores": 4,
+        "clock_mhz": 1700,
+        "model_evidence_ids": [
+          "runtime-static-udm-se-processor-model-20261130"
+        ]
+      },
       "official_evidence_ids": [
         "official-udm-se-techspecs-20261129"
       ],

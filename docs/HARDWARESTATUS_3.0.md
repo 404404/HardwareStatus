@@ -20,8 +20,8 @@ required before declaring production qualification; see
 ## Catalog and runtime identity
 
 The Client bundle is locked to UniFi_Catalog revision
-`3d05efff7b20affe33545b12cdb939acc7846275`, schema 2, SHA-256
-`961dc85df5c58c91650e8a6785b373147ad33c6c6cc79f1959ca7b027aa842ef` (22
+`1387116c9daa723ef29c7dee6164ee27b696e147`, schema 2, SHA-256
+`dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6` (22
 models). The previous 21-model schema-2 bundle remains a regression input.
 HardwareStatus does not maintain a second model specification table.
 
@@ -45,9 +45,10 @@ observations rather than fixed port-position assumptions.
 
 The sanitized observation supports generic `/proc/stat`, `/proc/meminfo`,
 `/proc/uptime`, `/proc/loadavg`, and `ubnt-systool cputemp` collection; the
-captured CPU temperature was 48.2 C. Only one `/proc/stat` sample was captured,
-so it does not establish CPU utilization. The collector requires two valid
-samples before reporting a percentage.
+captured CPU temperature was 48.2 C. The Catalog records `Annapurna AL324` as
+an operator-attested static UDM-SE model fact, not a resolver alias. Only one
+`/proc/stat` sample was captured, so it does not establish CPU utilization;
+the collector requires two valid samples before reporting a percentage.
 
 Four bounded fan tachometer channels were observed, including one at 1200 RPM.
 Catalog physical fan count remains unknown; four telemetry channels do not

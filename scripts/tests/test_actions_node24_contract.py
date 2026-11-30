@@ -49,11 +49,6 @@ class ActionsNode24ContractTests(unittest.TestCase):
         self.assertNotIn("publish_2_6_candidate:", ci)
         self.assertNotIn("packages: write", ci)
 
-    def test_pull_request_ci_cannot_publish_candidate_images(self):
-        ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-        self.assertNotIn("publish_2_6_candidate:", ci)
-        self.assertNotIn("packages: write", ci)
-
     def test_candidate_artifact_name_and_path_contract_are_preserved(self):
         workflow = (WORKFLOWS / "publish-hardwarestatus-3.0-candidate.yml").read_text(encoding="utf-8")
         artifact_name = "hardwarestatus-3.0-catalog-${{ needs.source.outputs.source_sha }}"

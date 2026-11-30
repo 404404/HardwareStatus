@@ -15,8 +15,8 @@ Server 继续以 CGO 关闭、linux/amd64、GOAMD64=v1 构建。CI 核验实际�
 ## Catalog 与运行时身份
 
 Client 内嵌 Catalog 锁定至 UniFi_Catalog revision
-`3d05efff7b20affe33545b12cdb939acc7846275`，schema 2，SHA-256
-`961dc85df5c58c91650e8a6785b373147ad33c6c6cc79f1959ca7b027aa842ef`（22 个型号）。
+`1387116c9daa723ef29c7dee6164ee27b696e147`，schema 2，SHA-256
+`dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6`（22 个型号）。
 旧 21-model schema-2 bundle 继续作为回归输入。HardwareStatus 不维护第二份机型规格表。
 
 `profile` 是可选且有界的提示。省略和 `auto` 都使用同一固定通用策略；旧 `udw`、
@@ -34,7 +34,8 @@ Gateway 选择有歧义或观测身份不匹配时，API 域失败关闭；独�
 
 脱敏观测支持通用 `/proc/stat`、`/proc/meminfo`、`/proc/uptime`、`/proc/loadavg` 和
 `ubnt-systool cputemp`；捕获的 CPU 温度为 48.2 C。只捕获一个 `/proc/stat` 样本，不能据此
-得出 CPU 使用率；采集器必须收到两个有效样本才计算百分比。
+得出 CPU 使用率；采集器必须收到两个有效样本才计算百分比。Catalog 将
+`Annapurna AL324` 记录为 UDM-SE 的操作员确认静态型号事实，不作为身份 alias。
 
 观测到四个有界风扇转速通道，其中一个为 1200 RPM。Catalog 物理风扇数量仍未知；四条遥测
 通道不等于四个物理风扇，0 RPM 也不单独表示故障。现场观察到一个 128 GB 非旋转设备；Catalog

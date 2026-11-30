@@ -118,6 +118,7 @@ class UniFiModelCatalogTests(unittest.TestCase):
                 self.assertEqual(model["canonical_sku"], "UDM-SE")
         udm = project_static_capabilities(catalog["UDM-SE"])
         self.assertEqual(len(udm["ports"]["items"]), 11)
+        self.assertEqual(udm["processor"]["model"], "Annapurna AL324")
         self.assertEqual(sum(port["poe_out"] is True for port in udm["ports"]["items"]), 8)
         self.assertEqual(udm["fans"], {"status": "unknown", "count": None})
         hdd = next(item for item in udm["storage"]["items"] if item["type"] == "hdd")
@@ -127,8 +128,8 @@ class UniFiModelCatalogTests(unittest.TestCase):
         self.assertEqual(udm["power"]["psu_slots"], 1)
 
     def test_catalog_revision_and_checksum_are_pinned(self):
-        self.assertEqual(CATALOG_SOURCE_REVISION, "3d05efff7b20affe33545b12cdb939acc7846275")
-        self.assertEqual(CATALOG_BUNDLE_SHA256, "961dc85df5c58c91650e8a6785b373147ad33c6c6cc79f1959ca7b027aa842ef")
+        self.assertEqual(CATALOG_SOURCE_REVISION, "1387116c9daa723ef29c7dee6164ee27b696e147")
+        self.assertEqual(CATALOG_BUNDLE_SHA256, "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6")
         manifest = CATALOG_BUNDLE_PATH.with_name("catalog.sha256").read_text(encoding="ascii").strip()
         self.assertEqual(manifest, CATALOG_BUNDLE_SHA256 + "  catalog.json")
 

@@ -316,6 +316,12 @@ async function run(){
     lags: [], topology: null, anomalies: null
   }};
   const systemCards = app.unifiSystemCards({...udwUniFi, api: apiFixture});
+  const udmSESystemCards = app.unifiSystemCards({...udwUniFi, profile: 'auto',
+    system: {...udwUniFi.system, cpu_model: 'Annapurna AL324'},
+    api: {...apiFixture, telemetry: {...apiFixture.telemetry,
+      identity: {...apiFixture.telemetry.identity, model: 'UDM-SE', display_name: 'UDM SE'}
+    }}
+  });
   const apiTelemetryMarkup = app.unifiApiTelemetryMarkup({...udwUniFi, api: apiFixture});
   const apiDiagnosticsMarkup = app.collectionDiagnosticsMarkup([], {...udwUniFi, api: {
     ...apiFixture,
@@ -456,6 +462,7 @@ async function run(){
   assert.match(systemCards, /UDW/);
   assert.match(systemCards, /UniFi Dream Wall/);
   assert.match(systemCards, /<h2>CPU<\/h2>/);
+  assert.match(udmSESystemCards, /Annapurna AL324/);
   assert.match(systemCards, /<h2>内存<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>CPU 使用率<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>内存使用率<\/h2>/);
