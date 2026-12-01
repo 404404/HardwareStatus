@@ -1344,8 +1344,12 @@ function unifiSystemCards(unifi){
   const controller = safeObject(telemetry.controller);
   const clients = safeObject(telemetry.clients);
   const networks = safeObject(telemetry.networks);
-  const deviceName = unifiDeviceIdentityLabel(identity.display_name || identity.name || identity.model);
   const deviceModel = unifiDeviceIdentityLabel(identity.model);
+  const observedDeviceName = textOrDash(identity.display_name || identity.name);
+  const deviceName = observedDeviceName === '-' ? deviceModel : observedDeviceName;
+  const deviceNameTitle = observedDeviceName === '-'
+    ? `设备名称未观测；显示型号回退：${deviceModel}`
+    : observedDeviceName;
   const deviceStatus = identity.status ? statusText(identity.status) : '-';
   const deviceVersion = textOrDash(identity.firmware);
   const appStatus = controller.state ? statusText(controller.state) : '-';
@@ -1361,7 +1365,7 @@ function unifiSystemCards(unifi){
   return `<div class="unifi-system-cards overview-grid" aria-label="UniFi 摘要">
     <article class="summary-card metric-card unifi-device-card">
       <h2>设备名称/型号</h2>
-      <div class="card-value" data-fit-single-line="unifi-device-name" title="${escapeHtml(deviceName)}">${escapeHtml(deviceName)}</div>
+      <div class="card-value" data-fit-single-line="unifi-device-name" title="${escapeHtml(deviceNameTitle)}">${escapeHtml(deviceName)}</div>
       <div class="card-subvalue" title="${escapeHtml(deviceModel)}">${escapeHtml(deviceModel)}</div>
     </article>
     <article class="summary-card resource-card">
@@ -1627,11 +1631,27 @@ function unifiRPSPowerSummary(label, current, capacity){
   return `<div class="unifi-rps-metric"><strong>${escapeHtml(label)}</strong><span class="unifi-rps-metric-value">${escapeHtml(value)}</span>${percent === null ? '' : resourceBar(percent, `${label}使用率`)}</div>`;
 }
 
-function unifiRPSProtectedModelText(value){
-  const model = textOrDash(value);
-  const normalized = model.toLowerCase().replace(/\s+/g, ' ').trim();
-  if(['uniFi dream machine pro se'.toLowerCase(), 'udm-se', 'udm se', 'udmprose'].includes(normalized)) return 'UDM SE';
-  return model;
+function unifiRPSAssociation(port, deviceItems){
+  if(port?.connection_state === 'disconnected'){
+    return {label: '设备未连接', title: '设备未连接'};
+  }
+  if(port?.relationship_status === 'ambiguous'){
+    return {label: '关联不唯一', title: '关联设备身份不唯一'};
+  }
+  if(port?.relationship_status !== 'matched'){
+    return {label: '未观测到精确关联', title: '未观测到精确设备关联'};
+  }
+  const deviceId = typeof port.protected_device_id === 'string' ? port.protected_device_id : '';
+  if(!deviceId) return {label: '关联设备信息不可用', title: '缺少已验证的设备编号'};
+  const matches = deviceItems.filter(item => item && item.device_id === deviceId);
+  if(matches.length > 1) return {label: '关联不唯一', title: '设备清单中存在重复设备编号'};
+  if(matches.length !== 1) return {label: '关联设备信息不可用', title: '精确设备编号未出现在当前设备清单中'};
+  const device = matches[0];
+  const name = textOrDash(device.name);
+  const model = unifiDeviceIdentityLabel(device.model);
+  if(name !== '-') return {label: name, title: model === '-' ? '' : `型号：${model}`};
+  if(model !== '-') return {label: model, title: `设备名称未观测；型号：${model}`};
+  return {label: '设备名称未观测', title: '设备名称和产品型号均未观测'};
 }
 
 function unifiRPSSectionVisible(unifi){
@@ -1641,6 +1661,8 @@ function unifiRPSSectionVisible(unifi){
 
 function unifiRPSMarkup(unifi){
   const rps = safeObject(unifi?.rps);
+  const telemetry = safeObject(safeObject(unifi?.api).telemetry);
+  const inventoryItems = Array.isArray(telemetry.devices?.items) ? telemetry.devices.items : [];
   if(!unifiRPSSectionVisible(unifi)){
     return rps.collection_status === 'unavailable'
       ? '<div class="table-empty">RPS 设备已识别，但当前没有可用的 RPS 遥测。</div>'
@@ -1671,13 +1693,13 @@ function unifiRPSMarkup(unifi){
     ].join('');
     const portRows = (Array.isArray(device.ports) ? device.ports : []).slice(0, 6).map(port => {
       const matched = port.relationship_status === 'matched';
-      const protectedModel = matched ? unifiRPSProtectedModelText(port.protected_device_model) : port.relationship_status === 'ambiguous' ? '关联不唯一' : '未观测到精确关联';
+      const association = unifiRPSAssociation(port, inventoryItems);
       const protectedId = matched ? textOrDash(port.protected_device_id) : '—';
       const measured = port.power_quality === 'measured_output_sum' ? unifiRPSPowerText(port.measured_power_w) : '—';
-      return `<tr><td class="strong-cell">${escapeHtml(String(port.index ?? '—'))}</td><td>${unifiRPSStateMarkup(port.connection_state)}</td><td>${unifiRPSBooleanMarkup(port.power_active)}</td><td>${unifiRPSBooleanMarkup(port.power_delivering)}</td><td>${escapeHtml(protectedModel)}</td><td class="mono">${escapeHtml(protectedId)}</td><td>${escapeHtml(unifiRPSPowerText(safeObject(port.output_12v).power_w))}</td><td>${escapeHtml(unifiRPSPowerText(safeObject(port.output_54v).power_w))}</td><td>${escapeHtml(measured)}</td></tr>`;
+      return `<tr><td class="strong-cell">${escapeHtml(String(port.index ?? '—'))}</td><td>${unifiRPSStateMarkup(port.connection_state)}</td><td>${unifiRPSBooleanMarkup(port.power_active)}</td><td>${unifiRPSBooleanMarkup(port.power_delivering)}</td><td${association.title ? ` title="${escapeHtml(association.title)}"` : ''}>${escapeHtml(association.label)}</td><td class="mono">${escapeHtml(protectedId)}</td><td>${escapeHtml(unifiRPSPowerText(safeObject(port.output_12v).power_w))}</td><td>${escapeHtml(unifiRPSPowerText(safeObject(port.output_54v).power_w))}</td><td>${escapeHtml(measured)}</td></tr>`;
     }).join('') || '<tr><td colspan="9" class="table-empty">当前未取得输出口状态。</td></tr>';
     const deviceName = textOrDash(device.model) === '-' ? 'USP-RPS' : device.model;
-    return `<article class="unifi-rps-device"><div class="unifi-rps-device-name">${escapeHtml(deviceName)}</div><div class="unifi-rps-summary">${powerSummary}</div><div class="table-wrap"><table class="data unifi-rps-table"><thead><tr><th>端口号</th><th>状态</th><th>电源激活</th><th>正在供电</th><th>关联设备型号</th><th>设备编号</th><th>12V功率</th><th>54V功率</th><th>总计功率</th></tr></thead><tbody>${portRows}</tbody></table></div></article>`;
+    return `<article class="unifi-rps-device"><div class="unifi-rps-device-name">${escapeHtml(deviceName)}</div><div class="unifi-rps-summary">${powerSummary}</div><div class="table-wrap"><table class="data unifi-rps-table"><thead><tr><th>端口号</th><th>状态</th><th>电源激活</th><th>正在供电</th><th>关联设备</th><th>设备编号</th><th>12V功率</th><th>54V功率</th><th>总计功率</th></tr></thead><tbody>${portRows}</tbody></table></div></article>`;
   }).join('');
   const stale = rpsDevices.some(device => device.stale === true);
   const staleText = stale ? ' · 数据陈旧' : '';

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from unifi_api import API_COLLECTION_MAX_SECONDS, API_ENDPOINTS, APIError, MODEL_CATALOG, UniFiAPICollector, _annotate_wan_payload, _context, _read_key, _request, _port_record, _ports, _device_descriptor, _device_summary, _merge_wans, _network_groups, _statistics_wans, _site_records, _target_device, _v2_site_path, _legacy_site_path, _rps_projection, _rps_state, _telemetry
+from unifi_api import API_COLLECTION_MAX_SECONDS, API_ENDPOINTS, APIError, MODEL_CATALOG, UniFiAPICollector, _annotate_wan_payload, _context, _read_key, _request, _port_record, _ports, _device_descriptor, _device_summary, _identity, _merge_wans, _network_groups, _statistics_wans, _site_records, _target_device, _v2_site_path, _legacy_site_path, _rps_projection, _rps_state, _telemetry
 from unifi_model_catalog import resolve_model
 
 
@@ -605,6 +605,35 @@ class UniFiAPITests(unittest.TestCase):
             descriptor["capabilities"]["poe"]["absolute_max_poe_budget_w"],
             400,
         )
+
+    def test_gateway_display_name_comes_from_exact_inventory_identity(self):
+        info = {"name": "Network Controller", "firmwareVersion": "11.0.104"}
+        devices = [
+            {"id": "gateway-1", "name": "UDM SE", "model": "UniFi Dream Machine PRO SE", "type": "gateway"},
+            {"id": "gateway-2", "name": "UDM SE", "model": "UCG Max", "type": "gateway"},
+        ]
+        identity = _identity(
+            info,
+            devices,
+            {"id": "gateway-1", "name": "Stale detail label", "model": "UniFi Dream Machine PRO SE"},
+        )
+        self.assertEqual(identity["display_name"], "UDM SE")
+        self.assertEqual(identity["model"], "UniFi Dream Machine PRO SE")
+        self.assertNotEqual(identity["display_name"], info["name"])
+
+    def test_gateway_identity_never_fabricates_display_name_from_controller_or_model(self):
+        identity = _identity(
+            {"name": "Network Controller"},
+            [{"id": "another-gateway", "name": "Renamed Device", "model": "UCG Max"}],
+            {"id": "selected-gateway", "model": "UniFi Dream Machine PRO SE"},
+        )
+        self.assertNotIn("display_name", identity)
+        self.assertEqual(identity["model"], "UniFi Dream Machine PRO SE")
+
+    def test_device_descriptor_does_not_copy_model_into_observed_name(self):
+        descriptor = _device_descriptor({"id": "device-without-name", "model": "UniFi Dream Machine PRO SE"})
+        self.assertNotIn("name", descriptor)
+        self.assertEqual(descriptor["model"], "UniFi Dream Machine PRO SE")
 
     def test_missing_internal_reference_never_guesses_default(self):
         sites = _site_records({"data": [{"id": "uuid-123", "name": "Main"}]})

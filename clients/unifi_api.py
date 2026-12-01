@@ -477,16 +477,32 @@ def _identity(info, devices, target=None):
     source = info if isinstance(info, dict) else {}
     gateway = target if isinstance(target, dict) else {}
     result = {}
+    target_id = _identifier(_first(gateway, "id", "device_id", "deviceId", "_id", "external_id"))
+    exact_inventory = [
+        item for item in (devices or [])[:MAX_API_ITEMS]
+        if isinstance(item, dict)
+        and target_id is not None
+        and _identifier(_first(item, "id", "device_id", "deviceId", "_id", "external_id")) == target_id
+    ]
+    # A device label is an observed name only when it belongs to the
+    # already-qualified target ID. Never borrow the controller-wide info name
+    # or select another inventory row by model, address, or display text.
+    observed_name = None
+    if len(exact_inventory) == 1:
+        observed_name = _text(_first(exact_inventory[0], "name", "display_name", "displayName", "hostname"))
+    if observed_name is None and target_id is not None:
+        observed_name = _text(_first(gateway, "display_name", "displayName", "name", "hostname"))
+    if observed_name:
+        result["display_name"] = observed_name
     aliases = {
         # Model identity is exclusively the selected gateway's runtime value.
         "model": (gateway, ("model", "model_name", "modelName", "device_model")),
-        "display_name": (gateway, ("display_name", "displayName", "name", "hostname")),
         "firmware": (gateway, ("firmware", "firmware_version", "firmwareVersion", "os_version")),
         "status": (gateway, ("status", "state", "device_status")),
     }
     for output, (owner, keys) in aliases.items():
         value = _text(_first(owner, *keys))
-        if value is None and output != "model":
+        if value is None:
             value = _text(_first(source, *keys))
         if value:
             result[output] = value
@@ -1182,8 +1198,6 @@ def _device_descriptor(device, *, include_capabilities=False):
     model = _text(_first(device, "model", "model_name", "modelName", "device_model"))
     if name:
         result["name"] = name
-    elif model:
-        result["name"] = model
     if model:
         result["model"] = model
     model_record = resolve_model(MODEL_CATALOG, model)
@@ -1244,7 +1258,7 @@ def _wans_and_uplinks(devices, target_detail=None, extra_wans=None):
                     wans.append(record)
             elif len(uplinks) < MAX_API_UPLINKS:
                 uplink = dict(descriptor)
-                for output, keys in (("name", ("model", "model_name", "modelName", "device_model", "name", "interface", "interface_name", "interfaceName")), ("link_state", ("link_state", "linkState", "state", "status")), ("duplex", ("duplex",)), ("wan_id", ("wan_id", "wanId"))):
+                for output, keys in (("name", ("name", "display_name", "displayName", "hostname", "label", "interface", "interface_name", "interfaceName")), ("link_state", ("link_state", "linkState", "state", "status")), ("duplex", ("duplex",)), ("wan_id", ("wan_id", "wanId"))):
                     value = _text(_first(item, *keys))
                     if value and output not in uplink:
                         uplink[output] = value
