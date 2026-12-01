@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -25,8 +26,168 @@ REPOSITORIES = {
 LOCAL_REPOSITORIES = {"server": "hardwarestatus-server", "client": "hardwarestatus-client"}
 
 
+
+OPENSSL_APK_MIN_VERSION = "3.5.9-r2"
+TRIVY_VERSION = "0.76.2"
+OPENSSL_APK_PROBE = r"""set -eu
+alpine_release="$(cat /etc/alpine-release)"
+[ "$alpine_release" = "3.24.4" ] || exit 30
+package_version() {
+  package="$1"
+  version="$(awk -v wanted="$package" '
+    BEGIN { RS=""; FS="\n" }
+    {
+      name=""
+      installed=""
+      for (i=1; i<=NF; i++) {
+        if (substr($i, 1, 2) == "P:") name=substr($i, 3)
+        else if (substr($i, 1, 2) == "V:") installed=substr($i, 3)
+      }
+      if (name == wanted) {
+        matches++
+        found=installed
+      }
+    }
+    END {
+      if (matches == 1 && found != "") print found
+      else exit 1
+    }
+  ' /lib/apk/db/installed)"
+  case "$version" in
+    ""|*[!A-Za-z0-9._+~-]*) exit 41 ;;
+  esac
+  comparison="$(apk version -t "$version" "3.5.9-r2")"
+  case "$comparison" in
+    "="|">") ;;
+    *) echo "OpenSSL APK version is below the security floor" >&2; exit 42 ;;
+  esac
+  printf '%s\t%s\t%s\n' "$package" "$version" "$comparison"
+}
+printf 'ALPINE_RELEASE=%s\n' "$alpine_release"
+package_version libcrypto3
+package_version libssl3
+"""
+
+
 class QualificationError(ValueError):
     pass
+
+
+def parse_openssl_apk_probe(component: str, output: str) -> dict:
+    if component not in ("server", "client"):
+        raise QualificationError("unknown image component for OpenSSL runtime validation")
+    lines = output.splitlines()
+    if not lines or lines[0] != "ALPINE_RELEASE=3.24.4":
+        raise QualificationError(component + " image is not the pinned Alpine 3.24.4 runtime")
+    packages = {}
+    for line in lines[1:]:
+        fields = line.split("\t")
+        if len(fields) != 3:
+            raise QualificationError(component + " OpenSSL APK runtime report is malformed")
+        package, version, comparison = fields
+        if package not in ("libcrypto3", "libssl3") or package in packages:
+            raise QualificationError(component + " OpenSSL APK runtime package set is invalid")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+~-]*", version):
+            raise QualificationError(component + " OpenSSL APK revision is invalid")
+        if comparison not in ("=", ">"):
+            raise QualificationError(component + " OpenSSL APK revision is below the security floor")
+        packages[package] = {
+            "version": version,
+            "minimum_version": OPENSSL_APK_MIN_VERSION,
+            "apk_version_comparison": comparison,
+        }
+    if set(packages) != {"libcrypto3", "libssl3"}:
+        raise QualificationError(component + " OpenSSL APK runtime report is incomplete")
+    return {"component": component, "alpine_release": "3.24.4", "packages": packages}
+
+
+def inspect_openssl_apk_runtime(image: str, component: str) -> dict:
+    if component not in ("server", "client"):
+        raise QualificationError("unknown image component for OpenSSL runtime validation")
+    try:
+        result = subprocess.run(
+            ["docker", "run", "--rm", "--network", "none", "--entrypoint", "/bin/sh",
+             image, "-ec", OPENSSL_APK_PROBE],
+            check=False, capture_output=True, text=True, timeout=30,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise QualificationError(component + " OpenSSL APK runtime probe timed out") from exc
+    if result.returncode:
+        raise QualificationError(component + " OpenSSL APK runtime version check failed")
+    return parse_openssl_apk_probe(component, result.stdout)
+
+
+def validate_trivy_database_metadata(output: str) -> dict:
+    try:
+        metadata = json.loads(output)
+    except json.JSONDecodeError as exc:
+        raise QualificationError("Trivy version metadata is not valid JSON") from exc
+    if not isinstance(metadata, dict) or metadata.get("Version") != TRIVY_VERSION:
+        raise QualificationError("image security scan did not use the pinned Trivy version")
+    database = metadata.get("VulnerabilityDB")
+    if not isinstance(database, dict) or any(
+        not database.get(key) for key in ("Version", "UpdatedAt", "DownloadedAt", "NextUpdate")
+    ):
+        raise QualificationError("Trivy vulnerability database metadata is incomplete")
+    return {"version": TRIVY_VERSION, "vulnerability_db": database}
+
+
+def update_runtime_report(path: Path, *, openssl_apk_runtime=None, trivy=None) -> None:
+    if path.is_symlink() or not path.is_file():
+        raise QualificationError("candidate runtime report is missing or unsafe")
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise QualificationError("candidate runtime report is invalid") from exc
+    if not isinstance(report, dict):
+        raise QualificationError("candidate runtime report has an invalid shape")
+    if openssl_apk_runtime is not None:
+        report["openssl_apk_runtime"] = openssl_apk_runtime
+    if trivy is not None:
+        report["trivy"] = trivy
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def record_trivy_database(trivy_binary: str) -> dict:
+    try:
+        result = subprocess.run(
+            [trivy_binary, "version", "--format", "json"],
+            check=False, capture_output=True, text=True, timeout=30,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise QualificationError("Trivy database metadata query timed out") from exc
+    if result.returncode:
+        raise QualificationError("Trivy database metadata query failed")
+    return validate_trivy_database_metadata(result.stdout)
+
+
+def run_image_security_gates(trivy_binary: str, output_dir: Path, images: dict, runtime_report: Path) -> None:
+    failures = []
+    for component in ("server", "client"):
+        image = images[component]
+        commands = (
+            (component + "-spdx-sbom",
+             [trivy_binary, "image", "--scanners", "vuln", "--format", "spdx-json",
+              "--output", str(output_dir / f"{component}.spdx.json"), image]),
+            (component + "-high-critical-vulnerability-gate",
+             [trivy_binary, "image", "--scanners", "vuln", "--severity", "HIGH,CRITICAL",
+              "--exit-code", "1", "--format", "json", "--output",
+              str(output_dir / f"{component}-vulnerabilities.json"), image]),
+        )
+        for step, command in commands:
+            try:
+                _run(step, command)
+            except subprocess.CalledProcessError:
+                failures.append(step)
+    try:
+        database = record_trivy_database(trivy_binary)
+        update_runtime_report(runtime_report, trivy=database)
+    except QualificationError:
+        failures.append("trivy-database-metadata")
+    if failures:
+        raise QualificationError("image security checks failed: " + ", ".join(failures))
 
 
 def validate_image_reference(image: str, component: str, mode: str, candidate_tag: str) -> None:
@@ -124,20 +285,26 @@ def main() -> int:
         ]
         _run("authenticated-device-v2-and-rc3-smoke", smoke)
 
+        apk_reports = {}
+        apk_failures = []
+        for component, image in (("server", args.server_image), ("client", args.client_image)):
+            try:
+                apk_reports[component] = inspect_openssl_apk_runtime(image, component)
+            except QualificationError:
+                apk_failures.append(component)
+        if apk_failures:
+            raise QualificationError("OpenSSL APK runtime validation failed for: " + ", ".join(apk_failures))
+        runtime_report = output_dir / "hardwarestatus-client-runtime.json"
+        update_runtime_report(runtime_report, openssl_apk_runtime=apk_reports)
+
         _run("install-checksum-verified-trivy", ["bash", str(scripts / "install_trivy.sh"), str(output_dir)])
         trivy = str(output_dir / "trivy")
-        for component, image in (("server", args.server_image), ("client", args.client_image)):
-            _run(
-                component + "-spdx-sbom",
-                [trivy, "image", "--scanners", "vuln", "--format", "spdx-json",
-                 "--output", str(output_dir / f"{component}.spdx.json"), image],
-            )
-            _run(
-                component + "-high-critical-vulnerability-gate",
-                [trivy, "image", "--scanners", "vuln", "--severity", "HIGH,CRITICAL",
-                 "--exit-code", "1", "--format", "json", "--output",
-                 str(output_dir / f"{component}-vulnerabilities.json"), image],
-            )
+        run_image_security_gates(
+            trivy,
+            output_dir,
+            {"server": args.server_image, "client": args.client_image},
+            runtime_report,
+        )
     except (CandidateTagError, QualificationError, subprocess.CalledProcessError) as exc:
         print("candidate image qualification failed: " + str(exc), file=sys.stderr)
         return 1

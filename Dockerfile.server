@@ -64,7 +64,11 @@ LABEL maintainer="cppla <https://cpp.la>" \
     io.hardwarestatus.unifi.catalog.schema_version="${CATALOG_SCHEMA_VERSION}" \
     io.hardwarestatus.unifi.catalog.sha256="${CATALOG_SHA256}"
 
+# This changed package-install instruction invalidates the old BuildKit layer. --no-cache refreshes the pinned v3.24 repositories.
 RUN apk add --no-cache ca-certificates tzdata \
+    && apk add --no-cache --upgrade \
+      'libcrypto3>=3.5.9-r2' \
+      'libssl3>=3.5.9-r2' \
     && mkdir -p /app/config /app/data /app/web
 
 COPY --from=builder /out/hardwarestatus-server /usr/local/bin/hardwarestatus-server

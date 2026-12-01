@@ -35,7 +35,11 @@ LABEL org.opencontainers.image.title="HardwareStatus Client" \
 WORKDIR /app
 
 # smartmontools reads the configured host device; util-linux provides lscpu.
+# This changed package-install instruction invalidates the old BuildKit layer. --no-cache refreshes the pinned v3.24 repositories.
 RUN apk add --no-cache ca-certificates python3 py3-psutil py3-yaml iproute2 procps smartmontools util-linux openssh-client-default \
+    && apk add --no-cache --upgrade \
+      'libcrypto3>=3.5.9-r2' \
+      'libssl3>=3.5.9-r2' \
     && mkdir -p /host/etc.defaults \
     && touch /host/etc.defaults/VERSION \
     && test "$(cat /etc/alpine-release)" = "3.24.4" \
