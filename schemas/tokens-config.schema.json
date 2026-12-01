@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hardwarestatus.dev/schemas/tokens-config.schema.json",
+  "title": "HardwareStatus Tokens.ci module configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["enabled"],
+  "properties": {
+    "enabled": {"type": "boolean", "default": false},
+    "username": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$"},
+    "api_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://tokens\\.ci/api/users/[A-Za-z0-9_.-]+$",
+      "description": "Optional explicit form of the fixed upstream endpoint. Runtime must verify that its path username equals username and reject redirects to another origin."
+    },
+    "auth_mode": {"type": "string", "enum": ["public", "read_token"], "default": "public"},
+    "read_token_file": {
+      "type": "string",
+      "const": "/run/secrets/hardwarestatus-tokens-read-token",
+      "description": "Fixed read-only upstream secret mount; never returned or persisted. Required by application validation only when enabled=true and auth_mode=read_token."
+    },
+    "collection_interval_seconds": {"type": "integer", "minimum": 300, "maximum": 86400, "default": 1800},
+    "timeout_seconds": {"type": "integer", "minimum": 2, "maximum": 15, "default": 8},
+    "stale_threshold_seconds": {"type": "integer", "minimum": 300, "maximum": 604800, "default": 7200},
+    "history_window_days": {"type": "integer", "enum": [7, 30, 90], "default": 30},
+    "display_options": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "show_cost_estimates": {"type": "boolean", "default": true},
+        "show_rank": {"type": "boolean", "default": true},
+        "show_model_distribution": {"type": "boolean", "default": true},
+        "show_client_distribution": {"type": "boolean", "default": true},
+        "show_daily_trend": {"type": "boolean", "default": true}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]},
+      "then": {"required": ["username"]}
+    },
+    {
+      "if": {"properties": {"auth_mode": {"const": "read_token"}}, "required": ["auth_mode"]},
+      "then": {"required": ["read_token_file"]}
+    }
+  ]
+}
