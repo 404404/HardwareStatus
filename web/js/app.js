@@ -1324,6 +1324,15 @@ function unifiCpuModel(unifi){
   return model === '-' ? 'CPU 型号未提供' : model;
 }
 
+function unifiDeviceIdentityLabel(value){
+  const label = textOrDash(value);
+  const normalized = label.toLowerCase().replace(/\s+/g, ' ').trim();
+  if(['unifi dream machine pro se', 'unifi dream machine se', 'udm-se', 'udm se', 'udmprose'].includes(normalized)){
+    return 'UniFi Dream Machine SE';
+  }
+  return label;
+}
+
 function unifiSystemCards(unifi){
   const values = unifiSystemValues(unifi);
   const {system, cpu, memoryPercent, loadText, cpuText, memoryText} = values;
@@ -1335,8 +1344,8 @@ function unifiSystemCards(unifi){
   const controller = safeObject(telemetry.controller);
   const clients = safeObject(telemetry.clients);
   const networks = safeObject(telemetry.networks);
-  const deviceName = textOrDash(identity.display_name || identity.name || identity.model);
-  const deviceModel = textOrDash(identity.model);
+  const deviceName = unifiDeviceIdentityLabel(identity.display_name || identity.name || identity.model);
+  const deviceModel = unifiDeviceIdentityLabel(identity.model);
   const deviceStatus = identity.status ? statusText(identity.status) : '-';
   const deviceVersion = textOrDash(identity.firmware);
   const appStatus = controller.state ? statusText(controller.state) : '-';
@@ -1414,8 +1423,15 @@ function unifiPowerProfile(unifi){
 
 function unifiPowerSectionVisible(unifi){
   const powerProfile = unifiPowerProfile(unifi);
+  const supplies = Array.isArray(unifi?.power_supplies) ? unifi.power_supplies : [];
+  const measuredPowerAvailable = supplies.some(supply => {
+    if(supply?.supported === false || supply?.supported === 'unsupported') return false;
+    const watts = finiteNumber(supply?.power_watts ?? supply?.power_w ?? supply?.watts);
+    return watts !== null && watts >= 0;
+  });
   return powerProfile.supported === true
-    && Number.isInteger(powerProfile.psu_slots) && powerProfile.psu_slots > 0;
+    && Number.isInteger(powerProfile.psu_slots) && powerProfile.psu_slots > 0
+    && measuredPowerAvailable;
 }
 
 function unifiPowerRows(unifi){
@@ -1448,7 +1464,9 @@ function unifiStorageUsage(capability){
 
 function unifiStorageRows(unifi){
   const storage = safeObject(unifi?.storage);
-  const labels = {emmc: 'eMMC', ssd: 'SSD', hdd: 'HDD', nvme: 'NVMe', sata_ssd: 'SATA SSD', tf: 'TF'};
+  // Board eMMC remains a Catalog fact but is not a user-facing storage
+  // volume; only expose storage media/slots with operational value here.
+  const labels = {ssd: 'SSD', hdd: 'HDD', nvme: 'NVMe', sata_ssd: 'SATA SSD', tf: 'TF'};
   return Object.entries(labels).filter(([key]) => {
     if(!Object.prototype.hasOwnProperty.call(storage, key)) return false;
     const capability = safeObject(storage[key]);
@@ -1473,7 +1491,7 @@ function unifiStorageRows(unifi){
 
 function unifiStorageMarkup(unifi){
   const storage = safeObject(unifi?.storage);
-  const labels = {emmc: 'eMMC', ssd: 'SSD', hdd: 'HDD', nvme: 'NVMe', sata_ssd: 'SATA SSD', tf: 'TF'};
+  const labels = {ssd: 'SSD', hdd: 'HDD', nvme: 'NVMe', sata_ssd: 'SATA SSD', tf: 'TF'};
   const entries = Object.entries(labels).filter(([key]) => {
     if(!Object.prototype.hasOwnProperty.call(storage, key)) return false;
     const capability = safeObject(storage[key]);
@@ -1548,7 +1566,7 @@ function unifiPortStatusMarkup(port){
 
 function unifiPowerText(value){
   const number = finiteNumber(value);
-  if(number === null || number <= 0) return '-';
+  if(number === null || number < 0) return '-';
   return `${Number(number.toFixed(number >= 10 ? 1 : 2))} W`;
 }
 

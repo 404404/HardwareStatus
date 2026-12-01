@@ -16,6 +16,9 @@ GENERIC_PROFILE_ID = "generic"
 ADAPTERS_BY_CANONICAL_SKU = {
     "UDW": {"expected_hwmon_name": None, "hardware_cache": True, "ssd_filesystem": True},
     "UCG-Max": {"expected_hwmon_name": "lm63", "hardware_cache": False, "ssd_filesystem": False},
+    # UDM SE uses the same fixed /ssd1 filesystem source as UDW. Its
+    # Catalog identity, not the configured profile hint, enables this probe.
+    "UDM-SE": {"expected_hwmon_name": None, "hardware_cache": False, "ssd_filesystem": True},
 }
 
 class ProfileError(ValueError):

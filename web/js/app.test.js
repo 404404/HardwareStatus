@@ -253,7 +253,7 @@ async function run(){
     sata_ssd: {supported: 'unsupported', present: 'not_present', observed: false, capacity_bytes: null},
     tf: {supported: 'unsupported', present: 'not_present', observed: false, capacity_bytes: null}
   }});
-  assert.match(udmStorageMarkup, /eMMC/);
+  assert.doesNotMatch(udmStorageMarkup, /eMMC/);
   assert.match(udmStorageMarkup, /SSD/);
   assert.match(udmStorageMarkup, /HDD/);
   assert.match(udmStorageMarkup, /未知/);
@@ -285,12 +285,29 @@ async function run(){
   }});
   assert.match(unsupportedStorageMarkup, /暂无可显示的存储能力/);
   assert.doesNotMatch(unsupportedStorageMarkup, /NVMe|不支持/);
-  assert.doesNotMatch(app.unifiPowerRows({...udwUniFi, power_supplies: [{id: 'psu1', supported: 'unsupported', present: 'not_present', observed: false, state: 'not_observed'}]}), /支持能力|不支持/);
-  assert.match(app.unifiPowerRows({...udwUniFi, power_supplies: [{id: 'psu1', supported: 'unsupported', present: 'not_present', observed: false, state: 'not_observed'}]}), /未安装/);
+  const unsupportedPowerObservation = {...udwUniFi, power_supplies: [{id: 'psu1', supported: 'unsupported', present: 'not_present', observed: false, state: 'not_observed'}]};
+  assert.equal(app.unifiPowerRows(unsupportedPowerObservation), '');
+  assert.equal(app.unifiPowerSectionVisible(unsupportedPowerObservation), false);
   assert.match(app.unifiPowerRows(udwUniFi), /未提供/);
   assert.equal(app.unifiPowerRows(ucgMaxUniFi), '');
   assert.equal(app.unifiPowerSectionVisible(ucgMaxUniFi), false);
   assert.equal(app.unifiPowerSectionVisible(udwUniFi), true);
+  const udwZeroPower = {...udwUniFi, power_supplies: [{id: 'psu1', supported: 'supported', present: 'present', observed: true, power_w: 0, max_power_w: 550}]};
+  assert.equal(app.unifiPowerSectionVisible(udwZeroPower), true);
+  assert.match(app.unifiPowerRows(udwZeroPower), /0 W \/ 550 W/);
+  const udmSEWithoutPMBus = {...udwUniFi, profile: 'auto',
+    power: {supported: true, psu_slots: 1, psu_unit_capacity_w: 240},
+    power_supplies: [{id: 'psu1', supported: 'supported', present: 'unknown', observed: false, state: 'not_observed'}],
+    storage: {emmc: {supported: 'supported', present: 'present', capacity_bytes: 16000000000},
+      ssd: {supported: 'supported', present: 'present', capacity_bytes: 128000000000},
+      hdd: {supported: 'supported', present: 'unknown', capacity_bytes: null}}
+  };
+  assert.equal(app.unifiPowerSectionVisible(udmSEWithoutPMBus), false);
+  assert.equal(app.unifiPowerRows(udmSEWithoutPMBus), '');
+  assert.doesNotMatch(app.unifiStorageMarkup(udmSEWithoutPMBus), /eMMC/);
+  assert.doesNotMatch(app.unifiStorageRows(udmSEWithoutPMBus).map(row => row.join(' ')).join(' '), /eMMC/);
+  assert.match(app.unifiStorageMarkup(udmSEWithoutPMBus), /SSD/);
+  assert.match(app.unifiStorageMarkup(udmSEWithoutPMBus), /HDD/);
   const apiFixture = {enabled: true, status: 'available', telemetry: {
     identity: {model: 'UniFi Dream Wall', display_name: 'UDW', firmware: '5.1.31', status: 'ONLINE'},
     controller: {application_version: '10.5.67', state: 'ONLINE'},
@@ -319,7 +336,7 @@ async function run(){
   const udmSESystemCards = app.unifiSystemCards({...udwUniFi, profile: 'auto',
     system: {...udwUniFi.system, cpu_model: 'Annapurna AL324'},
     api: {...apiFixture, telemetry: {...apiFixture.telemetry,
-      identity: {...apiFixture.telemetry.identity, model: 'UDM-SE', display_name: 'UDM SE'}
+      identity: {...apiFixture.telemetry.identity, model: 'UniFi Dream Machine PRO SE', display_name: 'UniFi Dream Machine PRO SE'}
     }}
   });
   const apiTelemetryMarkup = app.unifiApiTelemetryMarkup({...udwUniFi, api: apiFixture});
@@ -463,6 +480,8 @@ async function run(){
   assert.match(systemCards, /UniFi Dream Wall/);
   assert.match(systemCards, /<h2>CPU<\/h2>/);
   assert.match(udmSESystemCards, /Annapurna AL324/);
+  assert.match(udmSESystemCards, /UniFi Dream Machine SE/);
+  assert.doesNotMatch(udmSESystemCards, /UniFi Dream Machine PRO SE/);
   assert.match(systemCards, /<h2>内存<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>CPU 使用率<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>内存使用率<\/h2>/);

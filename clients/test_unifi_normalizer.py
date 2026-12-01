@@ -233,6 +233,32 @@ class NormalizerTests(unittest.TestCase):
         self.assertNotIn("filesystem_total_bytes", result["storage"]["ssd"])
         self.assertEqual(result["storage"]["ssd"]["capacity_bytes"], 128000000000)
 
+    def test_udm_se_ssd1_filesystem_usage_does_not_replace_static_capacity_or_expose_emmc(self):
+        raw = fixture("udw-raw.json")
+        raw["filesystem"] = {
+            "status": "available", "mountpoint": "/ssd1", "device": "/dev/sda5",
+            "filesystem_total_bytes": 119445724672, "used_bytes": 106000000000,
+            "available_bytes": 13445724672, "usage_percent": 88.74,
+        }
+        result = normalize(load_profile(self.profiles, "auto"), raw, model=self.models["UDM-SE"])
+        ssd = result["storage"]["ssd"]
+        self.assertEqual(ssd["supported"], "supported")
+        self.assertEqual(ssd["present"], "present")
+        self.assertTrue(ssd["observed"])
+        self.assertEqual(ssd["capacity_bytes"], 128000000000)
+        self.assertEqual(ssd["filesystem_total_bytes"], 119445724672)
+        self.assertEqual(ssd["used_bytes"], 106000000000)
+        self.assertEqual(ssd["available_bytes"], 13445724672)
+        self.assertEqual(ssd["usage_percent"], 88.74)
+        self.assertEqual(result["storage"]["emmc"]["capacity_bytes"], 16000000000)
+
+    def test_udm_se_missing_ssd1_filesystem_is_optional(self):
+        raw = fixture("udw-raw.json")
+        raw["filesystem"] = {"status": "unavailable", "mountpoint": "/ssd1"}
+        result = normalize(load_profile(self.profiles, "auto"), raw, model=self.models["UDM-SE"])
+        self.assertEqual(result["storage"]["ssd"]["capacity_bytes"], 128000000000)
+        self.assertNotIn("filesystem_total_bytes", result["storage"]["ssd"])
+
     def test_ucg_max_missing_fan_rpm_is_not_observed(self):
         raw = fixture("ucg-max-raw.json")
         raw["diagnostics"]["fans"] = {}

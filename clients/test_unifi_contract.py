@@ -3,6 +3,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
@@ -70,6 +71,55 @@ class UniFiContractTests(unittest.TestCase):
                 self.assertNotIn("power", pending)
                 self.assertNotIn("poe", pending)
         self.assertEqual(_runtime_model_from_api({"telemetry": {"identity": {"model": "UCG Max"}}})["canonical_sku"], "UCG-Max")
+
+    def test_verified_udm_se_identity_enables_fixed_ssd1_filesystem_collection(self):
+        class _APIConfig:
+            enabled = True
+
+        class _UDMConfig:
+            profile_hint = "auto"
+            profile_id = "auto"
+            host = "192.0.2.10"
+            api = _APIConfig()
+
+        class _API:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def collect(self, *, ssh_identity=None):
+                return {
+                    "enabled": True, "status": "available", "endpoints": [],
+                    "last_attempt": "2026-11-30T00:00:00Z", "last_success": "2026-11-30T00:00:00Z",
+                    "telemetry": {"identity": {"model": "UniFi Dream Machine PRO SE"}},
+                }
+
+        raw = fixture("udw-raw.json")
+        raw["target_id"] = "auto"
+        raw["profile_id"] = "auto"
+        filesystem = {
+            "status": "available", "mountpoint": "/ssd1", "device": "/dev/sda5",
+            "filesystem_total_bytes": 119445724672, "used_bytes": 106000000000,
+            "available_bytes": 13445724672, "usage_percent": 88.74,
+        }
+        raw_collector = _Raw([raw], filesystem_result=filesystem, diagnostic_payload={
+            "collection_status": "available", "hardware_cache_status": "available",
+            "hardware_cache": {"psu": {"0": {"power": 99}}},
+        })
+        with patch("unifi_collector.UniFiAPICollector", _API):
+            collector = UniFiDomainCollector(_UDMConfig(), raw_collector=raw_collector)
+            result = collector.collect()
+
+        self.assertEqual(collector.model["canonical_sku"], "UDM-SE")
+        self.assertEqual(collector.adapter, {
+            "expected_hwmon_name": None, "hardware_cache": False, "ssd_filesystem": True,
+        })
+        self.assertEqual(raw_collector.filesystem_calls, 1)
+        self.assertEqual(raw_collector.expected_hwmon_names, [None])
+        self.assertEqual(result["storage"]["ssd"]["capacity_bytes"], 128000000000)
+        self.assertEqual(result["storage"]["ssd"]["filesystem_total_bytes"], 119445724672)
+        self.assertEqual(result["storage"]["emmc"]["capacity_bytes"], 16000000000)
+        self.assertTrue(result["power"]["supported"])
+        self.assertTrue(all("power_w" not in item for item in result["power_supplies"]))
 
     def test_cpu_delta_invalid_cases_are_null_not_zero(self):
         first = normalize(self.ucg, fixture("ucg-max-raw.json"))

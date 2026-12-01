@@ -47,7 +47,9 @@ class ProfileTests(unittest.TestCase):
             "expected_hwmon_name": None, "hardware_cache": True, "ssd_filesystem": True,
         })
         self.assertEqual(adapter_for_model({"canonical_sku": "UCG-Max"})["expected_hwmon_name"], "lm63")
-        self.assertIsNone(adapter_for_model({"canonical_sku": "UDM-SE"}))
+        self.assertEqual(adapter_for_model({"canonical_sku": "UDM-SE"}), {
+            "expected_hwmon_name": None, "hardware_cache": False, "ssd_filesystem": True,
+        })
         self.assertIsNone(adapter_for_model({"display_name": "UDW"}))
 
     def test_unknown_source_rejected(self):
