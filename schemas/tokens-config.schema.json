@@ -2,23 +2,24 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hardwarestatus.dev/schemas/tokens-config.schema.json",
   "title": "HardwareStatus Tokens.ci module configuration",
+  "description": "Design-only independent Server configuration. The upstream origin is fixed in code; this file cannot supply an arbitrary URL, proxy, credential, or redirect target.",
   "type": "object",
   "additionalProperties": false,
   "required": ["enabled"],
   "properties": {
     "enabled": {"type": "boolean", "default": false},
-    "username": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_.-]+$"},
-    "api_url": {
+    "username": {
       "type": "string",
-      "format": "uri",
-      "pattern": "^https://tokens\\.ci/api/users/[A-Za-z0-9_.-]+$",
-      "description": "Optional explicit form of the fixed upstream endpoint. Runtime must verify that its path username equals username and reject redirects to another origin."
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$",
+      "description": "Public Tokens.ci profile identifier only; starts with an alphanumeric and cannot end with a dot, so dot path segments and path separators are rejected."
     },
-    "auth_mode": {"type": "string", "enum": ["public"], "default": "public", "description": "3.1 first release supports public profiles only. Private Read Token mode is a future design reservation and is not accepted by this schema/runtime. Do not read Tokens CLI credentials."},
+    "auth_mode": {"type": "string", "enum": ["public"], "default": "public"},
     "collection_interval_seconds": {"type": "integer", "minimum": 300, "maximum": 86400, "default": 600},
     "timeout_seconds": {"type": "integer", "minimum": 2, "maximum": 15, "default": 15},
     "stale_threshold_seconds": {"type": "integer", "minimum": 300, "maximum": 604800, "default": 1800},
-    "history_window_days": {"type": "integer", "enum": [7, 30, 90], "default": 30},
+    "history_window_days": {"type": "integer", "enum": [7, 30, 90], "default": 90},
     "display_options": {
       "type": "object",
       "additionalProperties": false,

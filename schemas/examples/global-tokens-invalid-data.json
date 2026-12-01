@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "collector": {
+    "status": "invalid_data",
+    "last_attempt_at": "2026-12-01T10:00:00Z",
+    "last_success_at": null,
+    "retry_not_before_at": null,
+    "upstream_updated_at": null,
+    "upstream_last_submission_at": null,
+    "upstream_is_stale": null,
+    "last_error": {"code": "invalid_response", "occurred_at": "2026-12-01T10:00:00Z"},
+    "missing_fields": []
+  },
+  "last_good_snapshot": null
+}

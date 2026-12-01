@@ -1,0 +1,16 @@
+{
+  "enabled": true,
+  "username": "example-user",
+  "auth_mode": "public",
+  "collection_interval_seconds": 600,
+  "timeout_seconds": 15,
+  "stale_threshold_seconds": 1800,
+  "history_window_days": 90,
+  "display_options": {
+    "show_cost_estimates": true,
+    "show_rank": true,
+    "show_model_distribution": true,
+    "show_client_distribution": true,
+    "show_daily_trend": true
+  }
+}
