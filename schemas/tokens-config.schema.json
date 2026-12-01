@@ -42,7 +42,13 @@
       "then": {"required": ["username"]}
     },
     {
-      "if": {"properties": {"auth_mode": {"const": "read_token"}}, "required": ["auth_mode"]},
+      "if": {
+        "properties": {
+          "enabled": {"const": true},
+          "auth_mode": {"const": "read_token"}
+        },
+        "required": ["enabled", "auth_mode"]
+      },
       "then": {"required": ["read_token_file"]}
     }
   ]
