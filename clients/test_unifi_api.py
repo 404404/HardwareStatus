@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from unifi_api import API_COLLECTION_MAX_SECONDS, API_ENDPOINTS, APIError, MODEL_CATALOG, UniFiAPICollector, _annotate_wan_payload, _context, _read_key, _request, _port_record, _ports, _device_descriptor, _device_summary, _identity, _merge_wans, _network_groups, _statistics_wans, _site_records, _target_device, _v2_site_path, _legacy_site_path, _rps_projection, _rps_state, _telemetry
+from unifi_api import API_COLLECTION_MAX_SECONDS, API_ENDPOINTS, APIError, MODEL_CATALOG, UniFiAPICollector, _annotate_wan_payload, _context, _read_key, _request, _port_record, _ports, _device_descriptor, _device_name, _device_summary, _identity, _merge_wans, _network_groups, _statistics_wans, _site_records, _target_device, _v2_site_path, _legacy_site_path, _rps_projection, _rps_state, _telemetry, _wans_and_uplinks
 from unifi_model_catalog import resolve_model
 
 
@@ -605,6 +605,81 @@ class UniFiAPITests(unittest.TestCase):
             descriptor["capabilities"]["poe"]["absolute_max_poe_budget_w"],
             400,
         )
+
+    def test_shared_device_name_extraction_uses_priority_and_skips_invalid_values(self):
+        cases = (
+            ({"label": "Label Only"}, "Label Only"),
+            ({"name": "", "label": "Label Fallback"}, "Label Fallback"),
+            ({"name": "   ", "display_name": "  Display Name  ", "label": "Label"}, "Display Name"),
+            ({"name": 123, "display_name": [], "displayName": "Camel Name", "label": "Label"}, "Camel Name"),
+            ({"name": None, "display_name": "", "displayName": " ", "hostname": "Host Name", "label": "Label"}, "Host Name"),
+            ({"name": "Preferred", "display_name": "Second", "displayName": "Third", "hostname": "Fourth", "label": "Last"}, "Preferred"),
+            ({"name": {"value": "not a string"}, "display_name": None, "displayName": False, "hostname": "", "label": "  Final Label  "}, "Final Label"),
+            ({"name": "  ", "display_name": 9, "displayName": None, "hostname": [], "label": ""}, None),
+        )
+        for record, expected in cases:
+            with self.subTest(record=record):
+                self.assertEqual(_device_name(record), expected)
+
+    def test_identity_descriptor_and_uplink_share_label_only_name(self):
+        target_id = "udm-se-target"
+        model = "UniFi Dream Machine PRO SE"
+        inventory = [
+            {"id": target_id, "name": "", "label": "UDM SE", "model": model, "type": "gateway"},
+            {"id": "second-udm-se", "name": "UDM SE", "model": model, "type": "gateway"},
+        ]
+        target = {"id": target_id, "name": "   ", "label": "UDM SE", "model": model, "type": "gateway"}
+        identity = _identity({"name": "Controller Name", "model": "UCG Max"}, inventory, target)
+        descriptors = [_device_descriptor(device) for device in inventory]
+        _, uplinks = _wans_and_uplinks(inventory, target)
+
+        self.assertEqual(identity["display_name"], "UDM SE")
+        self.assertEqual(identity["model"], model)
+        self.assertEqual([item["name"] for item in descriptors], ["UDM SE", "UDM SE"])
+        self.assertEqual([item["name"] for item in uplinks], ["UDM SE", "UDM SE"])
+        self.assertEqual([item["device_id"] for item in descriptors], [target_id, "second-udm-se"])
+
+    def test_identity_name_fallback_requires_resolved_exact_target(self):
+        controller = {"name": "Controller Name", "model": "UCG Max"}
+        inventory = [{"id": "another-device", "label": "Do Not Borrow", "model": "UCG Max"}]
+        unresolved = _identity(controller, inventory, None) or {}
+        self.assertNotIn("display_name", unresolved)
+        self.assertNotIn("model", unresolved)
+        self.assertNotIn(
+            "display_name",
+            _identity(controller, inventory, {"model": "UniFi Dream Machine PRO SE"}) or {},
+        )
+        self.assertNotIn(
+            "model",
+            _identity(controller, inventory, {"id": "unresolved", "model": None}) or {},
+        )
+
+    def test_target_inventory_label_beats_gateway_name_using_shared_field_priority(self):
+        identity = _identity(
+            {},
+            [{"id": "gateway-1", "name": "", "display_name": "Inventory Display", "label": "Inventory Label"}],
+            {"id": "gateway-1", "name": "Gateway Name", "label": "Gateway Label", "model": "UDW"},
+        )
+        self.assertEqual(identity["display_name"], "Inventory Display")
+
+    def test_full_telemetry_preserves_custom_name_across_identity_inventory_and_uplink(self):
+        gateway_id = "gateway-custom-name"
+        custom_name = "Warehouse Gateway"
+        model = "UniFi Dream Machine PRO SE"
+        inventory = [{"id": gateway_id, "name": "", "label": custom_name, "model": model, "type": "gateway", "state": "ONLINE"}]
+        telemetry = _telemetry(
+            {
+                "info": {"name": "Controller Name", "model": "UCG Max"},
+                "devices": {"data": inventory},
+                "device_detail": {"id": gateway_id, "model": model, "interfaces": {"ports": []}},
+                "clients": {"data": []}, "networks": {"data": []},
+            },
+            target={"id": gateway_id, "model": model},
+        )
+        self.assertEqual(telemetry["identity"]["display_name"], custom_name)
+        self.assertEqual(telemetry["devices"]["items"][0]["name"], custom_name)
+        self.assertEqual(telemetry["uplinks"][0]["name"], custom_name)
+        self.assertEqual(telemetry["identity"]["model"], model)
 
     def test_gateway_display_name_comes_from_exact_inventory_identity(self):
         info = {"name": "Network Controller", "firmwareVersion": "11.0.104"}

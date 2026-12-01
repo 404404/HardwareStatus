@@ -164,6 +164,17 @@ def _text(value):
     return None
 
 
+def _device_name(device):
+    """Return the first valid observed device name from the shared API fields."""
+    if not isinstance(device, dict):
+        return None
+    for key in ("name", "display_name", "displayName", "hostname", "label"):
+        value = _text(device.get(key))
+        if value is not None:
+            return value
+    return None
+
+
 def _number(value, *, integer=False, minimum=0):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -489,9 +500,9 @@ def _identity(info, devices, target=None):
     # or select another inventory row by model, address, or display text.
     observed_name = None
     if len(exact_inventory) == 1:
-        observed_name = _text(_first(exact_inventory[0], "name", "display_name", "displayName", "hostname"))
+        observed_name = _device_name(exact_inventory[0])
     if observed_name is None and target_id is not None:
-        observed_name = _text(_first(gateway, "display_name", "displayName", "name", "hostname"))
+        observed_name = _device_name(gateway)
     if observed_name:
         result["display_name"] = observed_name
     aliases = {
@@ -1196,7 +1207,7 @@ def _device_descriptor(device, *, include_capabilities=False):
     device_id = _identifier(_first(device, "id", "device_id", "deviceId", "_id", "external_id"))
     if device_id:
         result["device_id"] = device_id
-    name = _text(_first(device, "name", "display_name", "displayName", "hostname", "label"))
+    name = _device_name(device)
     model = _text(_first(device, "model", "model_name", "modelName", "device_model"))
     if name:
         result["name"] = name
@@ -1260,8 +1271,10 @@ def _wans_and_uplinks(devices, target_detail=None, extra_wans=None):
                     wans.append(record)
             elif len(uplinks) < MAX_API_UPLINKS:
                 uplink = dict(descriptor)
-                for output, keys in (("name", ("name", "display_name", "displayName", "hostname", "label", "interface", "interface_name", "interfaceName")), ("link_state", ("link_state", "linkState", "state", "status")), ("duplex", ("duplex",)), ("wan_id", ("wan_id", "wanId"))):
+                for output, keys in (("name", ("interface", "interface_name", "interfaceName")), ("link_state", ("link_state", "linkState", "state", "status")), ("duplex", ("duplex",)), ("wan_id", ("wan_id", "wanId"))):
                     value = _text(_first(item, *keys))
+                    if output == "name":
+                        value = _device_name(item) or value
                     if value and output not in uplink:
                         uplink[output] = value
                 speed = _number(_first(item, "speed_mbps", "speedMbps", "link_speed_mbps", "linkSpeedMbps"))

@@ -420,6 +420,51 @@ async function run(){
     rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [...rpsFixture.devices[0].ports.slice(0, 4), udmSEPort, ...rpsFixture.devices[0].ports.slice(5)]}]}
   });
   assert.match(udmSERpsMarkup, /<td title="型号：UniFi Dream Machine SE">UDM SE<\/td><td class="mono">c960443c-dd2a-3826-b01e-df361e332f14<\/td>/);
+  const consistentName = 'Warehouse UDM SE';
+  const consistentId = 'udm-se-target';
+  const consistentTelemetry = {...apiFixture.telemetry,
+    identity: {model: 'UniFi Dream Machine PRO SE', display_name: consistentName, status: 'ONLINE'},
+    devices: {...apiFixture.telemetry.devices, items: [{device_id: consistentId, name: consistentName,
+      model: 'UniFi Dream Machine PRO SE', model_id: 'UDM-SE', model_profile_status: 'known', online: true}]},
+    uplinks: [{device_id: consistentId, name: consistentName, model: 'UniFi Dream Machine PRO SE', model_id: 'UDM-SE', model_profile_status: 'known', online: true}],
+    ports: [{device_id: consistentId, port_idx: 1, name: 'Port 1', poe_out: false, up: true, speed_mbps: 1000, max_speed_mbps: 1000}]
+  };
+  const consistentUniFi = {...udwUniFi, api: {...apiFixture, telemetry: consistentTelemetry}};
+  const consistentCards = app.unifiSystemCards(consistentUniFi);
+  const consistentPorts = app.unifiPortTelemetryMarkup(consistentUniFi);
+  const consistentRpsPort = {...rpsFixture.devices[0].ports[4], protected_device_id: consistentId,
+    protected_device_model: 'UniFi Dream Machine PRO SE'};
+  const consistentRps = app.unifiRPSMarkup({...consistentUniFi, rps: {...rpsFixture,
+    devices: [{...rpsFixture.devices[0], ports: [consistentRpsPort]}]}});
+  assert.match(consistentCards, new RegExp(`title="${consistentName}">${consistentName}<\\/div>`));
+  assert.match(consistentPorts, new RegExp(`>${consistentName}<\\/button>`));
+  assert.match(consistentRps, new RegExp(`<td title="型号：UniFi Dream Machine SE">${consistentName}<\\/td>`));
+  const duplicateNameTelemetry = {...consistentTelemetry,
+    devices: {...consistentTelemetry.devices, items: [
+      {device_id: 'same-model-a', name: 'Twin Gateway', model: 'UniFi Dream Machine PRO SE', model_profile_status: 'known'},
+      {device_id: 'same-model-b', name: 'Twin Gateway', model: 'UniFi Dream Machine PRO SE', model_profile_status: 'known'}
+    ]},
+    ports: ['same-model-a', 'same-model-b'].map(device_id => ({device_id, port_idx: 1, name: 'Port 1', up: true}))
+  };
+  const duplicateNamePorts = app.unifiPortTelemetryMarkup({...udwUniFi,
+    api: {...apiFixture, telemetry: duplicateNameTelemetry}});
+  assert.equal((duplicateNamePorts.match(/>Twin Gateway<\/button>/g) || []).length, 2,
+    'same-named devices with the same model remain separate by exact device ID');
+  const missingNameTelemetry = {...consistentTelemetry,
+    identity: {model: 'UniFi Dream Machine PRO SE', display_name: '   ', name: 42},
+    devices: {...consistentTelemetry.devices, items: [{device_id: consistentId, name: {}, model: 'UniFi Dream Machine PRO SE', model_profile_status: 'known'}]},
+    uplinks: [],
+    ports: [{device_id: consistentId, port_idx: 1, name: 'Port 1', up: true}]
+  };
+  const missingNameUniFi = {...udwUniFi, api: {...apiFixture, telemetry: missingNameTelemetry}};
+  const missingNameCards = app.unifiSystemCards(missingNameUniFi);
+  const missingNamePorts = app.unifiPortTelemetryMarkup(missingNameUniFi);
+  const missingNameRps = app.unifiRPSMarkup({...missingNameUniFi, rps: {...rpsFixture,
+    devices: [{...rpsFixture.devices[0], ports: [{...consistentRpsPort}]}]}});
+  assert.match(missingNameCards, /title="设备名称未观测">设备名称未观测<\/div>[\s\S]*<div class="card-subvalue" title="UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
+  assert.match(missingNamePorts, /设备名称未观测/);
+  assert.match(missingNameRps, /设备名称未观测；型号：UniFi Dream Machine SE/);
+  assert.doesNotMatch(missingNamePorts, /UniFi Dream Machine PRO SE/);
   const disconnectedPort = {...rpsFixture.devices[0].ports[0], relationship_status: 'matched', protected_device_id: 'protected-1'};
   const disconnectedMarkup = app.unifiRPSMarkup({...rpsUniFi, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [disconnectedPort]}]}});
   const disconnectedRow = disconnectedMarkup.match(/<tr><td class="strong-cell">1<\/td>[^]*?<\/tr>/)?.[0] || '';
@@ -434,7 +479,7 @@ async function run(){
   const missingInventory = app.unifiRPSMarkup({...rpsUniFi, api: {telemetry: {devices: {items: []}}}, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [rpsFixture.devices[0].ports[4]]}]}});
   assert.match(missingInventory, /关联设备信息不可用/);
   const missingName = app.unifiRPSMarkup({...rpsUniFi, api: {telemetry: {devices: {items: [{device_id: 'protected-1', model: 'USW Pro HD 24'}]}}}, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [rpsFixture.devices[0].ports[4]]}]}});
-  assert.match(missingName, /title="设备名称未观测；型号：USW Pro HD 24">USW Pro HD 24<\/td>/);
+  assert.match(missingName, /title="设备名称未观测；型号：USW Pro HD 24">设备名称未观测<\/td>/);
   const duplicateId = app.unifiRPSMarkup({...rpsUniFi, api: {telemetry: {devices: {items: [rpsDeviceItems[0], {...rpsDeviceItems[0], name: 'Duplicate ID'}]}}}, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [rpsFixture.devices[0].ports[4]]}]}});
   assert.match(duplicateId, /关联不唯一/);
   const duplicateNames = app.unifiRPSMarkup({...rpsUniFi,
@@ -548,8 +593,8 @@ async function run(){
   const modelFallbackCards = app.unifiSystemCards({...udwUniFi, api: {...apiFixture, telemetry: {...apiFixture.telemetry,
     identity: {model: 'UniFi Dream Machine PRO SE'}
   }}});
-  assert.match(modelFallbackCards, /title="设备名称未观测；显示型号回退：UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261201-2/);
+  assert.match(modelFallbackCards, /title="设备名称未观测">设备名称未观测<\/div>[\s\S]*<div class="card-subvalue" title="UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261201-3/);
   assert.match(systemCards, /<h2>内存<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>CPU 使用率<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>内存使用率<\/h2>/);
@@ -1138,7 +1183,7 @@ async function run(){
   assert.match(hardwareMarkup, /id="hardwareFilesystemsBody"/);
   assert.match(hardwareMarkup, /卷 \/ 文件系统/);
   assert.match(indexMarkup, /css\/app\.css\?v=20260828-1/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261201-2/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261201-3/);
   assert.match(hardwareMarkup, /id="hardwareDisksBody"/);
   assert.deepEqual(
     [...hardwareMarkup.matchAll(/<th>([^<]+)<\/th>/g)].map(match => match[1]),

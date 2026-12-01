@@ -1333,6 +1333,12 @@ function unifiDeviceIdentityLabel(value){
   return label;
 }
 
+function unifiActualDeviceName(value){
+  if(typeof value !== 'string') return null;
+  const name = value.trim();
+  return name || null;
+}
+
 function unifiSystemCards(unifi){
   const values = unifiSystemValues(unifi);
   const {system, cpu, memoryPercent, loadText, cpuText, memoryText} = values;
@@ -1345,11 +1351,10 @@ function unifiSystemCards(unifi){
   const clients = safeObject(telemetry.clients);
   const networks = safeObject(telemetry.networks);
   const deviceModel = unifiDeviceIdentityLabel(identity.model);
-  const observedDeviceName = textOrDash(identity.display_name || identity.name);
-  const deviceName = observedDeviceName === '-' ? deviceModel : observedDeviceName;
-  const deviceNameTitle = observedDeviceName === '-'
-    ? `设备名称未观测；显示型号回退：${deviceModel}`
-    : observedDeviceName;
+  const observedDeviceName = unifiActualDeviceName(identity.display_name)
+    || unifiActualDeviceName(identity.name);
+  const deviceName = observedDeviceName || '设备名称未观测';
+  const deviceNameTitle = observedDeviceName || '设备名称未观测';
   const deviceStatus = identity.status ? statusText(identity.status) : '-';
   const deviceVersion = textOrDash(identity.firmware);
   const appStatus = controller.state ? statusText(controller.state) : '-';
@@ -1647,10 +1652,10 @@ function unifiRPSAssociation(port, deviceItems){
   if(matches.length > 1) return {label: '关联不唯一', title: '设备清单中存在重复设备编号'};
   if(matches.length !== 1) return {label: '关联设备信息不可用', title: '精确设备编号未出现在当前设备清单中'};
   const device = matches[0];
-  const name = textOrDash(device.name);
+  const name = unifiActualDeviceName(device.name);
   const model = unifiDeviceIdentityLabel(device.model);
-  if(name !== '-') return {label: name, title: model === '-' ? '' : `型号：${model}`};
-  if(model !== '-') return {label: model, title: `设备名称未观测；型号：${model}`};
+  if(name) return {label: name, title: model === '-' ? '' : `型号：${model}`};
+  if(model !== '-') return {label: '设备名称未观测', title: `设备名称未观测；型号：${model}`};
   return {label: '设备名称未观测', title: '设备名称和产品型号均未观测'};
 }
 
@@ -1847,7 +1852,12 @@ function unifiPortTelemetryMarkup(unifi){
     if(!id) return;
     const current = descriptors.get(id) || {device_id: id};
     for(const field of ['name', 'model', 'model_id', 'model_profile_status', 'device_type', 'management_ip']){
-      if((current[field] === undefined || current[field] === null || current[field] === '') && item?.[field] !== undefined && item?.[field] !== null) current[field] = String(item[field]);
+      if(field === 'name'){
+        const name = unifiActualDeviceName(item?.name);
+        if(!unifiActualDeviceName(current.name) && name) current.name = name;
+      }else if((current[field] === undefined || current[field] === null || current[field] === '') && item?.[field] !== undefined && item?.[field] !== null){
+        current[field] = String(item[field]);
+      }
     }
     if(typeof item?.online === 'boolean' && typeof current.online !== 'boolean') current.online = item.online;
     if(item?.capabilities && !current.capabilities) current.capabilities = item.capabilities;
@@ -1867,8 +1877,9 @@ function unifiPortTelemetryMarkup(unifi){
   });
   if(!groups.size) groups.set('default', []);
   const deviceLabel = (key, descriptor) => {
-    let label = descriptor?.name || descriptor?.model || (key === 'default' ? identity.display_name || identity.model : key);
-    label = textOrDash(label);
+    let label = unifiActualDeviceName(descriptor?.name)
+      || (key === 'default' && (unifiActualDeviceName(identity.display_name) || unifiActualDeviceName(identity.name)))
+      || '设备名称未观测';
     if(descriptor?.online === false) label += ' (离线)';
     return label;
   };
