@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hardwarestatus.dev/schemas/global-tokens-v1.schema.json",
+  "title": "HardwareStatus global Tokens module snapshot",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "status", "collection", "account", "totals", "history_window_days", "daily", "model_usage", "client_usage", "error"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "status": {"enum": ["disabled", "available", "partial", "stale", "unavailable", "invalid_data"]},
+    "collection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["last_attempt_at", "last_success_at", "upstream_updated_at", "upstream_last_submission_at", "upstream_is_stale", "local_is_stale"],
+      "properties": {
+        "last_attempt_at": {"type": ["string", "null"], "format": "date-time"},
+        "last_success_at": {"type": ["string", "null"], "format": "date-time"},
+        "upstream_updated_at": {"type": ["string", "null"], "format": "date-time"},
+        "upstream_last_submission_at": {"type": ["string", "null"], "format": "date-time"},
+        "upstream_is_stale": {"type": ["boolean", "null"]},
+        "local_is_stale": {"type": "boolean"}
+      }
+    },
+    "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["username", "visibility", "rank"],
+      "properties": {
+        "username": {"type": "string", "minLength": 1, "maxLength": 64},
+        "visibility": {"enum": ["public", "private", "unknown"]},
+        "rank": {"type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991}
+      }
+    },
+    "totals": {"$ref": "#/$defs/usage"},
+    "history_window_days": {"enum": [7, 30, 90]},
+    "date_semantics": {"const": "upstream_calendar_date_timezone_unconfirmed"},
+    "daily": {
+      "type": "array",
+      "maxItems": 90,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["date", "usage", "messages"],
+        "properties": {
+          "date": {"type": "string", "format": "date"},
+          "usage": {"$ref": "#/$defs/daily_usage"},
+          "messages": {"$ref": "#/$defs/nonnegative_integer"}
+        }
+      }
+    },
+    "model_usage": {"type": "array", "maxItems": 256, "items": {"$ref": "#/$defs/breakdown"}},
+    "client_usage": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/breakdown"}},
+    "error": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code"],
+          "properties": {
+            "code": {"enum": ["authentication_failed", "user_not_found", "rate_limited", "upstream_unavailable", "tls_failure", "invalid_response", "response_too_large", "configuration_invalid"]}
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "nonnegative_integer": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "nonnegative_number": {"type": "number", "minimum": 0, "maximum": 1000000000},
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total_tokens", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "estimated_cost", "submissions", "active_days", "sessions"],
+      "properties": {
+        "total_tokens": {"$ref": "#/$defs/nonnegative_integer"},
+        "input_tokens": {"$ref": "#/$defs/nonnegative_integer"},
+        "output_tokens": {"$ref": "#/$defs/nonnegative_integer"},
+        "cache_read_tokens": {"$ref": "#/$defs/nonnegative_integer"},
+        "cache_write_tokens": {"$ref": "#/$defs/nonnegative_integer"},
+        "reasoning_tokens": {"$ref": "#/$defs/nonnegative_integer"},
+        "estimated_cost": {"$ref": "#/$defs/nonnegative_number"},
+        "submissions": {"$ref": "#/$defs/nonnegative_integer"},
+        "active_days": {"$ref": "#/$defs/nonnegative_integer"},
+        "sessions": {"$ref": "#/$defs/nonnegative_integer"}
+      }
+    },
+    "daily_usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total_tokens", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "estimated_cost"],
+      "properties": {
+        "total_tokens": {"$ref": "#/$defs/nonnegative_integer"},
+        "input_tokens": {"$ref": "#/$defs/nonnegative_integer"},
+        "output_tokens": {"$ref": "#/$defs/nonnegative_integer"},
+        "cache_read_tokens": {"$ref": "#/$defs/nonnegative_integer"},
+        "cache_write_tokens": {"$ref": "#/$defs/nonnegative_integer"},
+        "reasoning_tokens": {"$ref": "#/$defs/nonnegative_integer"},
+        "estimated_cost": {"$ref": "#/$defs/nonnegative_number"}
+      }
+    },
+    "breakdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "tokens", "estimated_cost", "percentage"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 128},
+        "tokens": {"$ref": "#/$defs/nonnegative_integer"},
+        "estimated_cost": {"$ref": "#/$defs/nonnegative_number"},
+        "percentage": {"type": "number", "minimum": 0, "maximum": 100}
+      }
+    }
+  }
+}
