@@ -4,21 +4,22 @@
   "title": "HardwareStatus global Tokens module snapshot",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "status", "collection", "account", "totals", "history_window_days", "daily", "model_usage", "client_usage", "error"],
+  "required": ["schema_version", "status", "collection", "account", "totals", "history_window_days", "date_semantics", "upstream_ranges", "daily", "model_usage", "client_usage", "error"],
   "properties": {
     "schema_version": {"const": 1},
     "status": {"enum": ["disabled", "available", "partial", "stale", "unavailable", "invalid_data"]},
     "collection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["last_attempt_at", "last_success_at", "upstream_updated_at", "upstream_last_submission_at", "upstream_is_stale", "local_is_stale"],
+      "required": ["last_attempt_at", "last_success_at", "upstream_updated_at", "upstream_last_submission_at", "upstream_is_stale", "local_is_stale", "retry_not_before_at"],
       "properties": {
         "last_attempt_at": {"type": ["string", "null"], "format": "date-time"},
         "last_success_at": {"type": ["string", "null"], "format": "date-time"},
         "upstream_updated_at": {"type": ["string", "null"], "format": "date-time"},
         "upstream_last_submission_at": {"type": ["string", "null"], "format": "date-time"},
         "upstream_is_stale": {"type": ["boolean", "null"]},
-        "local_is_stale": {"type": "boolean"}
+        "local_is_stale": {"type": "boolean"},
+        "retry_not_before_at": {"type": ["string", "null"], "format": "date-time"}
       }
     },
     "account": {
@@ -33,7 +34,16 @@
     },
     "totals": {"$ref": "#/$defs/usage"},
     "history_window_days": {"enum": [7, 30, 90]},
-    "date_semantics": {"const": "upstream_calendar_date_timezone_unconfirmed"},
+    "date_semantics": {"const": "upstream_ranges_preserved_without_timezone_reinterpretation"},
+    "upstream_ranges": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["date_range", "chart_range"],
+      "properties": {
+        "date_range": {"$ref": "#/$defs/upstream_range"},
+        "chart_range": {"$ref": "#/$defs/upstream_range"}
+      }
+    },
     "daily": {
       "type": "array",
       "maxItems": 90,
@@ -65,6 +75,15 @@
     }
   },
   "$defs": {
+    "upstream_range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {
+        "start": {"type": "string", "minLength": 1, "maxLength": 64},
+        "end": {"type": "string", "minLength": 1, "maxLength": 64}
+      }
+    },
     "nonnegative_integer": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
     "nonnegative_number": {"type": "number", "minimum": 0, "maximum": 1000000000},
     "usage": {

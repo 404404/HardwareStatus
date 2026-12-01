@@ -14,15 +14,10 @@
       "pattern": "^https://tokens\\.ci/api/users/[A-Za-z0-9_.-]+$",
       "description": "Optional explicit form of the fixed upstream endpoint. Runtime must verify that its path username equals username and reject redirects to another origin."
     },
-    "auth_mode": {"type": "string", "enum": ["public", "read_token"], "default": "public"},
-    "read_token_file": {
-      "type": "string",
-      "const": "/run/secrets/hardwarestatus-tokens-read-token",
-      "description": "Fixed read-only upstream secret mount; never returned or persisted. Required by application validation only when enabled=true and auth_mode=read_token."
-    },
-    "collection_interval_seconds": {"type": "integer", "minimum": 300, "maximum": 86400, "default": 1800},
-    "timeout_seconds": {"type": "integer", "minimum": 2, "maximum": 15, "default": 8},
-    "stale_threshold_seconds": {"type": "integer", "minimum": 300, "maximum": 604800, "default": 7200},
+    "auth_mode": {"type": "string", "enum": ["public"], "default": "public", "description": "3.1 first release supports public profiles only. Private Read Token mode is a future design reservation and is not accepted by this schema/runtime. Do not read Tokens CLI credentials."},
+    "collection_interval_seconds": {"type": "integer", "minimum": 300, "maximum": 86400, "default": 600},
+    "timeout_seconds": {"type": "integer", "minimum": 2, "maximum": 15, "default": 15},
+    "stale_threshold_seconds": {"type": "integer", "minimum": 300, "maximum": 604800, "default": 1800},
     "history_window_days": {"type": "integer", "enum": [7, 30, 90], "default": 30},
     "display_options": {
       "type": "object",
@@ -40,16 +35,6 @@
     {
       "if": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]},
       "then": {"required": ["username"]}
-    },
-    {
-      "if": {
-        "properties": {
-          "enabled": {"const": true},
-          "auth_mode": {"const": "read_token"}
-        },
-        "required": ["enabled", "auth_mode"]
-      },
-      "then": {"required": ["read_token_file"]}
     }
   ]
 }
