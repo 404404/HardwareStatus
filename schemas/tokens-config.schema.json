@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://hardwarestatus.dev/schemas/tokens-config.schema.json",
+  "$id": "https://schemas.example.invalid/hardwarestatus/tokens-config.schema.json",
   "title": "HardwareStatus Tokens.ci module configuration",
   "description": "Design-only independent Server configuration. The upstream origin is fixed in code; this file cannot supply an arbitrary URL, proxy, credential, or redirect target.",
   "type": "object",

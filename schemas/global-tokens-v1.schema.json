@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://hardwarestatus.dev/schemas/global-tokens-v1.schema.json",
+  "$id": "https://schemas.example.invalid/hardwarestatus/global-tokens-v1.schema.json",
   "title": "HardwareStatus global Tokens collector state and last-good snapshot",
   "description": "Persisted server-global state. Collector status describes the latest lifecycle; last_good_snapshot is the last accepted upstream observation and is not overwritten by a failed attempt. A disabled module may retain an account-bound snapshot internally, but must not expose it. Null metrics mean not observed, never zero.",
   "type": "object",
