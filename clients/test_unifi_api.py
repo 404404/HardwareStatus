@@ -630,6 +630,33 @@ class UniFiAPITests(unittest.TestCase):
         self.assertNotIn("display_name", identity)
         self.assertEqual(identity["model"], "UniFi Dream Machine PRO SE")
 
+    def test_controller_wide_model_never_falls_back_without_verified_target_model(self):
+        info = {"model": "UCG Max", "firmwareVersion": "11.0.104"}
+        inventory = [{
+            "id": "selected-gateway", "name": "Renamed Gateway",
+            "model": "UCG Max", "type": "gateway",
+        }]
+        cases = {
+            "target_missing": None,
+            "target_model_missing": {"id": "selected-gateway"},
+            "target_model_null": {"id": "selected-gateway", "model": None},
+        }
+        for label, target in cases.items():
+            with self.subTest(label=label):
+                identity = _identity(info, inventory, target)
+                self.assertNotIn("model", identity or {})
+                if target is not None:
+                    self.assertEqual((identity or {}).get("firmware"), "11.0.104")
+                    self.assertEqual((identity or {}).get("display_name"), "Renamed Gateway")
+
+    def test_verified_target_model_is_retained_without_controller_fallback(self):
+        identity = _identity(
+            {"model": "UDW", "firmwareVersion": "11.0.104"},
+            [],
+            {"id": "selected-gateway", "model": "UniFi Dream Machine PRO SE"},
+        )
+        self.assertEqual(identity["model"], "UniFi Dream Machine PRO SE")
+
     def test_device_descriptor_does_not_copy_model_into_observed_name(self):
         descriptor = _device_descriptor({"id": "device-without-name", "model": "UniFi Dream Machine PRO SE"})
         self.assertNotIn("name", descriptor)

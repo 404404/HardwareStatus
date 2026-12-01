@@ -1694,7 +1694,9 @@ function unifiRPSMarkup(unifi){
     const portRows = (Array.isArray(device.ports) ? device.ports : []).slice(0, 6).map(port => {
       const matched = port.relationship_status === 'matched';
       const association = unifiRPSAssociation(port, inventoryItems);
-      const protectedId = matched ? textOrDash(port.protected_device_id) : '—';
+      const protectedId = matched && port.connection_state !== 'disconnected'
+        ? textOrDash(port.protected_device_id)
+        : '—';
       const measured = port.power_quality === 'measured_output_sum' ? unifiRPSPowerText(port.measured_power_w) : '—';
       return `<tr><td class="strong-cell">${escapeHtml(String(port.index ?? '—'))}</td><td>${unifiRPSStateMarkup(port.connection_state)}</td><td>${unifiRPSBooleanMarkup(port.power_active)}</td><td>${unifiRPSBooleanMarkup(port.power_delivering)}</td><td${association.title ? ` title="${escapeHtml(association.title)}"` : ''}>${escapeHtml(association.label)}</td><td class="mono">${escapeHtml(protectedId)}</td><td>${escapeHtml(unifiRPSPowerText(safeObject(port.output_12v).power_w))}</td><td>${escapeHtml(unifiRPSPowerText(safeObject(port.output_54v).power_w))}</td><td>${escapeHtml(measured)}</td></tr>`;
     }).join('') || '<tr><td colspan="9" class="table-empty">当前未取得输出口状态。</td></tr>';

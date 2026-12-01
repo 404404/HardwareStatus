@@ -10,7 +10,8 @@ sys.path.insert(0, str(ROOT))
 from unifi_collector import UniFiDomainCollector, _runtime_model_from_api, not_collected_unifi, not_configured_unifi
 from unifi_model_catalog import MODEL_DIRECTORY, load_catalog
 from unifi_normalizer import _parse_cpu, normalize
-from unifi_profile_loader import load_profile
+from unifi_profile_loader import adapter_for_model, load_profile
+from unifi_api import _identity
 
 
 def fixture(name):
@@ -71,6 +72,16 @@ class UniFiContractTests(unittest.TestCase):
                 self.assertNotIn("power", pending)
                 self.assertNotIn("poe", pending)
         self.assertEqual(_runtime_model_from_api({"telemetry": {"identity": {"model": "UCG Max"}}})["canonical_sku"], "UCG-Max")
+
+    def test_unresolved_target_with_controller_model_never_selects_catalog_or_adapter(self):
+        controller_info = {"model": "UCG Max", "firmwareVersion": "11.0.104"}
+        for target in (None, {"id": "selected-gateway"}, {"id": "selected-gateway", "model": None}):
+            with self.subTest(target=target):
+                identity = _identity(controller_info, [], target)
+                api = {"telemetry": {"identity": identity}}
+                model = _runtime_model_from_api(api)
+                self.assertIsNone(model)
+                self.assertIsNone(adapter_for_model(model))
 
     def test_verified_udm_se_identity_enables_fixed_ssd1_filesystem_collection(self):
         class _APIConfig:

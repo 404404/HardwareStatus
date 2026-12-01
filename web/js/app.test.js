@@ -424,7 +424,9 @@ async function run(){
   const disconnectedMarkup = app.unifiRPSMarkup({...rpsUniFi, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [disconnectedPort]}]}});
   const disconnectedRow = disconnectedMarkup.match(/<tr><td class="strong-cell">1<\/td>[^]*?<\/tr>/)?.[0] || '';
   assert.match(disconnectedRow, /<td title="设备未连接">设备未连接<\/td>/);
+  assert.match(disconnectedRow, /<td class="mono">—<\/td>/);
   assert.doesNotMatch(disconnectedRow, /未观测到精确关联/);
+  assert.equal(disconnectedPort.protected_device_id, 'protected-1', 'display masking must not mutate raw telemetry');
   const connectedUnmatched = app.unifiRPSMarkup({...rpsUniFi, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [{...rpsFixture.devices[0].ports[4], relationship_status: 'not_observed', connection_state: 'connected_standby'}]}]}});
   assert.match(connectedUnmatched, /未观测到精确关联/);
   const ambiguousRps = app.unifiRPSMarkup({...rpsUniFi, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [{...rpsFixture.devices[0].ports[4], relationship_status: 'ambiguous'}]}]}});
@@ -547,7 +549,7 @@ async function run(){
     identity: {model: 'UniFi Dream Machine PRO SE'}
   }}});
   assert.match(modelFallbackCards, /title="设备名称未观测；显示型号回退：UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261201-1/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261201-2/);
   assert.match(systemCards, /<h2>内存<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>CPU 使用率<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>内存使用率<\/h2>/);
@@ -1136,7 +1138,7 @@ async function run(){
   assert.match(hardwareMarkup, /id="hardwareFilesystemsBody"/);
   assert.match(hardwareMarkup, /卷 \/ 文件系统/);
   assert.match(indexMarkup, /css\/app\.css\?v=20260828-1/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261201-1/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261201-2/);
   assert.match(hardwareMarkup, /id="hardwareDisksBody"/);
   assert.deepEqual(
     [...hardwareMarkup.matchAll(/<th>([^<]+)<\/th>/g)].map(match => match[1]),

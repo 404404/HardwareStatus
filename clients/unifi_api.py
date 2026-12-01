@@ -502,7 +502,9 @@ def _identity(info, devices, target=None):
     }
     for output, (owner, keys) in aliases.items():
         value = _text(_first(owner, *keys))
-        if value is None:
+        # Controller-wide info may describe the controller itself, not the
+        # already-qualified gateway. It must never establish Catalog identity.
+        if value is None and output != "model":
             value = _text(_first(source, *keys))
         if value:
             result[output] = value
