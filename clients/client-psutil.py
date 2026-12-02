@@ -35,6 +35,16 @@ from multi_device_contracts import ClientContractError, UniFiConfig, UniFiAPICon
 from unifi_collector import UniFiDomainCollector
 from lucky_collector import LuckyCollector
 from easytier_collector import EasyTierCollector
+from runtime_sampling import (
+    DiskIOSampler,
+    add_disk_io_metrics,
+    add_optional_metrics,
+    count_socket_records,
+    read_linux_diskstats_snapshot,
+    read_linux_process_counts,
+    read_psutil_diskstats_snapshot,
+    run_disk_io_sampler,
+)
 
 def _env_str(name, default):
     value = os.getenv(name)
@@ -160,38 +170,35 @@ def liuliang():
     return NET_IN, NET_OUT
 
 def tupd():
-    '''
-    tcp, udp, process, thread count: for view ddcc attack , then send warning
-    :return:
-    '''
-    try:
-        if sys.platform.startswith("linux") is True:
-            t = int(os.popen('ss -t|wc -l').read()[:-1])-1
-            u = int(os.popen('ss -u|wc -l').read()[:-1])-1
-            p = int(os.popen('ps -ef|wc -l').read()[:-1])-2
-            d = int(os.popen('ps -eLf|wc -l').read()[:-1])-2
-        elif sys.platform.startswith("darwin") is True:
-            t = int(os.popen('lsof -nP -iTCP  | wc -l').read()[:-1]) - 1
-            u = int(os.popen('lsof -nP -iUDP  | wc -l').read()[:-1]) - 1
-            p = len(psutil.pids())
-            d = 0
-            for k in psutil.pids():
-                try:
-                    d += psutil.Process(k).num_threads()
-                except:
-                    pass
-
-        elif sys.platform.startswith("win") is True:
-            t = int(os.popen('netstat -an|find "TCP" /c').read()[:-1])-1
-            u = int(os.popen('netstat -an|find "UDP" /c').read()[:-1])-1
-            p = len(psutil.pids())
-            # if you find cpu is high, please set d=0
-            d = sum([psutil.Process(k).num_threads() for k in psutil.pids()])
-        else:
-            t,u,p,d = 0,0,0,0
-        return t,u,p,d
-    except:
-        return 0,0,0,0
+    """Return socket, process and task counts without per-PID data access."""
+    if sys.platform.startswith("linux"):
+        tcp = count_socket_records(["ss", "-tH"])
+        udp = count_socket_records(["ss", "-uH"])
+        process_count, thread_count = read_linux_process_counts()
+        return tcp, udp, process_count, thread_count
+    if sys.platform.startswith("darwin"):
+        try:
+            tcp = max(0, int(os.popen("lsof -nP -iTCP | wc -l").read().strip()) - 1)
+            udp = max(0, int(os.popen("lsof -nP -iUDP | wc -l").read().strip()) - 1)
+        except (OSError, ValueError):
+            tcp, udp = None, None
+        try:
+            process_count = len(psutil.pids())
+        except psutil.Error:
+            process_count = None
+        return tcp, udp, process_count, None
+    if sys.platform.startswith("win"):
+        try:
+            tcp = max(0, int(os.popen('netstat -an|find "TCP" /c').read().strip()))
+            udp = max(0, int(os.popen('netstat -an|find "UDP" /c').read().strip()))
+        except (OSError, ValueError):
+            tcp, udp = None, None
+        try:
+            process_count = len(psutil.pids())
+        except psutil.Error:
+            process_count = None
+        return tcp, udp, process_count, None
+    return None, None, None, None
 
 def get_network(ip_version):
     if(ip_version == 4):
@@ -213,8 +220,8 @@ netSpeed = {
     'avgtx': 0
 }
 diskIO = {
-    'read': 0,
-    'write': 0
+    'read': None,
+    'write': None
 }
 monitorServer = {}
 monitorServerLock = threading.RLock()
@@ -241,60 +248,12 @@ def _net_speed():
         time.sleep(INTERVAL)
 
 def _disk_io():
-    """
-    the code is by: https://github.com/giampaolo/psutil/blob/master/scripts/iotop.py
-    good luck for opensource! modify: cpp.la
-    Calculate IO usage by comparing IO statics before and
-        after the interval.
-        Return a tuple including all currently running processes
-        sorted by IO activity and total disks I/O activity.
-    磁盘IO：因为IOPS原因，SSD和HDD、包括RAID卡，ZFS等。IO对性能的影响还需要结合自身服务器情况来判断。
-    比如我这里是机械硬盘，大量做随机小文件读写，那么很低的读写也就能造成硬盘长时间的等待。
-    如果这里做连续性IO，那么普通机械硬盘写入到100Mb/s，那么也能造成硬盘长时间的等待。
-    磁盘读写有误差：4k，8k ，https://stackoverflow.com/questions/34413926/psutil-vs-dd-monitoring-disk-i-o
-    macos/win，暂不处理。
-    """
-    if "darwin" in sys.platform or "win" in sys.platform:
-        diskIO["read"] = 0
-        diskIO["write"] = 0
+    """Sample aggregate block-device byte deltas, never per-process I/O."""
+    if sys.platform.startswith("linux"):
+        sampler = DiskIOSampler(read_linux_diskstats_snapshot)
     else:
-        while True:
-            # first get a list of all processes and disk io counters
-            procs = [p for p in psutil.process_iter()]
-            for p in procs[:]:
-                try:
-                    p._before = p.io_counters()
-                except psutil.Error:
-                    procs.remove(p)
-                    continue
-            disks_before = psutil.disk_io_counters()
-
-            # sleep some time, only when INTERVAL==1 , io read/write per_sec.
-            # when INTERVAL > 1, io read/write per_INTERVAL
-            time.sleep(INTERVAL)
-
-            # then retrieve the same info again
-            for p in procs[:]:
-                with p.oneshot():
-                    try:
-                        p._after = p.io_counters()
-                        p._cmdline = ' '.join(p.cmdline())
-                        if not p._cmdline:
-                            p._cmdline = p.name()
-                        p._username = p.username()
-                    except (psutil.NoSuchProcess, psutil.ZombieProcess):
-                        procs.remove(p)
-            disks_after = psutil.disk_io_counters()
-
-            # finally calculate results by comparing data before and
-            # after the interval
-            for p in procs:
-                p._read_per_sec = p._after.read_bytes - p._before.read_bytes
-                p._write_per_sec = p._after.write_bytes - p._before.write_bytes
-                p._total = p._read_per_sec + p._write_per_sec
-
-            diskIO["read"] = disks_after.read_bytes - disks_before.read_bytes
-            diskIO["write"] = disks_after.write_bytes - disks_before.write_bytes
+        sampler = DiskIOSampler(lambda: read_psutil_diskstats_snapshot(psutil))
+    run_disk_io_sampler(sampler, diskIO, INTERVAL)
 
 def get_realtime_data():
     """Start local throughput and disk-I/O sampling threads."""
@@ -434,11 +393,12 @@ def _device_v2_stats_collector(extension_collector):
             'network_tx': netSpeed.get("nettx"),
             'network_in': net_in,
             'network_out': net_out,
-            'io_read': diskIO.get("read"),
-            'io_write': diskIO.get("write"),
             'os': extension_collector.host_os,
         }
-        stats['tcp'], stats['udp'], stats['process'], stats['thread'] = tupd()
+        add_disk_io_metrics(stats, diskIO)
+        add_optional_metrics(
+            stats, zip(("tcp", "udp", "process", "thread"), tupd())
+        )
         with monitorServerLock:
             monitor_snapshot = list(monitorServer.items())
         items = []
@@ -534,7 +494,7 @@ def _device_v2_extension_collector(config, arguments):
                 unifi_collector = None
             else:
                 unifi_collector = UniFiDomainCollector(UniFiConfig(
-                    profile_id=unifi_values["profile"],
+                    profile_hint=unifi_values["profile"],
                     host=unifi_values["host"],
                     port=ssh.get("port", unifi_values["port"]),
                     username=ssh.get("username") or "root",
@@ -578,8 +538,9 @@ def _device_v2_extension_collector(config, arguments):
 if __name__ == '__main__':
     try:
         client_selection = load_client_selection(sys.argv[1:])
-    except ClientContractError:
-        print("Client configuration error: invalid_device_v2_configuration", file=sys.stderr)
+    except ClientContractError as exc:
+        code = exc.code if exc.code == "invalid_unifi_profile" else "invalid_device_v2_configuration"
+        print("Client configuration error: " + code, file=sys.stderr)
         sys.exit(2)
     if client_selection.mode is ClientMode.DEVICE_V2:
         try:
@@ -587,8 +548,9 @@ if __name__ == '__main__':
                 client_selection.device_v2,
                 _device_v2_extension_collector(client_selection.device_v2, sys.argv[1:]),
             )
-        except ClientContractError:
-            print("Client configuration error: invalid_device_v2_configuration", file=sys.stderr)
+        except ClientContractError as exc:
+            code = exc.code if exc.code == "invalid_unifi_profile" else "invalid_device_v2_configuration"
+            print("Client configuration error: " + code, file=sys.stderr)
             sys.exit(2)
         sys.exit(0)
 
@@ -687,9 +649,10 @@ if __name__ == '__main__':
                 array['network_tx'] = netSpeed.get("nettx")
                 array['network_in'] = NET_IN
                 array['network_out'] = NET_OUT
-                array['tcp'], array['udp'], array['process'], array['thread'] = tupd()
-                array['io_read'] = diskIO.get("read")
-                array['io_write'] = diskIO.get("write")
+                add_optional_metrics(
+                    array, zip(("tcp", "udp", "process", "thread"), tupd())
+                )
+                add_disk_io_metrics(array, diskIO)
                 array['os'] = extension_collector.host_os
                 items = []
                 for _n, st in monitorServer.items():

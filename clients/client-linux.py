@@ -36,6 +36,15 @@ from unifi_collector import UniFiDomainCollector
 from lucky_collector import LuckyCollector
 from easytier_collector import EasyTierCollector
 from multi_device_contracts import UniFiConfig, UniFiAPIConfig
+from runtime_sampling import (
+    DiskIOSampler,
+    add_disk_io_metrics,
+    add_optional_metrics,
+    count_socket_records,
+    read_linux_diskstats_snapshot,
+    read_linux_process_counts,
+    run_disk_io_sampler,
+)
 
 def _env_str(name, default):
     value = os.getenv(name)
@@ -226,19 +235,11 @@ def liuliang():
     return NET_IN, NET_OUT
 
 def tupd():
-    '''
-    tcp, udp, process, thread count: for view ddcc attack , then send warning
-    :return:
-    '''
-    s = subprocess.check_output("ss -t|wc -l", shell=True)
-    t = int(s[:-1])-1
-    s = subprocess.check_output("ss -u|wc -l", shell=True)
-    u = int(s[:-1])-1
-    s = subprocess.check_output("ps -ef|wc -l", shell=True)
-    p = int(s[:-1])-2
-    s = subprocess.check_output("ps -eLf|wc -l", shell=True)
-    d = int(s[:-1])-2
-    return t,u,p,d
+    """Return socket/PID/task counts without inspecting individual PIDs."""
+    tcp = count_socket_records(["ss", "-tH"])
+    udp = count_socket_records(["ss", "-uH"])
+    process_count, thread_count = read_linux_process_counts()
+    return tcp, udp, process_count, thread_count
 
 def get_network(ip_version):
     if(ip_version == 4):
@@ -260,8 +261,8 @@ netSpeed = {
     'avgtx': 0
 }
 diskIO = {
-    'read': 0,
-    'write': 0
+    'read': None,
+    'write': None
 }
 monitorServer = {}
 monitorServerLock = threading.RLock()
@@ -292,65 +293,9 @@ def _net_speed():
         time.sleep(INTERVAL)
 
 def _disk_io():
-    '''
-    good luck for opensource! by: cpp.la
-    磁盘IO：因为IOPS原因，SSD和HDD、包括RAID卡，ZFS等阵列技术。IO对性能的影响还需要结合自身服务器情况来判断。
-    比如我这里是机械硬盘，大量做随机小文件读写，那么很低的读写也就能造成硬盘长时间的等待。
-    如果这里做连续性IO，那么普通机械硬盘写入到100Mb/s，那么也能造成硬盘长时间的等待。
-    磁盘读写有误差：4k，8k ，https://stackoverflow.com/questions/34413926/psutil-vs-dd-monitoring-disk-i-o
-    :return:
-    '''
-    while True:
-        # pre pid snapshot
-        snapshot_first = {}
-        # next pid snapshot
-        snapshot_second = {}
-        # read count snapshot
-        snapshot_read = 0
-        # write count snapshot
-        snapshot_write = 0
-        # process snapshot
-        pid_snapshot = [str(i) for i in os.listdir("/proc") if i.isdigit() is True]
-        for pid in pid_snapshot:
-            try:
-                with open("/proc/{}/io".format(pid)) as f:
-                    pid_io = {}
-                    for line in f.readlines():
-                        if "read_bytes" in line:
-                            pid_io["read"] = int(line.split("read_bytes:")[-1].strip())
-                        elif "write_bytes" in line and "cancelled_write_bytes" not in line:
-                            pid_io["write"] = int(line.split("write_bytes:")[-1].strip())
-                    pid_io["name"] = open("/proc/{}/comm".format(pid), "r").read().strip()
-                    snapshot_first[pid] = pid_io
-            except:
-                if pid in snapshot_first:
-                    snapshot_first.pop(pid)
-
-        time.sleep(INTERVAL)
-
-        for pid in pid_snapshot:
-            try:
-                with open("/proc/{}/io".format(pid)) as f:
-                    pid_io = {}
-                    for line in f.readlines():
-                        if "read_bytes" in line:
-                            pid_io["read"] = int(line.split("read_bytes:")[-1].strip())
-                        elif "write_bytes" in line and "cancelled_write_bytes" not in line:
-                            pid_io["write"] = int(line.split("write_bytes:")[-1].strip())
-                    pid_io["name"] = open("/proc/{}/comm".format(pid), "r").read().strip()
-                    snapshot_second[pid] = pid_io
-            except:
-                if pid in snapshot_first:
-                    snapshot_first.pop(pid)
-                if pid in snapshot_second:
-                    snapshot_second.pop(pid)
-
-        for k, v in snapshot_first.items():
-            if snapshot_first[k]["name"] == snapshot_second[k]["name"] and snapshot_first[k]["name"] != "bash":
-                snapshot_read += (snapshot_second[k]["read"] - snapshot_first[k]["read"])
-                snapshot_write += (snapshot_second[k]["write"] - snapshot_first[k]["write"])
-        diskIO["read"] = snapshot_read
-        diskIO["write"] = snapshot_write
+    """Sample aggregate Linux block-device byte deltas without PID file reads."""
+    sampler = DiskIOSampler(read_linux_diskstats_snapshot)
+    run_disk_io_sampler(sampler, diskIO, INTERVAL)
 
 def get_realtime_data():
     """Start local throughput and disk-I/O sampling threads."""
@@ -483,11 +428,12 @@ def _device_v2_stats_collector(extension_collector):
             'network_tx': netSpeed.get("nettx"),
             'network_in': net_in,
             'network_out': net_out,
-            'io_read': diskIO.get("read"),
-            'io_write': diskIO.get("write"),
             'os': extension_collector.host_os,
         }
-        stats['tcp'], stats['udp'], stats['process'], stats['thread'] = tupd()
+        add_disk_io_metrics(stats, diskIO)
+        add_optional_metrics(
+            stats, zip(("tcp", "udp", "process", "thread"), tupd())
+        )
         with monitorServerLock:
             monitor_snapshot = list(monitorServer.items())
         items = []
@@ -585,7 +531,7 @@ def _device_v2_extension_collector(config, arguments):
                     site_id=api_values.get("site_id"),
                 )
             unifi_collector = UniFiDomainCollector(UniFiConfig(
-                profile_id=unifi_values["profile"],
+                profile_hint=unifi_values["profile"],
                 host=unifi_values["host"],
                 port=ssh.get("port", unifi_values["port"]),
                 username=ssh.get("username") or "root",
@@ -620,8 +566,9 @@ def _device_v2_extension_collector(config, arguments):
 if __name__ == '__main__':
     try:
         client_selection = load_client_selection(sys.argv[1:])
-    except ClientContractError:
-        print("Client configuration error: invalid_device_v2_configuration", file=sys.stderr)
+    except ClientContractError as exc:
+        code = exc.code if exc.code == "invalid_unifi_profile" else "invalid_device_v2_configuration"
+        print("Client configuration error: " + code, file=sys.stderr)
         sys.exit(2)
     if client_selection.mode is ClientMode.DEVICE_V2:
         try:
@@ -629,8 +576,9 @@ if __name__ == '__main__':
                 client_selection.device_v2,
                 _device_v2_extension_collector(client_selection.device_v2, sys.argv[1:]),
             )
-        except ClientContractError:
-            print("Client configuration error: invalid_device_v2_configuration", file=sys.stderr)
+        except ClientContractError as exc:
+            code = exc.code if exc.code == "invalid_unifi_profile" else "invalid_device_v2_configuration"
+            print("Client configuration error: " + code, file=sys.stderr)
             sys.exit(2)
         sys.exit(0)
 
@@ -729,9 +677,10 @@ if __name__ == '__main__':
                 array['network_tx'] = netSpeed.get("nettx")
                 array['network_in'] = NET_IN
                 array['network_out'] = NET_OUT
-                array['tcp'], array['udp'], array['process'], array['thread'] = tupd()
-                array['io_read'] = diskIO.get("read")
-                array['io_write'] = diskIO.get("write")
+                add_optional_metrics(
+                    array, zip(("tcp", "udp", "process", "thread"), tupd())
+                )
+                add_disk_io_metrics(array, diskIO)
                 array['os'] = extension_collector.host_os
                 items = []
                 for _n, st in monitorServer.items():

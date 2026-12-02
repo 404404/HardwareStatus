@@ -198,7 +198,6 @@
           "type": "object",
           "required": [
             "enabled",
-            "profile",
             "host",
             "port",
             "username",
@@ -212,10 +211,12 @@
               "const": true
             },
             "profile": {
-              "enum": [
-                "udw",
-                "ucg-max"
-              ]
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+              "default": "auto",
+              "description": "Optional configured hint only; omitted means auto and this never establishes hardware identity."
             },
             "host": {
               "type": "string",

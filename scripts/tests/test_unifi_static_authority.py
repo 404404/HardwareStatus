@@ -11,7 +11,7 @@ import check_unifi_static_authority as guard
 class UniFiStaticAuthorityGuardTests(unittest.TestCase):
     def test_current_tree_has_no_local_static_model_truth(self):
         self.assertEqual(guard.findings(), [])
-        self.assertEqual(guard.collector_configuration_occurrences(), 16)
+        self.assertEqual(guard.collector_configuration_occurrences(), 7)
 
     def test_profile_static_keys_are_explicitly_forbidden(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -19,7 +19,10 @@ from typing import Any, Mapping
 
 
 SCHEMA_VERSION = 1
-CANONICAL_DEVICE_TOKEN_PATH = "/run/secrets/hermesstatus-device-token"
+CANONICAL_DEVICE_TOKEN_PATH = "/run/secrets/hardwarestatus-device-token"
+LEGACY_DEVICE_TOKEN_PATH = "/run/secrets/hermesstatus-device-token"
+CANONICAL_PRIVATE_RUNTIME_DIR = "/run/hardwarestatus"
+LEGACY_PRIVATE_RUNTIME_DIR = "/run/hermesstatus"
 MAX_CONFIG_BYTES = 128 << 10
 MAX_SECRET_BYTES = 4096
 ALLOWED_PLATFORMS = {"linux", "synology", "macos", "windows"}
@@ -38,10 +41,10 @@ _USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 _FINGERPRINT_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
-def _error(message: str):
+def _error(message: str, *, code: str | None = None):
     from multi_device_contracts import ClientContractError
 
-    raise ClientContractError(message)
+    raise ClientContractError(message, code=code)
 
 
 def _obj(value: Any, field: str) -> dict[str, Any]:
@@ -246,10 +249,13 @@ def _validate_unifi(value: Any) -> tuple[dict[str, Any], bool]:
         if set(value) != {"enabled"}:
             _error("disabled collectors.unifi must not contain target fields")
         return {"enabled": False}, False
-    _fields(value, {"enabled", "profile", "host", "port", "interval_seconds", "ssh", "api"}, set(), "collectors.unifi")
-    profile = _string(value["profile"], "collectors.unifi.profile", 32)
-    if profile not in {"udw", "ucg-max"}:
-        _error("collectors.unifi.profile is invalid")
+    _fields(value, {"enabled", "host", "port", "interval_seconds", "ssh", "api"}, {"profile"}, "collectors.unifi")
+    profile = value.get("profile", "auto")
+    from multi_device_contracts import MAX_UNIFI_PROFILE_HINT_LENGTH, UNIFI_PROFILE_HINT_RE
+    if (not isinstance(profile, str) or not profile
+            or len(profile) > MAX_UNIFI_PROFILE_HINT_LENGTH
+            or not UNIFI_PROFILE_HINT_RE.fullmatch(profile)):
+        _error("collectors.unifi.profile is invalid", code="invalid_unifi_profile")
     host = _string(value["host"], "collectors.unifi.host", 253)
     from multi_device_contracts import _safe_network_host
     if not _safe_network_host(host.lower()):
@@ -347,7 +353,7 @@ def parse_unified_document(document: Mapping[str, Any]) -> dict[str, Any]:
     values.update({
         "device_id": device_id, "device_name": display_name,
         "device_fqdn": device.get("fqdn"),
-        "token_file": CANONICAL_DEVICE_TOKEN_PATH,
+        "token_file": default_device_token_path(),
         "platform": platform,
         "collection_interval_seconds": collection_interval,
     })
@@ -382,8 +388,29 @@ def parse_unified_document(document: Mapping[str, Any]) -> dict[str, Any]:
     return values
 
 
-def materialize_unified_collectors(collectors: Mapping[str, Any], root: str = "/run/hermesstatus") -> dict[str, Any]:
+def default_device_token_path(is_file=None) -> str:
+    """Prefer the new fixed token path, retaining old Compose mounts on upgrade."""
+    if is_file is None:
+        is_file = os.path.isfile
+    if is_file(CANONICAL_DEVICE_TOKEN_PATH):
+        return CANONICAL_DEVICE_TOKEN_PATH
+    if is_file(LEGACY_DEVICE_TOKEN_PATH):
+        return LEGACY_DEVICE_TOKEN_PATH
+    return CANONICAL_DEVICE_TOKEN_PATH
+
+
+def default_private_runtime_dir(is_dir=os.path.isdir) -> str:
+    if is_dir(CANONICAL_PRIVATE_RUNTIME_DIR):
+        return CANONICAL_PRIVATE_RUNTIME_DIR
+    if is_dir(LEGACY_PRIVATE_RUNTIME_DIR):
+        return LEGACY_PRIVATE_RUNTIME_DIR
+    return CANONICAL_PRIVATE_RUNTIME_DIR
+
+
+def materialize_unified_collectors(collectors: Mapping[str, Any], root=None) -> dict[str, Any]:
     """Materialize validated secret values into fixed private tmpfs paths."""
+    if root is None:
+        root = default_private_runtime_dir()
     root_path = Path(root)
     root_path.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(root_path, 0o700)

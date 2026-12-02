@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "models": [
     {
       "schema_version": 1,
@@ -33,7 +33,7 @@
               "downstream",
               "poe_passthrough"
             ],
-            "max_speed_mbps": 1000,
+            "max_speed_mbps": 2500,
             "poe_in": false,
             "poe_out": true,
             "poe_standard": null,
@@ -94,7 +94,7 @@
               "uplink",
               "data_in"
             ],
-            "max_speed_mbps": 2500,
+            "max_speed_mbps": 1000,
             "poe_in": true,
             "poe_out": false,
             "poe_standard": null,
@@ -353,9 +353,7 @@
             "label": "Port 1",
             "connector": "rj45",
             "roles": [
-              "lan",
-              "uplink",
-              "data_in"
+              "lan"
             ],
             "max_speed_mbps": 1000,
             "poe_in": true,
@@ -454,9 +452,7 @@
             "label": "Port 1",
             "connector": "rj45",
             "roles": [
-              "lan",
-              "uplink",
-              "data_in"
+              "lan"
             ],
             "max_speed_mbps": 1000,
             "poe_in": true,
@@ -861,6 +857,301 @@
     },
     {
       "schema_version": 1,
+      "canonical_sku": "UDM-SE",
+      "display_name": "Dream Machine Special Edition",
+      "device_type": "gateway",
+      "processor": {
+        "model": "Annapurna AL324",
+        "architecture": "ARM Cortex-A57",
+        "cores": 4,
+        "clock_mhz": 1700,
+        "model_evidence_ids": [
+          "runtime-static-udm-se-processor-model-20261130"
+        ]
+      },
+      "official_evidence_ids": [
+        "official-udm-se-techspecs-20261129"
+      ],
+      "runtime_identifiers": {
+        "api_model": [
+          {
+            "value": "UniFi Dream Machine PRO SE",
+            "status": "verified",
+            "provenance": "qualified_controller",
+            "evidence_id": "runtime-udm-se-controller-identity-20261129"
+          }
+        ],
+        "sysid": [
+          {
+            "value": "0xea2c",
+            "status": "verified",
+            "provenance": "qualified_controller",
+            "evidence_id": "runtime-udm-se-controller-identity-20261129"
+          }
+        ],
+        "ssh_model": [
+          {
+            "value": "UniFi Dream Machine SE",
+            "status": "verified",
+            "provenance": "qualified_ssh",
+            "evidence_id": "runtime-udm-se-ssh-identity-20261129"
+          }
+        ]
+      },
+      "ports": {
+        "complete": true,
+        "items": [
+          {
+            "index": 1,
+            "label": "Port 1",
+            "connector": "rj45",
+            "roles": [
+              "lan",
+              "wan"
+            ],
+            "max_speed_mbps": 1000,
+            "poe_in": false,
+            "poe_out": true,
+            "poe_standard": "poe+",
+            "poe_max_power_w": 30,
+            "combo_group": null
+          },
+          {
+            "index": 2,
+            "label": "Port 2",
+            "connector": "rj45",
+            "roles": [
+              "lan",
+              "wan"
+            ],
+            "max_speed_mbps": 1000,
+            "poe_in": false,
+            "poe_out": true,
+            "poe_standard": "poe+",
+            "poe_max_power_w": 30,
+            "combo_group": null
+          },
+          {
+            "index": 3,
+            "label": "Port 3",
+            "connector": "rj45",
+            "roles": [
+              "lan",
+              "wan"
+            ],
+            "max_speed_mbps": 1000,
+            "poe_in": false,
+            "poe_out": true,
+            "poe_standard": "poe",
+            "poe_max_power_w": 15.4,
+            "combo_group": null
+          },
+          {
+            "index": 4,
+            "label": "Port 4",
+            "connector": "rj45",
+            "roles": [
+              "lan",
+              "wan"
+            ],
+            "max_speed_mbps": 1000,
+            "poe_in": false,
+            "poe_out": true,
+            "poe_standard": "poe",
+            "poe_max_power_w": 15.4,
+            "combo_group": null
+          },
+          {
+            "index": 5,
+            "label": "Port 5",
+            "connector": "rj45",
+            "roles": [
+              "lan",
+              "wan"
+            ],
+            "max_speed_mbps": 1000,
+            "poe_in": false,
+            "poe_out": true,
+            "poe_standard": "poe",
+            "poe_max_power_w": 15.4,
+            "combo_group": null
+          },
+          {
+            "index": 6,
+            "label": "Port 6",
+            "connector": "rj45",
+            "roles": [
+              "lan",
+              "wan"
+            ],
+            "max_speed_mbps": 1000,
+            "poe_in": false,
+            "poe_out": true,
+            "poe_standard": "poe",
+            "poe_max_power_w": 15.4,
+            "combo_group": null
+          },
+          {
+            "index": 7,
+            "label": "Port 7",
+            "connector": "rj45",
+            "roles": [
+              "lan",
+              "wan"
+            ],
+            "max_speed_mbps": 1000,
+            "poe_in": false,
+            "poe_out": true,
+            "poe_standard": "poe",
+            "poe_max_power_w": 15.4,
+            "combo_group": null
+          },
+          {
+            "index": 8,
+            "label": "Port 8",
+            "connector": "rj45",
+            "roles": [
+              "lan",
+              "wan"
+            ],
+            "max_speed_mbps": 1000,
+            "poe_in": false,
+            "poe_out": true,
+            "poe_standard": "poe",
+            "poe_max_power_w": 15.4,
+            "combo_group": null
+          },
+          {
+            "index": 9,
+            "label": "Port 9",
+            "connector": "rj45",
+            "roles": [
+              "lan",
+              "wan"
+            ],
+            "max_speed_mbps": 2500,
+            "poe_in": false,
+            "poe_out": false,
+            "poe_standard": null,
+            "poe_max_power_w": null,
+            "combo_group": null
+          },
+          {
+            "index": 10,
+            "label": "Port 10",
+            "connector": "sfp_plus",
+            "roles": [
+              "lan",
+              "wan"
+            ],
+            "max_speed_mbps": 10000,
+            "poe_in": false,
+            "poe_out": false,
+            "poe_standard": null,
+            "poe_max_power_w": null,
+            "combo_group": null
+          },
+          {
+            "index": 11,
+            "label": "Port 11",
+            "connector": "sfp_plus",
+            "roles": [
+              "lan",
+              "wan"
+            ],
+            "max_speed_mbps": 10000,
+            "poe_in": false,
+            "poe_out": false,
+            "poe_standard": null,
+            "poe_max_power_w": null,
+            "combo_group": null
+          }
+        ]
+      },
+      "storage": {
+        "complete": true,
+        "items": [
+          {
+            "type": "emmc",
+            "kind": "fixed_device",
+            "default_presence": "present",
+            "capacity_bytes": 16000000000,
+            "max_capacity_bytes": null
+          },
+          {
+            "type": "hdd",
+            "kind": "user_slot",
+            "default_presence": "unknown",
+            "capacity_bytes": null,
+            "max_capacity_bytes": null
+          },
+          {
+            "type": "ssd",
+            "kind": "fixed_device",
+            "default_presence": "present",
+            "capacity_bytes": 128000000000,
+            "max_capacity_bytes": null
+          }
+        ]
+      },
+      "power": {
+        "source_type": "integrated_ac_with_dc_backup",
+        "psu_slots": 1,
+        "psu_unit_capacity_w": 240,
+        "controller_reference_capacity_w": 240,
+        "max_device_consumption_w": 50,
+        "absolute_max_poe_budget_w": 180,
+        "power_profiles": [
+          {
+            "id": "ac-mains",
+            "status": "verified",
+            "selection_mode": "fixed",
+            "input_method": "ac_mains",
+            "input_poe_class": null,
+            "input_capacity_w": 240,
+            "poe_budget_w": 180,
+            "field_evidence": {
+              "selection_mode": {
+                "status": "verified",
+                "evidence_ids": [
+                  "official-udm-se-techspecs-20261129"
+                ]
+              },
+              "input_method": {
+                "status": "verified",
+                "evidence_ids": [
+                  "official-udm-se-techspecs-20261129"
+                ]
+              },
+              "input_poe_class": {
+                "status": "not_applicable",
+                "evidence_ids": [
+                  "official-udm-se-techspecs-20261129"
+                ]
+              },
+              "input_capacity_w": {
+                "status": "verified",
+                "evidence_ids": [
+                  "official-udm-se-techspecs-20261129"
+                ]
+              },
+              "poe_budget_w": {
+                "status": "verified",
+                "evidence_ids": [
+                  "official-udm-se-techspecs-20261129"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "fans": {
+        "status": "unknown",
+        "count": null
+      }
+    },
+    {
+      "schema_version": 1,
       "processor": {
         "model": "Annapurna AL324",
         "architecture": "ARM Cortex-A57",
@@ -896,7 +1187,7 @@
         "ssh_model": [
           {
             "value": "Annapurna Labs Alpine V2 UBNT",
-            "status": "verified",
+            "status": "candidate",
             "provenance": "qualified_ssh",
             "evidence_id": "runtime-udw-ssh-identity-20260831"
           }
@@ -1429,6 +1720,91 @@
         "status": "unknown",
         "count": null
       }
+    },
+    {
+      "schema_version": 2,
+      "canonical_sku": "USP-RPS",
+      "display_name": "UniFi Redundant Power System",
+      "device_type": "rps",
+      "official_evidence_ids": [
+        "official-usp-rps-techspecs-20261123"
+      ],
+      "runtime_identifiers": {
+        "api_model": [
+          {
+            "value": "USP RPS",
+            "status": "verified",
+            "provenance": "integration_api.devices.data[].model",
+            "evidence_id": "runtime-usp-rps-controller-identity-20261122"
+          }
+        ],
+        "legacy_model": [
+          {
+            "value": "USPRPS",
+            "status": "verified",
+            "provenance": "legacy_stat_device.data[].model",
+            "evidence_id": "runtime-usp-rps-controller-identity-20261122"
+          }
+        ],
+        "sysid": [],
+        "ssh_model": []
+      },
+      "management_interface": {
+        "type": "ethernet",
+        "count": 1,
+        "connector": "rj45",
+        "speed_mbps": 1000,
+        "evidence_id": "official-usp-rps-techspecs-20261123"
+      },
+      "dc_outputs": {
+        "complete": true,
+        "items": [
+          {
+            "index": 1,
+            "kind": "dc_power_output",
+            "label": "DC 1"
+          },
+          {
+            "index": 2,
+            "kind": "dc_power_output",
+            "label": "DC 2"
+          },
+          {
+            "index": 3,
+            "kind": "dc_power_output",
+            "label": "DC 3"
+          },
+          {
+            "index": 4,
+            "kind": "dc_power_output",
+            "label": "DC 4"
+          },
+          {
+            "index": 5,
+            "kind": "dc_power_output",
+            "label": "DC 5"
+          },
+          {
+            "index": 6,
+            "kind": "dc_power_output",
+            "label": "DC 6"
+          }
+        ]
+      },
+      "dc_power_rails": [
+        {
+          "id": "rail-11v5",
+          "nominal_voltage_v": 11.5,
+          "max_capacity_w": 350,
+          "evidence_id": "official-usp-rps-techspecs-20261123"
+        },
+        {
+          "id": "rail-52v",
+          "nominal_voltage_v": 52,
+          "max_capacity_w": 600,
+          "evidence_id": "official-usp-rps-techspecs-20261123"
+        }
+      ]
     },
     {
       "schema_version": 1,
@@ -5260,7 +5636,14 @@
         "official-usw-pro-max-24-poe-techspecs-20260830"
       ],
       "runtime_identifiers": {
-        "api_model": [],
+        "api_model": [
+          {
+            "value": "USW Pro Max 24 PoE",
+            "status": "verified",
+            "provenance": "qualified_controller",
+            "evidence_id": "runtime-usw-pro-max-24-poe-controller-identity-20261122"
+          }
+        ],
         "sysid": [],
         "ssh_model": []
       },

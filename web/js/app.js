@@ -1,6 +1,7 @@
 const REFRESH_INTERVAL_MS = 10 * 60 * 1000;
 const MAX_UI_DEVICES = 16;
-const DEVICE_STORAGE_KEY = 'hermesstatus.selectedDeviceId';
+const DEVICE_STORAGE_KEY = 'hardwarestatus.selectedDeviceId';
+const LEGACY_DEVICE_STORAGE_KEY = 'hermesstatus.selectedDeviceId';
 const DEVICE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 const DEVICE_STATUSES = new Set([
   'online', 'degraded', 'stale', 'offline', 'never_seen', 'disabled',
@@ -478,8 +479,13 @@ function resolveDeviceSelection(documentValue, routeDeviceId, storedDeviceId){
 
 function readStoredDeviceId(storage){
   try{
-    const value = storage?.getItem?.(DEVICE_STORAGE_KEY);
-    return validDeviceId(value) ? value : null;
+    const current = storage?.getItem?.(DEVICE_STORAGE_KEY);
+    if(validDeviceId(current)) return current;
+    const legacy = storage?.getItem?.(LEGACY_DEVICE_STORAGE_KEY);
+    if(!validDeviceId(legacy)) return null;
+    storage?.setItem?.(DEVICE_STORAGE_KEY, legacy);
+    storage?.removeItem?.(LEGACY_DEVICE_STORAGE_KEY);
+    return legacy;
   }catch(_error){
     return null;
   }
@@ -489,6 +495,7 @@ function writeStoredDeviceId(storage, deviceId){
   try{
     if(validDeviceId(deviceId)) storage?.setItem?.(DEVICE_STORAGE_KEY, deviceId);
     else storage?.removeItem?.(DEVICE_STORAGE_KEY);
+    storage?.removeItem?.(LEGACY_DEVICE_STORAGE_KEY);
   }catch(_error){
     // Browser storage may be disabled; selection remains in memory.
   }
@@ -658,8 +665,12 @@ function unifiErrorText(unifi){
     api_timeout: 'UniFi API 请求超时',
     api_http_error: 'UniFi API 返回错误',
     api_parse_failure: 'UniFi API 响应解析失败',
+    api_normalization_failure: 'UniFi API 数据归一化失败',
     api_endpoint_unsupported: 'UniFi API 端点不支持',
     api_partial_failure: 'UniFi API 部分采集失败',
+    api_target_identity_mismatch: 'UniFi API 与 SSH 设备身份冲突',
+    api_target_identity_unresolved: '无法将 UniFi API 网关与 SSH 设备身份匹配',
+    api_target_ambiguity: 'UniFi API 网关身份存在歧义',
     host_key_failure: 'SSH 主机密钥验证失败',
     ssh_auth_failure: 'SSH 身份验证失败',
     ssh_timeout: 'SSH 采集超时',
@@ -792,6 +803,12 @@ function collectionDiagnosticsMarkup(value, unifi = null){
     partial: 'partial', disabled: 'not_configured', not_configured: 'not_configured',
     not_collected: 'not_observed'
   };
+  const endpointErrorLabels = {
+    api_target_identity_mismatch: 'UniFi API 与 SSH 观测到的设备身份冲突',
+    api_target_identity_unresolved: '缺少可将 UniFi API 网关与 SSH 设备匹配的身份观测',
+    api_target_ambiguity: '存在多个无法唯一匹配的 UniFi 网关',
+    api_target_resolution: '未找到可验证的 UniFi 网关目标'
+  };
   const endpoints = unifiIsConfigured(unifi) && Array.isArray(unifi?.api?.endpoints) ? unifi.api.endpoints : [];
   for(const endpoint of endpoints){
     const name = typeof endpoint?.name === 'string' && endpoint.name.trim() ? endpoint.name.trim().slice(0, 160) : 'unknown';
@@ -822,7 +839,7 @@ function collectionDiagnosticsMarkup(value, unifi = null){
       : '';
     const code = diagnostic.code || endpointError.code || '';
     const source = diagnostic.source || endpointError.source || '';
-    const reason = truncationReason || diagnostic.reason || endpointError.message || (status === 'not_configured' ? '该组件未在配置文件中开启采集' : '');
+    const reason = truncationReason || diagnostic.reason || endpointErrorLabels[endpointError.code] || endpointError.message || (status === 'not_configured' ? '该组件未在配置文件中开启采集' : '');
     const required = typeof endpoint?.required === 'boolean' ? (endpoint.required ? '是' : '否') : '-';
     const httpStatus = finiteNumber(endpoint?.http_status) === null ? '-' : formatInteger(endpoint.http_status);
     const component = endpoint?.name || diagnostic.component;
@@ -1307,6 +1324,21 @@ function unifiCpuModel(unifi){
   return model === '-' ? 'CPU 型号未提供' : model;
 }
 
+function unifiDeviceIdentityLabel(value){
+  const label = textOrDash(value);
+  const normalized = label.toLowerCase().replace(/\s+/g, ' ').trim();
+  if(['unifi dream machine pro se', 'unifi dream machine se', 'udm-se', 'udm se', 'udmprose'].includes(normalized)){
+    return 'UniFi Dream Machine SE';
+  }
+  return label;
+}
+
+function unifiActualDeviceName(value){
+  if(typeof value !== 'string') return null;
+  const name = value.trim();
+  return name || null;
+}
+
 function unifiSystemCards(unifi){
   const values = unifiSystemValues(unifi);
   const {system, cpu, memoryPercent, loadText, cpuText, memoryText} = values;
@@ -1318,8 +1350,11 @@ function unifiSystemCards(unifi){
   const controller = safeObject(telemetry.controller);
   const clients = safeObject(telemetry.clients);
   const networks = safeObject(telemetry.networks);
-  const deviceName = textOrDash(identity.display_name || identity.name || identity.model);
-  const deviceModel = textOrDash(identity.model);
+  const deviceModel = unifiDeviceIdentityLabel(identity.model);
+  const observedDeviceName = unifiActualDeviceName(identity.display_name)
+    || unifiActualDeviceName(identity.name);
+  const deviceName = observedDeviceName || '设备名称未观测';
+  const deviceNameTitle = observedDeviceName || '设备名称未观测';
   const deviceStatus = identity.status ? statusText(identity.status) : '-';
   const deviceVersion = textOrDash(identity.firmware);
   const appStatus = controller.state ? statusText(controller.state) : '-';
@@ -1335,7 +1370,7 @@ function unifiSystemCards(unifi){
   return `<div class="unifi-system-cards overview-grid" aria-label="UniFi 摘要">
     <article class="summary-card metric-card unifi-device-card">
       <h2>设备名称/型号</h2>
-      <div class="card-value" data-fit-single-line="unifi-device-name" title="${escapeHtml(deviceName)}">${escapeHtml(deviceName)}</div>
+      <div class="card-value" data-fit-single-line="unifi-device-name" title="${escapeHtml(deviceNameTitle)}">${escapeHtml(deviceName)}</div>
       <div class="card-subvalue" title="${escapeHtml(deviceModel)}">${escapeHtml(deviceModel)}</div>
     </article>
     <article class="summary-card resource-card">
@@ -1397,8 +1432,15 @@ function unifiPowerProfile(unifi){
 
 function unifiPowerSectionVisible(unifi){
   const powerProfile = unifiPowerProfile(unifi);
+  const supplies = Array.isArray(unifi?.power_supplies) ? unifi.power_supplies : [];
+  const measuredPowerAvailable = supplies.some(supply => {
+    if(supply?.supported === false || supply?.supported === 'unsupported') return false;
+    const watts = finiteNumber(supply?.power_watts ?? supply?.power_w ?? supply?.watts);
+    return watts !== null && watts >= 0;
+  });
   return powerProfile.supported === true
-    && Number.isInteger(powerProfile.psu_slots) && powerProfile.psu_slots > 0;
+    && Number.isInteger(powerProfile.psu_slots) && powerProfile.psu_slots > 0
+    && measuredPowerAvailable;
 }
 
 function unifiPowerRows(unifi){
@@ -1431,7 +1473,9 @@ function unifiStorageUsage(capability){
 
 function unifiStorageRows(unifi){
   const storage = safeObject(unifi?.storage);
-  const labels = {nvme: 'NVMe', sata_ssd: 'SATA SSD', tf: 'TF'};
+  // Board eMMC remains a Catalog fact but is not a user-facing storage
+  // volume; only expose storage media/slots with operational value here.
+  const labels = {ssd: 'SSD', hdd: 'HDD', nvme: 'NVMe', sata_ssd: 'SATA SSD', tf: 'TF'};
   return Object.entries(labels).filter(([key]) => {
     if(!Object.prototype.hasOwnProperty.call(storage, key)) return false;
     const capability = safeObject(storage[key]);
@@ -1456,7 +1500,7 @@ function unifiStorageRows(unifi){
 
 function unifiStorageMarkup(unifi){
   const storage = safeObject(unifi?.storage);
-  const labels = {nvme: 'NVMe', sata_ssd: 'SATA SSD', tf: 'TF'};
+  const labels = {ssd: 'SSD', hdd: 'HDD', nvme: 'NVMe', sata_ssd: 'SATA SSD', tf: 'TF'};
   const entries = Object.entries(labels).filter(([key]) => {
     if(!Object.prototype.hasOwnProperty.call(storage, key)) return false;
     const capability = safeObject(storage[key]);
@@ -1531,8 +1575,147 @@ function unifiPortStatusMarkup(port){
 
 function unifiPowerText(value){
   const number = finiteNumber(value);
-  if(number === null || number <= 0) return '-';
+  if(number === null || number < 0) return '-';
   return `${Number(number.toFixed(number >= 10 ? 1 : 2))} W`;
+}
+
+function unifiRPSPowerText(value){
+  const number = finiteNumber(value);
+  if(number === null) return '—';
+  return `${Number(number.toFixed(number >= 10 ? 1 : 2))} W`;
+}
+
+function unifiRPSStateText(value){
+  return ({
+    disconnected: '未连接', connecting: '连接中', connected_standby: '已连接（待命）',
+    delivering_power: '正在供电', insufficient_power: '供电能力不足',
+    power_overload: '输出过载', psu_power_overload: '电源过载', disabled: '已禁用', unknown: '未知'
+  })[value] || '未知';
+}
+
+function unifiRPSBooleanText(value){
+  return value === true ? '是' : value === false ? '否' : '未知';
+}
+
+function unifiRPSStateMarkup(value){
+  const tones = {
+    disconnected: 'warn', connecting: 'warn', connected_standby: 'ok',
+    connected: 'ok', delivering_power: 'ok', insufficient_power: 'err',
+    power_overload: 'err', psu_power_overload: 'err', disabled: 'neutral', unknown: 'neutral'
+  };
+  return `<span class="badge ${tones[value] || 'neutral'}">${escapeHtml(unifiRPSStateText(value))}</span>`;
+}
+
+function unifiRPSBooleanMarkup(value){
+  const tone = value === true ? 'ok' : 'neutral';
+  return `<span class="badge ${tone}">${escapeHtml(unifiRPSBooleanText(value))}</span>`;
+}
+
+function unifiRPSStatusMarkup(value){
+  const tone = value === 'online' ? 'ok' : value === 'offline' ? 'warn' : 'neutral';
+  const label = value === 'online' ? '在线' : value === 'offline' ? '离线' : '未知';
+  return `<span class="badge ${tone}">${label}</span>`;
+}
+
+function unifiRPSObservedSum(device, railKey){
+  const ports = Array.isArray(device?.ports) ? device.ports : [];
+  if(ports.length !== 6) return null;
+  const values = ports.map(port => finiteNumber(safeObject(port?.[railKey]).power_w));
+  return values.every(value => value !== null && value >= 0)
+    ? values.reduce((sum, value) => sum + value, 0)
+    : null;
+}
+
+function unifiRPSPowerSummary(label, current, capacity){
+  const currentValue = finiteNumber(current);
+  const capacityValue = finiteNumber(capacity);
+  const value = `${unifiRPSPowerText(currentValue)} / ${unifiRPSPowerText(capacityValue)}`;
+  const percent = currentValue !== null && capacityValue !== null && capacityValue > 0
+    ? (currentValue / capacityValue) * 100
+    : null;
+  return `<div class="unifi-rps-metric"><strong>${escapeHtml(label)}</strong><span class="unifi-rps-metric-value">${escapeHtml(value)}</span>${percent === null ? '' : resourceBar(percent, `${label}使用率`)}</div>`;
+}
+
+function unifiRPSAssociation(port, deviceItems){
+  if(port?.connection_state === 'disconnected'){
+    return {label: '设备未连接', title: '设备未连接'};
+  }
+  if(port?.relationship_status === 'ambiguous'){
+    return {label: '关联不唯一', title: '关联设备身份不唯一'};
+  }
+  if(port?.relationship_status !== 'matched'){
+    return {label: '未观测到精确关联', title: '未观测到精确设备关联'};
+  }
+  const deviceId = typeof port.protected_device_id === 'string' ? port.protected_device_id : '';
+  if(!deviceId) return {label: '关联设备信息不可用', title: '缺少已验证的设备编号'};
+  const matches = deviceItems.filter(item => item && item.device_id === deviceId);
+  if(matches.length > 1) return {label: '关联不唯一', title: '设备清单中存在重复设备编号'};
+  if(matches.length !== 1) return {label: '关联设备信息不可用', title: '精确设备编号未出现在当前设备清单中'};
+  const device = matches[0];
+  const name = unifiActualDeviceName(device.name);
+  const model = unifiDeviceIdentityLabel(device.model);
+  if(name) return {label: name, title: model === '-' ? '' : `型号：${model}`};
+  if(model !== '-') return {label: '设备名称未观测', title: `设备名称未观测；型号：${model}`};
+  return {label: '设备名称未观测', title: '设备名称和产品型号均未观测'};
+}
+
+function unifiRPSSectionVisible(unifi){
+  const rps = safeObject(unifi?.rps);
+  return rps.observed === true && Array.isArray(rps.devices) && rps.devices.length > 0;
+}
+
+function unifiRPSMarkup(unifi){
+  const rps = safeObject(unifi?.rps);
+  const telemetry = safeObject(safeObject(unifi?.api).telemetry);
+  const inventoryItems = Array.isArray(telemetry.devices?.items) ? telemetry.devices.items : [];
+  if(!unifiRPSSectionVisible(unifi)){
+    return rps.collection_status === 'unavailable'
+      ? '<div class="table-empty">RPS 设备已识别，但当前没有可用的 RPS 遥测。</div>'
+      : '<div class="table-empty">当前未观测到 USP-RPS。</div>';
+  }
+  const rpsDevices = rps.devices.slice(0, 8);
+  const aggregateStatus = rpsDevices.every(device => device.status === 'online')
+    ? 'online'
+    : rpsDevices.every(device => device.status === 'offline') ? 'offline' : 'unknown';
+  const observedAt = rpsDevices.map(device => device.observed_at).filter(value => typeof value === 'string' && value)
+    .sort((left, right) => Date.parse(right) - Date.parse(left))[0] || null;
+  const devices = rpsDevices.map(device => {
+    const capabilities = safeObject(device.capabilities);
+    const staticRails = Array.isArray(capabilities.dc_power_rails) ? capabilities.dc_power_rails : [];
+    const sortedRails = staticRails.slice().sort((left, right) => (finiteNumber(left?.nominal_voltage_v) ?? Infinity) - (finiteNumber(right?.nominal_voltage_v) ?? Infinity));
+    const twelveCapacity = finiteNumber(sortedRails[0]?.max_capacity_w);
+    const fiftyFourCapacity = finiteNumber(sortedRails[1]?.max_capacity_w);
+    const totalCapacity = staticRails.length > 0 && staticRails.every(rail => finiteNumber(rail?.max_capacity_w) !== null)
+      ? staticRails.reduce((sum, rail) => sum + finiteNumber(rail.max_capacity_w), 0)
+      : null;
+    const totalObserved = device.total_output_power_quality === 'same_sample_port_sum'
+      ? finiteNumber(device.total_output_power_w)
+      : null;
+    const powerSummary = [
+      unifiRPSPowerSummary('总功率', totalObserved, totalCapacity),
+      unifiRPSPowerSummary('12V功率', unifiRPSObservedSum(device, 'output_12v'), twelveCapacity),
+      unifiRPSPowerSummary('54V功率', unifiRPSObservedSum(device, 'output_54v'), fiftyFourCapacity)
+    ].join('');
+    const portRows = (Array.isArray(device.ports) ? device.ports : []).slice(0, 6).map(port => {
+      const matched = port.relationship_status === 'matched';
+      const association = unifiRPSAssociation(port, inventoryItems);
+      const protectedId = matched && port.connection_state !== 'disconnected'
+        ? textOrDash(port.protected_device_id)
+        : '—';
+      const measured = port.power_quality === 'measured_output_sum' ? unifiRPSPowerText(port.measured_power_w) : '—';
+      return `<tr><td class="strong-cell">${escapeHtml(String(port.index ?? '—'))}</td><td>${unifiRPSStateMarkup(port.connection_state)}</td><td>${unifiRPSBooleanMarkup(port.power_active)}</td><td>${unifiRPSBooleanMarkup(port.power_delivering)}</td><td${association.title ? ` title="${escapeHtml(association.title)}"` : ''}>${escapeHtml(association.label)}</td><td class="mono">${escapeHtml(protectedId)}</td><td>${escapeHtml(unifiRPSPowerText(safeObject(port.output_12v).power_w))}</td><td>${escapeHtml(unifiRPSPowerText(safeObject(port.output_54v).power_w))}</td><td>${escapeHtml(measured)}</td></tr>`;
+    }).join('') || '<tr><td colspan="9" class="table-empty">当前未取得输出口状态。</td></tr>';
+    const deviceName = textOrDash(device.model) === '-' ? 'USP-RPS' : device.model;
+    return `<article class="unifi-rps-device"><div class="unifi-rps-device-name">${escapeHtml(deviceName)}</div><div class="unifi-rps-summary">${powerSummary}</div><div class="table-wrap"><table class="data unifi-rps-table"><thead><tr><th>端口号</th><th>状态</th><th>电源激活</th><th>正在供电</th><th>关联设备</th><th>设备编号</th><th>12V功率</th><th>54V功率</th><th>总计功率</th></tr></thead><tbody>${portRows}</tbody></table></div></article>`;
+  }).join('');
+  const stale = rpsDevices.some(device => device.stale === true);
+  const staleText = stale ? ' · 数据陈旧' : '';
+  const notice = rps.collection_status === 'unavailable'
+    ? '<div class="unifi-api-unavailable">已识别 RPS，但当前 RPS 遥测源不可用。</div>'
+    : rps.collection_status === 'partial'
+      ? '<div class="unifi-api-unavailable">部分 RPS 设备/输出观测不可用。</div>'
+      : '';
+  return `<div class="unifi-rps-content"><div class="unifi-rps-head"><div class="unifi-rps-title"><h2 id="unifiRPSTitle">冗余电源系统（RPS）</h2>${unifiRPSStatusMarkup(aggregateStatus)}</div><div class="section-meta"><span>采样：${escapeHtml(formatDateTime(observedAt))}${staleText}</span> <span>(RPS 输出状态不代表受保护设备的 AC 电源故障)</span></div></div>${notice}${devices}</div>`;
 }
 
 function unifiPortPoeText(port){
@@ -1669,7 +1852,12 @@ function unifiPortTelemetryMarkup(unifi){
     if(!id) return;
     const current = descriptors.get(id) || {device_id: id};
     for(const field of ['name', 'model', 'model_id', 'model_profile_status', 'device_type', 'management_ip']){
-      if((current[field] === undefined || current[field] === null || current[field] === '') && item?.[field] !== undefined && item?.[field] !== null) current[field] = String(item[field]);
+      if(field === 'name'){
+        const name = unifiActualDeviceName(item?.name);
+        if(!unifiActualDeviceName(current.name) && name) current.name = name;
+      }else if((current[field] === undefined || current[field] === null || current[field] === '') && item?.[field] !== undefined && item?.[field] !== null){
+        current[field] = String(item[field]);
+      }
     }
     if(typeof item?.online === 'boolean' && typeof current.online !== 'boolean') current.online = item.online;
     if(item?.capabilities && !current.capabilities) current.capabilities = item.capabilities;
@@ -1689,8 +1877,9 @@ function unifiPortTelemetryMarkup(unifi){
   });
   if(!groups.size) groups.set('default', []);
   const deviceLabel = (key, descriptor) => {
-    let label = descriptor?.name || descriptor?.model || (key === 'default' ? identity.display_name || identity.model : key);
-    label = textOrDash(label);
+    let label = unifiActualDeviceName(descriptor?.name)
+      || (key === 'default' && (unifiActualDeviceName(identity.display_name) || unifiActualDeviceName(identity.name)))
+      || '设备名称未观测';
     if(descriptor?.online === false) label += ' (离线)';
     return label;
   };
@@ -1799,8 +1988,10 @@ function renderUniFi(view){
   for(const section of document.querySelectorAll('#unifiPage > section')) section.hidden = pageUnavailable;
   const powerSection = document.querySelector('#unifiPage section[aria-labelledby="unifiPowerTitle"]');
   if(powerSection) powerSection.hidden = pageUnavailable || !unifiPowerSectionVisible(unifi);
+  const rpsSection = document.querySelector('#unifiPage section[aria-labelledby="unifiRPSTitle"]');
+  if(rpsSection) rpsSection.hidden = pageUnavailable || !unifiRPSSectionVisible(unifi);
   const summaryRows = [
-    ['配置状态/机器配置', configured ? `已配置 / ${textOrDash(unifi.profile)}` : '未配置 / -', '传输状态', `<span class="badge ${statusTone(summary.status)}">${escapeHtml(summary.text)}</span>`, '数据状态', unifi.stale ? '<span class="badge warn">已陈旧</span>' : configured && summary.status === 'available' ? '<span class="badge ok">最新</span>' : '-'],
+    ['配置状态/配置提示', configured ? `已配置 / ${textOrDash(unifi.profile)}` : '未配置 / -', '传输状态', `<span class="badge ${statusTone(summary.status)}">${escapeHtml(summary.text)}</span>`, '数据状态', unifi.stale ? '<span class="badge warn">已陈旧</span>' : configured && summary.status === 'available' ? '<span class="badge ok">最新</span>' : '-'],
     ['上次尝试', formatDateTime(transport.last_attempt), '最近成功', formatDateTime(transport.last_success), '数据更新时间', formatDateTime(unifi.updated_at)],
     ['SSH采集状态', unifiCollectionStatusMarkup(unifi, 'ssh'), 'API采集状态', unifiCollectionStatusMarkup(unifi, 'api'), '采集错误', escapeHtml(unifiErrorDisplay(unifi))]
   ];
@@ -1808,10 +1999,12 @@ function renderUniFi(view){
     ? unifiSystemCards(unifi)
     : `<div class="table-empty">${escapeHtml(summary.text === '尚未采集' ? '等待首次 UniFi 采集。' : summary.text === '未配置' ? '未配置 UniFi 目标。' : '暂无可显示的通用遥测。')}</div>`;
   byId('unifiSummary').innerHTML = summaryRows.flatMap(row => [0, 2, 4].map(index => detailRow(row[index], row[index + 1], 'wrap-value'))).join('');
-  byId('unifiMeta').textContent = configured ? `Profile：${textOrDash(unifi.profile)} · ${summary.text}` : '未配置 UniFi 目标';
+  byId('unifiMeta').textContent = configured ? `配置提示：${textOrDash(unifi.profile)} · ${summary.text}` : '未配置 UniFi 目标';
   const apiTelemetry = byId('unifiApiTelemetry');
   if(apiTelemetry) apiTelemetry.innerHTML = '';
   byId('unifiPorts').innerHTML = configured ? unifiPortTelemetryMarkup(unifi) : '<div class="unifi-api-unavailable">未配置 UniFi 目标。</div>';
+  const rpsContainer = byId('unifiRPS');
+  if(rpsContainer) rpsContainer.innerHTML = configured ? unifiRPSMarkup(unifi) : '';
   byId('unifiWan').innerHTML = configured ? unifiWanMarkup(unifi) : '<div class="table-empty">未配置 UniFi 目标。</div>';
   byId('unifiStorage').innerHTML = configured ? unifiStorageMarkup(unifi) : '<div class="table-empty">未配置 UniFi 目标。</div>';
   byId('unifiFansBody').innerHTML = configured ? unifiFanRows(unifi) : '<tr><td colspan="6" class="table-empty">未配置 UniFi 目标。</td></tr>';
@@ -2494,6 +2687,7 @@ function initDashboard(){
 const exported = {
   REFRESH_INTERVAL_MS,
   DEVICE_STORAGE_KEY,
+  LEGACY_DEVICE_STORAGE_KEY,
   MAX_UI_DEVICES,
   approximateDays,
   buildViewModel,
@@ -2534,6 +2728,8 @@ const exported = {
   unifiFanRows,
   unifiPowerRows,
   unifiPowerSectionVisible,
+  unifiRPSSectionVisible,
+  unifiRPSMarkup,
   unifiStorageRows,
   unifiStorageMarkup,
   fittedFontSize,
@@ -2582,5 +2778,8 @@ const exported = {
 };
 
 if(typeof module !== 'undefined' && module.exports) module.exports = exported;
-if(typeof window !== 'undefined') window.HermesStatusDashboard = exported;
+if(typeof window !== 'undefined'){
+  window.HardwareStatusDashboard = exported;
+  window.HermesStatusDashboard = exported;
+}
 if(typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', initDashboard, { once: true });

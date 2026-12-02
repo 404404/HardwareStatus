@@ -186,7 +186,7 @@ jobs:
       - run: python3 -m unittest discover -s source/clients -p 'test_*.py'
       - run: python3 -m unittest discover -s source/scripts/tests -p 'test_*.py'
       - run: python3 -m py_compile source/clients/client-linux.py source/clients/client-psutil.py source/clients/host_collector.py source/scripts/export-hermes-status.py source/scripts/hermes_config_summary.py
-      - run: sh -n source/clients/entrypoint.sh && bash -n source/status.sh
+      - run: sh -n source/clients/entrypoint.sh && bash -n source/status.sh && bash -n source/scripts/install_trivy.sh
       - run: go test ./...
         working-directory: source/server
       - run: go test -race ./...

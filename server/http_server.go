@@ -19,7 +19,7 @@ import (
 )
 
 var (
-	version   = "2.5"
+	version   = "3.0"
 	commit    = "none"
 	buildTime = "unknown"
 )
@@ -51,9 +51,10 @@ func safeBuildValue(value string, maximum int) string {
 }
 
 func deploymentEnvironment() string {
-	switch os.Getenv("HERMESSTATUS_DEPLOYMENT_ENV") {
+	value := envAlias("HARDWARESTATUS_DEPLOYMENT_ENV", "HERMESSTATUS_DEPLOYMENT_ENV", "")
+	switch value {
 	case "production", "preview", "staging", "development":
-		return os.Getenv("HERMESSTATUS_DEPLOYMENT_ENV")
+		return value
 	default:
 		return "unknown"
 	}
@@ -195,9 +196,10 @@ func (a *App) healthHandler(c *gin.Context) {
 	running := a.agentRunning.Load()
 	c.JSON(http.StatusOK, gin.H{
 		"ok": true, "enabled": a.opts.AdminToken != "",
-		"service":    gin.H{"running": true, "pid": os.Getpid(), "version": version, "uptime": int64(time.Since(a.startedAt).Seconds()), "generation": a.generation.Load()},
-		"agent":      gin.H{"running": running, "address": a.opts.AgentAddr},
-		"configPath": a.opts.ConfigPath,
+		"service":     gin.H{"running": true, "pid": os.Getpid(), "version": version, "uptime": int64(time.Since(a.startedAt).Seconds()), "generation": a.generation.Load()},
+		"agent":       gin.H{"running": running, "address": a.opts.AgentAddr},
+		"persistence": a.persistenceHealthStatus(),
+		"configPath":  a.opts.ConfigPath,
 	})
 }
 

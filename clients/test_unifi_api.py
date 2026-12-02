@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import ssl
 import tempfile
@@ -10,7 +11,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from unifi_api import API_COLLECTION_MAX_SECONDS, API_ENDPOINTS, APIError, UniFiAPICollector, _annotate_wan_payload, _context, _read_key, _request, _port_record, _ports, _device_summary, _merge_wans, _network_groups, _statistics_wans, _site_records, _v2_site_path, _legacy_site_path
+from unifi_api import API_COLLECTION_MAX_SECONDS, API_ENDPOINTS, APIError, MODEL_CATALOG, UniFiAPICollector, _annotate_wan_payload, _context, _read_key, _request, _port_record, _ports, _device_descriptor, _device_name, _device_summary, _identity, _merge_wans, _network_groups, _statistics_wans, _site_records, _target_device, _v2_site_path, _legacy_site_path, _rps_projection, _rps_state, _telemetry, _wans_and_uplinks
+from unifi_model_catalog import resolve_model
 
 
 class UniFiAPITests(unittest.TestCase):
@@ -26,6 +28,361 @@ class UniFiAPITests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_rps_projection_uses_verified_models_and_exact_peer_identity(self):
+        fixture = json.loads((ROOT / "unifi_fixtures" / "usp-rps-raw.json").read_text(encoding="utf-8"))
+        result = _rps_projection(fixture["legacy_stat_device"], fixture["devices"], fixture["collected_at"])
+        self.assertEqual(result["source"], "legacy_stat_device")
+        self.assertEqual((result["collection_status"], result["observed"]), ("available", True))
+        self.assertEqual(len(result["devices"]), 1)
+        rps = result["devices"][0]
+        self.assertEqual((rps["device_id"], rps["model"], rps["legacy_model"]), ("rps-device-01", "USP RPS", "USPRPS"))
+        self.assertEqual((rps["model_id"], rps["model_profile_status"]), ("USP-RPS", "known"))
+        self.assertEqual(len(rps["capabilities"]["dc_outputs"]["items"]), 6)
+        self.assertEqual([rail["max_capacity_w"] for rail in rps["capabilities"]["dc_power_rails"]], [350, 600])
+        self.assertTrue(rps["telemetry_observed"])
+        self.assertEqual(len(rps["ports"]), 6)
+        self.assertEqual(rps["ports"][4]["connection_state"], "delivering_power")
+        self.assertTrue(rps["ports"][4]["power_delivering"])
+        self.assertEqual(rps["ports"][4]["protected_device_id"], "protected-device-hd24")
+        self.assertEqual(rps["ports"][5]["protected_device_id"], "protected-device-promax24")
+        self.assertEqual(rps["ports"][4]["output_12v"]["power_w"], 21)
+        self.assertEqual(rps["ports"][5]["output_12v"]["power_w"] + rps["ports"][5]["output_54v"]["power_w"], 80)
+        self.assertNotIn("rails", rps)
+        self.assertEqual(rps["total_output_power_w"], 101)
+        self.assertEqual(rps["total_output_power_quality"], "same_sample_port_sum")
+        self.assertNotIn("power_source", repr(result))
+        self.assertNotIn("identity-", repr(result))
+
+    def test_rps_unobserved_or_missing_source_is_component_scoped(self):
+        fixture = json.loads((ROOT / "unifi_fixtures" / "usp-rps-raw.json").read_text(encoding="utf-8"))
+        no_rps = _rps_projection(fixture["legacy_stat_device"], [], fixture["collected_at"])
+        self.assertEqual((no_rps["collection_status"], no_rps["observed"], no_rps["devices"]), ("not_observed", False, []))
+        missing_source = _rps_projection(None, fixture["devices"], fixture["collected_at"])
+        self.assertEqual(missing_source["collection_status"], "unavailable")
+        self.assertTrue(missing_source["observed"])
+        self.assertEqual(missing_source["devices"][0]["total_output_power_w"], None)
+        self.assertIsNotNone(missing_source["error"])
+
+    def test_rps_partial_disconnected_and_invalid_observations_remain_bounded(self):
+        fixture = json.loads((ROOT / "unifi_fixtures" / "usp-rps-raw.json").read_text(encoding="utf-8"))
+        partial = json.loads(json.dumps(fixture["legacy_stat_device"]))
+        partial["data"][0]["rps"]["rps_port_table"].pop()
+        result = _rps_projection(partial, fixture["devices"], fixture["collected_at"])
+        self.assertEqual(result["collection_status"], "partial")
+        self.assertEqual(len(result["devices"][0]["ports"]), 5)
+        self.assertIsNone(result["devices"][0]["total_output_power_w"])
+
+        no_ports = json.loads(json.dumps(fixture["legacy_stat_device"]))
+        no_ports["data"][0]["rps"]["rps_port_table"] = []
+        result = _rps_projection(no_ports, fixture["devices"], fixture["collected_at"])
+        self.assertEqual(result["collection_status"], "partial")
+        self.assertEqual(result["devices"][0]["ports"], [])
+        self.assertIsNone(result["devices"][0]["total_output_power_w"])
+
+        invalid = json.loads(json.dumps(fixture["legacy_stat_device"]))
+        invalid_port = invalid["data"][0]["rps"]["rps_port_table"][4]
+        invalid_port["power_12v_power"] = "not-a-number"
+        result = _rps_projection(invalid, fixture["devices"], fixture["collected_at"])
+        disconnected = result["devices"][0]["ports"][0]
+        self.assertEqual(disconnected["connection_state"], "disconnected")
+        self.assertFalse(disconnected["power_delivering"])
+        bad_measurement = result["devices"][0]["ports"][4]
+        self.assertIsNone(bad_measurement["output_12v"]["power_w"])
+        self.assertEqual(bad_measurement["output_54v"]["power_w"], 0)
+        self.assertEqual(bad_measurement["power_quality"], "unavailable")
+        self.assertIsNone(result["devices"][0]["total_output_power_w"])
+
+    def test_rps_unverified_api_model_does_not_claim_rps_or_static_capabilities(self):
+        fixture = json.loads((ROOT / "unifi_fixtures" / "usp-rps-raw.json").read_text(encoding="utf-8"))
+        fixture["devices"][0]["model"] = "Unverified RPS Variant"
+        result = _rps_projection(fixture["legacy_stat_device"], fixture["devices"], fixture["collected_at"])
+        self.assertEqual(result["collection_status"], "not_observed")
+        self.assertEqual(result["devices"], [])
+
+    def test_full_collect_keeps_rps_dc_and_ethernet_site_projections_separate(self):
+        captured = json.loads((ROOT / "unifi_fixtures" / "usp-rps-raw.json").read_text(encoding="utf-8"))
+        rps_model = resolve_model(MODEL_CATALOG, "USP RPS", kind="api_model")
+        self.assertEqual((rps_model["schema_version"], rps_model["device_type"]), (2, "rps"))
+        self.assertNotIn("ports", rps_model)
+        target = {"id": "ucg-max-target", "model": "UCG Max", "name": "UCG Max", "type": "gateway", "state": "ONLINE"}
+        ethernet_devices = [
+            {"id": "udw-device", "model": "UniFi Dream Wall", "name": "Dream Wall", "type": "gateway", "state": "OFFLINE"},
+            {"id": "pro-hd-device", "model": "USW Pro HD 24", "name": "Pro HD", "type": "switch", "state": "ONLINE"},
+            {"id": "promax24-device", "model": "USW Pro Max 24 PoE", "name": "Pro Max 24", "type": "switch", "state": "ONLINE"},
+            {"id": "u6-mesh-device", "model": "U6 Mesh", "name": "Mesh AP", "type": "ap", "state": "ONLINE"},
+            {"id": "unknown-device", "model": "Uncatalogued Test Device", "name": "Unknown", "type": "switch", "state": "ONLINE"},
+        ]
+        devices = [target] + captured["devices"] + ethernet_devices
+        legacy = json.loads(json.dumps(captured["legacy_stat_device"]))
+        for device in [target] + ethernet_devices:
+            legacy["data"].append({
+                "device_id": device["id"], "model": device["model"],
+                "port_table": [{
+                    "port_idx": 1, "name": "Port 1", "up": True,
+                    "speed": 1000, "rx_bytes": 1000, "tx_bytes": 2000,
+                    "port_poe": device["id"] == "promax24-device",
+                    "poe_power": "3.25" if device["id"] == "promax24-device" else "0",
+                }],
+            })
+
+        def collect_site(legacy_payload, *, identity_available=True):
+            calls = []
+            def request(_config, path, _key):
+                calls.append(path)
+                if path.endswith("/info"):
+                    return {"applicationVersion": "10.5.67"}, 200
+                if path.endswith("/sites"):
+                    return {"data": [{"id": "site-test", "internalReference": "default", "name": "Test Site"}]}, 200
+                if path.endswith("/devices"):
+                    return {"data": devices}, 200
+                if path.endswith("/devices/ucg-max-target/statistics/latest"):
+                    return {"cpuUtilizationPct": 12.5, "memoryUtilizationPct": 41.0, "uptimeSec": 1234}, 200
+                if path.endswith("/devices/ucg-max-target"):
+                    return {"id": target["id"], "model": target["model"], "interfaces": {"ports": []}}, 200
+                if path.endswith("/clients") or path.endswith("/networks") or path.endswith("/switching/lags") or path.endswith("/topology") or path.endswith("/ports/port-anomalies") or path.endswith("/wans") or path.endswith("/enriched-configuration") or path.endswith("/load-balancing/status") or path.endswith("/load-balancing/configuration") or path.endswith("/wan-slas"):
+                    return {"data": []}, 200
+                if path.endswith("/stat/device"):
+                    return legacy_payload, 200
+                if path.endswith("/stat/health") or path.endswith("/stat/sysinfo"):
+                    return {"data": []}, 200
+                raise AssertionError("unexpected API fixture route")
+            collector = UniFiAPICollector(
+                self.config, request=request, target_profile="ucg-max",
+                ssh_target_host=None if identity_available else "192.0.2.99",
+            )
+            result = collector.collect()
+            self.assertEqual(len(calls), len(set(calls)), "fixture API route was requested more than once")
+            return result
+
+        result = collect_site(legacy)
+        self.assertEqual(result["status"], "available")
+        self.assertIsNone(result["error"])
+        self.assertTrue(all(item["status"] == "ok" for item in result["endpoints"]))
+        telemetry = result["telemetry"]
+        self.assertEqual(telemetry["rps"]["collection_status"], "available")
+        self.assertEqual(len(telemetry["rps"]["devices"][0]["ports"]), 6)
+        self.assertEqual(telemetry["rps"]["devices"][0]["total_output_power_w"], 101)
+        self.assertNotIn("rps-device-01", {item["device_id"] for item in telemetry["ports"]})
+        self.assertEqual(telemetry["port_summary"]["poe_total_power_w"], 3.25)
+        self.assertEqual(telemetry["identity"]["model"], "UCG Max")
+        ports_per_device = {}
+        for item in telemetry["ports"]:
+            ports_per_device[item["device_id"]] = ports_per_device.get(item["device_id"], 0) + 1
+        self.assertEqual(ports_per_device, {
+            "ucg-max-target": 5,
+            "udw-device": 20,
+            "pro-hd-device": 28,
+            "promax24-device": 26,
+            "u6-mesh-device": 1,
+            "unknown-device": 1,
+            "protected-device-hd24": 28,
+            "protected-device-promax24": 26,
+        })
+        promax_ports = [item for item in telemetry["ports"] if item["device_id"] == "promax24-device"]
+        self.assertEqual(len(promax_ports), 26)
+        self.assertEqual({item["model_id"] for item in promax_ports}, {"USW-Pro-Max-24-PoE"})
+
+        unresolved = collect_site(legacy, identity_available=False)
+        self.assertEqual(unresolved["status"], "partial")
+        self.assertEqual(next(item for item in unresolved["endpoints"] if item["name"] == "devices")["status"], "ok")
+        target_identity = next(item for item in unresolved["endpoints"] if item["name"] == "target_identity")
+        self.assertEqual(target_identity["error"]["code"], "api_target_identity_unresolved")
+        unresolved_telemetry = unresolved["telemetry"]
+        self.assertEqual(unresolved_telemetry["rps"]["devices"][0]["total_output_power_w"], 101)
+        self.assertNotIn("rps-device-01", {item["device_id"] for item in unresolved_telemetry["ports"]})
+        self.assertEqual(len([item for item in unresolved_telemetry["ports"] if item["device_id"] == "promax24-device"]), 26)
+        self.assertIsNone(unresolved_telemetry["identity"])
+        self.assertEqual(next(item for item in promax_ports if item["port_idx"] == 1)["poe"]["power_w"], 3.25)
+        unknown = next(item for item in telemetry["ports"] if item["device_id"] == "unknown-device")
+        self.assertNotIn("model_id", unknown)
+        self.assertEqual(unknown["port_idx"], 1)
+
+        # A deterministic synthetic 99 W vector checks same-snapshot summing
+        # without changing the committed captured 101 W observation.
+        expected_99 = json.loads(json.dumps(legacy))
+        expected_99["data"][0]["rps"]["rps_port_table"][5]["power_54v_power"] = "65"
+        result_99 = collect_site(expected_99)
+        self.assertEqual(result_99["telemetry"]["rps"]["devices"][0]["total_output_power_w"], 99)
+
+    def test_live_udm_se_snapshot_runs_full_collect_and_telemetry_pipeline(self):
+        fixture_root = ROOT.parent / "reports" / "udm-se-discovery" / "sanitized"
+        def read_fixture(name):
+            return json.loads((fixture_root / name).read_text(encoding="utf-8"))
+
+        inventory = read_fixture("site-inventory.json")
+        detail_fixture = read_fixture("integration-device-detail.json")
+        legacy_fixture = read_fixture("legacy-port-telemetry.json")
+        rps_fixture = read_fixture("rps-stat-device.json")
+        self.assertEqual(inventory["count"], len(inventory["data"]))
+        self.assertEqual(rps_fixture["derived_same_response_sum"]["total"], 126)
+        self.assertEqual(rps_fixture["captured_at_utc"], legacy_fixture["captured_at_utc"])
+
+        devices = []
+        for entry in inventory["data"]:
+            # Sanitized stable references replace device IDs and MAC values;
+            # equality relationships are retained so the exact RPS peer join
+            # can be exercised without retaining a real identifier.
+            devices.append({
+                "id": entry["id"], "model": entry["model"],
+                "state": entry["state"], "macAddress": entry["id"],
+            })
+        gateways = [item for item in devices if item["model"] == "UniFi Dream Machine PRO SE" and item["state"] == "ONLINE"]
+        self.assertEqual(len(gateways), 1)
+        gateway = gateways[0]
+        rps_device = next(item for item in devices if item["model"] == "USP RPS")
+
+        rps_ports = []
+        for source_port in rps_fixture["rps_port_table"]:
+            port = dict(source_port)
+            peer = source_port.get("peer")
+            if isinstance(peer, dict):
+                port["peer"] = {"mac": peer["device_ref"]}
+            rps_ports.append(port)
+        legacy_payload = {"data": [
+            {
+                "device_id": gateway["id"], "mac": gateway["macAddress"],
+                "model": legacy_fixture["model"],
+                "port_table": legacy_fixture["port_table"],
+                "wan1": legacy_fixture["wan1"], "wan2": legacy_fixture["wan2"],
+                "last_wan_interfaces": legacy_fixture["last_wan_interfaces"],
+            },
+            {"mac": rps_device["macAddress"], "model": "USPRPS", "rps": {"rps_port_table": rps_ports}},
+        ]}
+        site = {"id": "fixture-site", "internal_reference": "fixture-default", "name": "sanitized site"}
+        detail = {
+            "id": gateway["id"], "model": detail_fixture["model"],
+            "interfaces": detail_fixture["interfaces"],
+        }
+        payloads = {
+            "info": {"applicationVersion": "11.0.104"},
+            "sites": {"data": [{"id": site["id"], "internalReference": site["internal_reference"], "name": site["name"]}]},
+            "devices": {"data": devices}, "device_detail": detail,
+            "device_stats": {"cpuUtilizationPct": None, "memoryUtilizationPct": None},
+            "clients": {"data": []}, "networks": {"data": []},
+            "lags": {"data": []}, "legacy_stat_device": legacy_payload,
+            "legacy_stat_health": {"data": []}, "legacy_stat_sysinfo": {"data": []},
+            "topology": {"data": []}, "port_anomalies": {"data": []},
+            "wan_official": {"data": []}, "wan_enriched": {"data": []},
+            "wan_load_balance": {"data": []}, "wan_load_balance_config": {"data": []},
+            "wan_slas": {"data": []},
+        }
+        def request(_config, path, _key):
+            if path.endswith("/info"):
+                return payloads["info"], 200
+            if path.endswith("/sites") and "/devices" not in path:
+                return payloads["sites"], 200
+            if path.endswith("/devices"):
+                return payloads["devices"], 200
+            if path.endswith("/statistics/latest"):
+                return payloads["device_stats"], 200
+            if path.endswith("/devices/" + gateway["id"]):
+                return detail, 200
+            for endpoint, suffix in (
+                ("legacy_stat_device", "/stat/device"),
+                ("legacy_stat_health", "/stat/health"),
+                ("legacy_stat_sysinfo", "/stat/sysinfo"),
+            ):
+                if path.endswith(suffix):
+                    return payloads[endpoint], 200
+            if any(path.endswith(suffix) for suffix in (
+                "/clients", "/networks", "/switching/lags", "/topology",
+                "/ports/port-anomalies", "/wans", "/wan/enriched-configuration",
+                "/wan/load-balancing/status", "/wan/load-balancing/configuration", "/wan-slas",
+            )):
+                endpoint = next((name for name, suffix in (
+                    ("clients", "/clients"), ("networks", "/networks"), ("lags", "/switching/lags"),
+                    ("topology", "/topology"), ("port_anomalies", "/ports/port-anomalies"),
+                    ("wan_official", "/wans"), ("wan_enriched", "/wan/enriched-configuration"),
+                    ("wan_load_balance", "/wan/load-balancing/status"),
+                    ("wan_load_balance_config", "/wan/load-balancing/configuration"), ("wan_slas", "/wan-slas"),
+                ) if path.endswith(suffix)), None)
+                return payloads[endpoint], 200
+            raise AssertionError("unexpected sanitized UDM SE fixture route")
+
+        with patch("unifi_api._now", return_value=rps_fixture["captured_at_utc"]):
+            expected_payloads = dict(payloads)
+            expected_payloads.pop("device_detail", None)
+            expected_payloads.pop("device_stats", None)
+            expected = _telemetry(
+                expected_payloads, site=site, target=None,
+                previous_samples={}, sample_time=1.0,
+            )
+            result = UniFiAPICollector(
+                self.config, request=request, ssh_target_host="192.0.2.10",
+                clock=lambda: 1.0,
+            ).collect()
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["error"]["code"], "api_partial_failure")
+        self.assertEqual(result["telemetry"], expected)
+        self.assertIsNone(result["telemetry"]["identity"])
+        target_identity = next(item for item in result["endpoints"] if item["name"] == "target_identity")
+        self.assertEqual(target_identity["error"]["code"], "api_target_identity_unresolved")
+        self.assertEqual(next(item for item in result["endpoints"] if item["name"] == "devices")["status"], "ok")
+        self.assertFalse(any(item["name"] in {"device_detail", "device_stats"} for item in result["endpoints"]))
+
+        telemetry = result["telemetry"]
+        rps = telemetry["rps"]["devices"][0]
+        self.assertEqual(rps["model_id"], "USP-RPS")
+        self.assertEqual(rps["total_output_power_w"], 126)
+        self.assertEqual([rps["ports"][i]["measured_power_w"] for i in (2, 4, 5)], [24, 23, 79])
+        self.assertEqual([rps["ports"][i]["relationship_status"] for i in (2, 4, 5)], ["matched"] * 3)
+        self.assertEqual([rps["ports"][i]["protected_device_model"] for i in (2, 4, 5)], [
+            "UniFi Dream Machine PRO SE", "USW Pro HD 24", "USW Pro Max 24 PoE",
+        ])
+        self.assertNotIn("power_source", rps)
+
+        ports = telemetry["ports"]
+        keys = [(item["device_id"], item["port_idx"]) for item in ports]
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertTrue(all(item["device_id"] in {device["id"] for device in devices} for item in ports))
+        self.assertNotIn(rps["device_id"], {item["device_id"] for item in ports})
+        counts = {device["model"]: sum(1 for item in ports if item["device_id"] == device["id"]) for device in devices}
+        self.assertEqual(counts["UniFi Dream Machine PRO SE"], 11)
+        self.assertEqual(counts["USW Pro HD 24"], 28)
+        self.assertEqual(counts["USW Pro Max 24 PoE"], 26)
+
+    def test_rps_never_enters_ethernet_table_when_matched_or_static_only(self):
+        captured = json.loads((ROOT / "unifi_fixtures" / "usp-rps-raw.json").read_text(encoding="utf-8"))
+        target = {"id": "ucg-max-target", "model": "UCG Max"}
+        rps = captured["devices"][0]
+        matched = json.loads(json.dumps(captured["legacy_stat_device"]))
+        matched["data"][0]["device_id"] = rps["id"]
+        matched["data"][0]["port_table"] = [{"port_idx": 1, "up": True, "port_poe": True, "poe_power": "99"}]
+        for legacy in (matched, {"data": []}):
+            ports, summary = _ports(
+                legacy, target, {}, 1.0, devices=[target, rps],
+            )
+            self.assertFalse(any(item["device_id"] == rps["id"] for item in ports or []))
+            self.assertFalse(any(item.get("device_id") == rps["id"] for item in (ports or [])))
+            if summary is not None:
+                self.assertNotEqual(summary.get("poe_total_power_w"), 99)
+
+    def test_rps_relationship_never_falls_back_to_peer_name(self):
+        fixture = json.loads((ROOT / "unifi_fixtures" / "usp-rps-raw.json").read_text(encoding="utf-8"))
+        fixture["legacy_stat_device"]["data"][0]["rps"]["rps_port_table"][4]["peer"]["mac"] = "unmatched-peer"
+        result = _rps_projection(fixture["legacy_stat_device"], fixture["devices"], fixture["collected_at"])
+        port = result["devices"][0]["ports"][4]
+        self.assertEqual(port["relationship_status"], "not_observed")
+        self.assertIsNone(port["protected_device_id"])
+        self.assertEqual(port["protected_device_model"], None)
+        self.assertTrue(port["power_delivering"])
+
+    def test_rps_state_vocabulary_does_not_conflate_unknown_with_standby(self):
+        expected = {
+            "Disconnected": "disconnected",
+            "Connecting": "connecting",
+            "Connected (Standby)": "connected_standby",
+            "Delivering Power": "delivering_power",
+            "Insufficient Power Availability": "insufficient_power",
+            "Power Overload": "power_overload",
+            "PSU Power Overload": "psu_power_overload",
+            "Disabled": "disabled",
+        }
+        for raw, normalized in expected.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(_rps_state(raw), normalized)
+        self.assertEqual(_rps_state("connected"), "unknown")
 
     def test_explicit_pin_uses_pin_only_context_without_implicit_fallback(self):
         context = _context(None, "a" * 64)
@@ -116,7 +473,7 @@ class UniFiAPITests(unittest.TestCase):
         devices = devices or [
             {"id": "ap-1", "model": "U6-Pro", "name": "Access Point", "state": "ONLINE"},
             {"id": "switch-1", "model": "USW", "name": "Switch", "state": "ONLINE"},
-            {"id": "udw-1", "model": "UDW", "name": "UDW", "firmwareVersion": "5.0", "state": "ONLINE"},
+            {"id": "udw-1", "model": "UDW", "name": "UDW", "type": "gateway", "firmwareVersion": "5.0", "state": "ONLINE"},
         ]
 
         def request(config, path, key):
@@ -136,7 +493,7 @@ class UniFiAPITests(unittest.TestCase):
                         "wans": [{"id": "wan1", "status": {"state": "ONLINE", "isp": "Example ISP", "linkSpeedMbps": 2500},
                                   "metrics": {"latencyMs": 2.5, "packetLossPercent": 0.0, "jitterMs": 0.1}}]}, 200
             if "/devices/" in path:
-                return {"id": "udw-1", "model": "UDW", "name": "UDW", "firmwareVersion": "5.0", "state": "ONLINE",
+                return {"id": "udw-1", "model": "UDW", "name": "UDW", "type": "gateway", "firmwareVersion": "5.0", "state": "ONLINE",
                         "interfaces": {"ports": [{"idx": 1, "state": "UP", "speedMbps": 2500, "maxSpeedMbps": 2500}, {"idx": 2, "state": "DOWN", "maxSpeedMbps": 1000}]}}, 200
             if path.endswith("/devices"):
                 return {"data": devices}, 200
@@ -235,6 +592,150 @@ class UniFiAPITests(unittest.TestCase):
         self.assertEqual(_v2_site_path("default", "wan/enriched-configuration"), "/proxy/network/v2/api/site/default/wan/enriched-configuration")
         self.assertEqual(_legacy_site_path("default", "stat/health"), "/proxy/network/api/s/default/stat/health")
         self.assertNotIn("uuid-123", _v2_site_path("default", "topology"))
+
+    def test_verified_pro_max_24_api_identity_resolves_in_runtime_descriptor(self):
+        descriptor = _device_descriptor(
+            {"id": "synthetic-device", "model": "USW Pro Max 24 PoE", "type": "switch"},
+            include_capabilities=True,
+        )
+        self.assertEqual(descriptor["model"], "USW Pro Max 24 PoE")
+        self.assertEqual(descriptor["model_id"], "USW-Pro-Max-24-PoE")
+        self.assertEqual(descriptor["model_profile_status"], "known")
+        self.assertEqual(
+            descriptor["capabilities"]["poe"]["absolute_max_poe_budget_w"],
+            400,
+        )
+
+    def test_shared_device_name_extraction_uses_priority_and_skips_invalid_values(self):
+        cases = (
+            ({"label": "Label Only"}, "Label Only"),
+            ({"name": "", "label": "Label Fallback"}, "Label Fallback"),
+            ({"name": "   ", "display_name": "  Display Name  ", "label": "Label"}, "Display Name"),
+            ({"name": 123, "display_name": [], "displayName": "Camel Name", "label": "Label"}, "Camel Name"),
+            ({"name": None, "display_name": "", "displayName": " ", "hostname": "Host Name", "label": "Label"}, "Host Name"),
+            ({"name": "Preferred", "display_name": "Second", "displayName": "Third", "hostname": "Fourth", "label": "Last"}, "Preferred"),
+            ({"name": {"value": "not a string"}, "display_name": None, "displayName": False, "hostname": "", "label": "  Final Label  "}, "Final Label"),
+            ({"name": "  ", "display_name": 9, "displayName": None, "hostname": [], "label": ""}, None),
+        )
+        for record, expected in cases:
+            with self.subTest(record=record):
+                self.assertEqual(_device_name(record), expected)
+
+    def test_identity_descriptor_and_uplink_share_label_only_name(self):
+        target_id = "udm-se-target"
+        model = "UniFi Dream Machine PRO SE"
+        inventory = [
+            {"id": target_id, "name": "", "label": "UDM SE", "model": model, "type": "gateway"},
+            {"id": "second-udm-se", "name": "UDM SE", "model": model, "type": "gateway"},
+        ]
+        target = {"id": target_id, "name": "   ", "label": "UDM SE", "model": model, "type": "gateway"}
+        identity = _identity({"name": "Controller Name", "model": "UCG Max"}, inventory, target)
+        descriptors = [_device_descriptor(device) for device in inventory]
+        _, uplinks = _wans_and_uplinks(inventory, target)
+
+        self.assertEqual(identity["display_name"], "UDM SE")
+        self.assertEqual(identity["model"], model)
+        self.assertEqual([item["name"] for item in descriptors], ["UDM SE", "UDM SE"])
+        self.assertEqual([item["name"] for item in uplinks], ["UDM SE", "UDM SE"])
+        self.assertEqual([item["device_id"] for item in descriptors], [target_id, "second-udm-se"])
+
+    def test_identity_name_fallback_requires_resolved_exact_target(self):
+        controller = {"name": "Controller Name", "model": "UCG Max"}
+        inventory = [{"id": "another-device", "label": "Do Not Borrow", "model": "UCG Max"}]
+        unresolved = _identity(controller, inventory, None) or {}
+        self.assertNotIn("display_name", unresolved)
+        self.assertNotIn("model", unresolved)
+        self.assertNotIn(
+            "display_name",
+            _identity(controller, inventory, {"model": "UniFi Dream Machine PRO SE"}) or {},
+        )
+        self.assertNotIn(
+            "model",
+            _identity(controller, inventory, {"id": "unresolved", "model": None}) or {},
+        )
+
+    def test_target_inventory_label_beats_gateway_name_using_shared_field_priority(self):
+        identity = _identity(
+            {},
+            [{"id": "gateway-1", "name": "", "display_name": "Inventory Display", "label": "Inventory Label"}],
+            {"id": "gateway-1", "name": "Gateway Name", "label": "Gateway Label", "model": "UDW"},
+        )
+        self.assertEqual(identity["display_name"], "Inventory Display")
+
+    def test_full_telemetry_preserves_custom_name_across_identity_inventory_and_uplink(self):
+        gateway_id = "gateway-custom-name"
+        custom_name = "Warehouse Gateway"
+        model = "UniFi Dream Machine PRO SE"
+        inventory = [{"id": gateway_id, "name": "", "label": custom_name, "model": model, "type": "gateway", "state": "ONLINE"}]
+        telemetry = _telemetry(
+            {
+                "info": {"name": "Controller Name", "model": "UCG Max"},
+                "devices": {"data": inventory},
+                "device_detail": {"id": gateway_id, "model": model, "interfaces": {"ports": []}},
+                "clients": {"data": []}, "networks": {"data": []},
+            },
+            target={"id": gateway_id, "model": model},
+        )
+        self.assertEqual(telemetry["identity"]["display_name"], custom_name)
+        self.assertEqual(telemetry["devices"]["items"][0]["name"], custom_name)
+        self.assertEqual(telemetry["uplinks"][0]["name"], custom_name)
+        self.assertEqual(telemetry["identity"]["model"], model)
+
+    def test_gateway_display_name_comes_from_exact_inventory_identity(self):
+        info = {"name": "Network Controller", "firmwareVersion": "11.0.104"}
+        devices = [
+            {"id": "gateway-1", "name": "UDM SE", "model": "UniFi Dream Machine PRO SE", "type": "gateway"},
+            {"id": "gateway-2", "name": "UDM SE", "model": "UCG Max", "type": "gateway"},
+        ]
+        identity = _identity(
+            info,
+            devices,
+            {"id": "gateway-1", "name": "Stale detail label", "model": "UniFi Dream Machine PRO SE"},
+        )
+        self.assertEqual(identity["display_name"], "UDM SE")
+        self.assertEqual(identity["model"], "UniFi Dream Machine PRO SE")
+        self.assertNotEqual(identity["display_name"], info["name"])
+
+    def test_gateway_identity_never_fabricates_display_name_from_controller_or_model(self):
+        identity = _identity(
+            {"name": "Network Controller"},
+            [{"id": "another-gateway", "name": "Renamed Device", "model": "UCG Max"}],
+            {"id": "selected-gateway", "model": "UniFi Dream Machine PRO SE"},
+        )
+        self.assertNotIn("display_name", identity)
+        self.assertEqual(identity["model"], "UniFi Dream Machine PRO SE")
+
+    def test_controller_wide_model_never_falls_back_without_verified_target_model(self):
+        info = {"model": "UCG Max", "firmwareVersion": "11.0.104"}
+        inventory = [{
+            "id": "selected-gateway", "name": "Renamed Gateway",
+            "model": "UCG Max", "type": "gateway",
+        }]
+        cases = {
+            "target_missing": None,
+            "target_model_missing": {"id": "selected-gateway"},
+            "target_model_null": {"id": "selected-gateway", "model": None},
+        }
+        for label, target in cases.items():
+            with self.subTest(label=label):
+                identity = _identity(info, inventory, target)
+                self.assertNotIn("model", identity or {})
+                if target is not None:
+                    self.assertEqual((identity or {}).get("firmware"), "11.0.104")
+                    self.assertEqual((identity or {}).get("display_name"), "Renamed Gateway")
+
+    def test_verified_target_model_is_retained_without_controller_fallback(self):
+        identity = _identity(
+            {"model": "UDW", "firmwareVersion": "11.0.104"},
+            [],
+            {"id": "selected-gateway", "model": "UniFi Dream Machine PRO SE"},
+        )
+        self.assertEqual(identity["model"], "UniFi Dream Machine PRO SE")
+
+    def test_device_descriptor_does_not_copy_model_into_observed_name(self):
+        descriptor = _device_descriptor({"id": "device-without-name", "model": "UniFi Dream Machine PRO SE"})
+        self.assertNotIn("name", descriptor)
+        self.assertEqual(descriptor["model"], "UniFi Dream Machine PRO SE")
 
     def test_missing_internal_reference_never_guesses_default(self):
         sites = _site_records({"data": [{"id": "uuid-123", "name": "Main"}]})
@@ -335,7 +836,7 @@ class UniFiAPITests(unittest.TestCase):
 
     def test_udw_wan_speed_uses_explicit_wan_record_not_target_ports(self):
         from unifi_api import _wans_and_uplinks
-        devices = [{"id": "udw-1", "model": "UDW", "name": "UDW", "state": "ONLINE"}]
+        devices = [{"id": "udw-1", "model": "UDW", "name": "UDW", "type": "gateway", "state": "ONLINE"}]
         target_detail = {"id": "udw-1", "interfaces": {"ports": [{"idx": 1, "speedMbps": 2500, "maxSpeedMbps": 10000}]}}
         wans, _ = _wans_and_uplinks(
             devices,
@@ -490,7 +991,7 @@ class UniFiAPITests(unittest.TestCase):
         devices = [
             {"id": "ap-1", "model": "U6 Mesh", "name": "AP", "state": "ONLINE"},
             {"id": "switch-1", "model": "USW", "name": "Switch", "state": "OFFLINE"},
-            {"id": "udw-1", "model": "UDW", "name": "UDW", "state": "ONLINE"},
+            {"id": "udw-1", "model": "UDW", "name": "UDW", "type": "gateway", "state": "ONLINE"},
         ]
         legacy = {"data": [
             {"device_id": "switch-1", "port_table": [{"port_idx": 8, "up": False}]},
@@ -636,7 +1137,7 @@ class UniFiAPITests(unittest.TestCase):
         records, _ = _ports({"data": []}, devices[0], {}, 1.0, devices=devices)
         self.assertEqual(records, [{
             "device_id": "mesh-1", "port_idx": 1, "name": "Port 1", "connector": "rj45",
-            "model_profile_status": "known", "media": "rj45", "roles": ["lan", "uplink", "data_in"], "poe_in": True, "poe_out": False,
+            "model_profile_status": "known", "media": "rj45", "roles": ["lan"], "poe_in": True, "poe_out": False,
             "model_id": "U6-Mesh", "max_speed_mbps": 1000.0,
             "poe_standard": "poe", "poe": {"supported": False, "class": "poe"},
         }])
@@ -645,7 +1146,7 @@ class UniFiAPITests(unittest.TestCase):
         calls = []
         devices = [
             {"id": "ap-1", "model": "U6", "name": "AP", "state": "ONLINE"},
-            {"id": "udw-1", "model": "UDW", "name": "UDW", "state": "ONLINE"},
+            {"id": "udw-1", "model": "UDW", "name": "UDW", "type": "gateway", "state": "ONLINE"},
             {"id": "switch-1", "model": "USW", "name": "Switch", "state": "ONLINE"},
         ]
         result = UniFiAPICollector(self.config, request=self._fixture_request(calls, devices=devices), target_profile="udw").collect()
@@ -653,13 +1154,153 @@ class UniFiAPITests(unittest.TestCase):
         self.assertIsNone(result["error"])
         self.assertEqual(result["telemetry"]["identity"]["model"], "UDW")
 
+    def test_target_uses_runtime_gateway_evidence_not_hint_or_name(self):
+        historical_name_only = {"id": "old", "model": "unknown", "name": "UDW", "state": "OFFLINE"}
+        observed_gateway = {"id": "current", "model": "UCG Max", "type": "gateway", "state": "ONLINE"}
+        for devices in ([historical_name_only, observed_gateway], [observed_gateway, historical_name_only]):
+            selected = _target_device(devices, "udw")
+            self.assertEqual(selected["id"], "current")
+
+    def test_catalog_gateway_alias_can_qualify_role_but_multiple_live_gateways_are_ambiguous(self):
+        selected = _target_device([{"id": "gw", "model": "UniFi Dream Wall", "state": "ONLINE"}])
+        self.assertEqual(selected["id"], "gw")
+        with self.assertRaisesRegex(APIError, "api_target_ambiguity"):
+            _target_device([
+                {"id": "gw1", "model": "UCG Max", "state": "ONLINE"},
+                {"id": "gw2", "type": "gateway", "model": "Future Console", "state": "ONLINE"},
+            ])
+
+    def test_udm_se_runtime_catalog_identity_wins_over_legacy_config_hint(self):
+        resolved = resolve_model(MODEL_CATALOG, "UniFi Dream Machine PRO SE", kind="api_model")
+        self.assertEqual(resolved["canonical_sku"], "UDM-SE")
+        devices = [
+            {"id": "old", "model": "UniFi Dream Wall", "type": "gateway", "managementIp": "192.0.2.10", "state": "OFFLINE"},
+            {"id": "current", "model": "UniFi Dream Machine PRO SE", "managementIp": "192.0.2.11", "state": "ONLINE"},
+        ]
+        target = _target_device(devices, "udw", target_host="192.0.2.11")
+        self.assertEqual(target["id"], "current")
+
+    def test_multiple_live_gateways_require_exact_configured_ip_match(self):
+        devices = [
+            {"id": "old", "model": "UCG Max", "managementIp": "192.0.2.10", "state": "ONLINE"},
+            {"id": "current", "type": "gateway", "model": "Future Gateway", "managementIp": "192.0.2.11", "state": "ONLINE"},
+        ]
+        self.assertEqual(_target_device(devices, "ucg-max", target_host="192.0.2.11")["id"], "current")
+        with self.assertRaisesRegex(APIError, "api_target_ambiguity"):
+            _target_device(devices, target_host="192.0.2.12")
+
+    def test_runtime_ssh_interface_mac_proves_gateway_when_management_ip_differs(self):
+        devices = [{
+            "id": "current", "type": "gateway", "model": "UniFi Dream Wall",
+            "managementIp": "10.10.0.1", "macAddress": "02:11:22:33:44:55", "state": "ONLINE",
+        }]
+        selected = _target_device(
+            devices, target_host="192.0.2.1",
+            ssh_identity={"local_addresses": ["192.0.2.1/24"], "interface_macs": ["02:11:22:33:44:55"]},
+        )
+        self.assertEqual(selected["id"], "current")
+
+    def test_sanitized_live_udw_multi_address_fixture_resolves_by_authenticated_interface_mac(self):
+        fixture = json.loads((ROOT / "unifi_fixtures" / "udw-live-multi-address-identity.json").read_text(encoding="utf-8"))
+        self.assertEqual(fixture["fixture_kind"], "sanitized_live_identity_observation")
+        self.assertFalse(fixture["observed_identity_relations"]["api_management_ip_equals_configured_target"])
+        self.assertFalse(fixture["observed_identity_relations"]["api_management_ip_in_ssh_local_addresses"])
+        self.assertTrue(fixture["observed_identity_relations"]["api_mac_in_ssh_interface_macs"])
+        self.assertEqual(fixture["live_projection_summary"]["physical_port_count"], 20)
+        selected = _target_device(
+            [fixture["api_gateway_inventory"]],
+            target_host=fixture["configured_ssh_target"],
+            ssh_identity=fixture["ssh_authenticated_host"],
+        )
+        self.assertEqual(selected["id"], fixture["legacy_stat_device_gateway_ref"])
+        self.assertEqual(selected["model"], "UniFi Dream Wall")
+
+    def test_target_identity_conflicting_ip_and_mac_proofs_fail_closed(self):
+        devices = [
+            {"id": "ip-match", "type": "gateway", "model": "Future Gateway", "managementIp": "192.0.2.1", "macAddress": "02:00:00:00:00:01", "state": "ONLINE"},
+            {"id": "mac-match", "type": "gateway", "model": "Future Gateway", "managementIp": "192.0.2.2", "macAddress": "02:00:00:00:00:02", "state": "ONLINE"},
+        ]
+        with self.assertRaisesRegex(APIError, "api_target_identity_mismatch"):
+            _target_device(
+                devices, target_host="192.0.2.1",
+                ssh_identity={"interface_macs": ["02:00:00:00:00:02"]},
+            )
+
+    def test_exact_target_ip_disambiguates_live_and_unknown_state_gateways(self):
+        selected = _target_device([
+            {"id": "live-other", "type": "gateway", "model": "Future Gateway", "managementIp": "192.0.2.10", "state": "ONLINE"},
+            {"id": "ssh-target", "type": "gateway", "model": "Future Gateway", "managementIp": "192.0.2.11"},
+        ], target_host="192.0.2.11")
+        self.assertEqual(selected["id"], "ssh-target")
+
+    def test_offline_historical_gateway_does_not_beat_one_live_gateway(self):
+        selected = _target_device([
+            {"id": "old", "model": "UCG Max", "state": "OFFLINE"},
+            {"id": "current", "type": "gateway", "model": "Future Gateway", "state": "ONLINE"},
+        ], "ucg-max")
+        self.assertEqual(selected["id"], "current")
+
+    def test_online_gateway_is_not_selected_over_an_unknown_state_candidate(self):
+        with self.assertRaisesRegex(APIError, "api_target_ambiguity"):
+            _target_device([
+                {"id": "online", "type": "gateway", "model": "Future Gateway", "state": "ONLINE"},
+                {"id": "unknown-state", "type": "gateway", "model": "Future Gateway"},
+            ])
+
+    def test_configured_ip_does_not_fall_back_to_unmatched_gateway_with_missing_addresses(self):
+        with self.assertRaisesRegex(APIError, "api_target_ambiguity"):
+            _target_device([
+                {"id": "online", "type": "gateway", "model": "Future Gateway", "state": "ONLINE"},
+                {"id": "unqualified", "type": "gateway", "model": "Future Gateway", "state": "ONLINE"},
+            ], target_host="192.0.2.11")
+
+    def test_unverified_gateway_keeps_site_observations_and_reports_identity_separately(self):
+        calls = []
+        devices = [{"id": "gateway", "type": "gateway", "model": "UCG Max", "managementIp": "192.0.2.99", "state": "ONLINE"}]
+        collector = UniFiAPICollector(
+            self.config, request=self._fixture_request(calls, devices=devices),
+            target_profile="udw", ssh_target_host="192.0.2.1",
+        )
+        result = collector.collect()
+        self.assertEqual(result["status"], "partial")
+        devices_endpoint = next(item for item in result["endpoints"] if item["name"] == "devices")
+        self.assertEqual(devices_endpoint["status"], "ok")
+        endpoint = next(item for item in result["endpoints"] if item["name"] == "target_identity")
+        self.assertEqual(endpoint["error"]["code"], "api_target_identity_unresolved")
+        self.assertFalse(any("/statistics/latest" in path for path in calls))
+        self.assertNotIn("model", result["telemetry"]["identity"] or {})
+        self.assertTrue(any(path.endswith("/clients") for path in calls))
+        self.assertTrue(any(path.endswith("/stat/device") for path in calls))
+        self.assertEqual(result["telemetry"]["devices"]["total"], 1)
+
+    def test_detail_model_conflict_is_diagnosed_and_target_identity_is_withheld(self):
+        calls = []
+        devices = [{"id": "udw-1", "model": "UCG Max", "type": "gateway", "state": "ONLINE"}]
+        request = self._fixture_request(calls, devices=devices)
+
+        def mismatched_detail(config, path, key):
+            payload, status = request(config, path, key)
+            if path.endswith("/devices/udw-1"):
+                payload = dict(payload)
+                payload["model"] = "UniFi Dream Wall"
+            return payload, status
+
+        result = UniFiAPICollector(
+            self.config, request=mismatched_detail,
+        ).collect()
+        endpoint = next(item for item in result["endpoints"] if item["name"] == "device_detail")
+        self.assertEqual(endpoint["error"]["code"], "api_target_identity_mismatch")
+        self.assertNotIn("model", result["telemetry"]["identity"] or {})
+        self.assertFalse(any(path.endswith("/statistics/latest") for path in calls))
+
     def test_missing_target_is_explicit_error(self):
         calls = []
         devices = [{"id": "ap-1", "model": "U6", "name": "AP", "state": "ONLINE"}]
         result = UniFiAPICollector(self.config, request=self._fixture_request(calls, devices=devices), target_profile="udw").collect()
         self.assertEqual(result["status"], "partial")
         self.assertEqual(result["error"]["code"], "api_partial_failure")
-        self.assertEqual(next(item for item in result["endpoints"] if item["name"] == "devices")["error"]["code"], "api_target_resolution")
+        self.assertEqual(next(item for item in result["endpoints"] if item["name"] == "target_identity")["error"]["code"], "api_target_resolution")
+        self.assertTrue(any(path.endswith("/clients") for path in calls))
 
     def test_optional_endpoint_404_is_unsupported_without_degrading_status(self):
         calls = []
@@ -750,6 +1391,30 @@ class UniFiAPITests(unittest.TestCase):
         info = next(item for item in result["endpoints"] if item["name"] == "info")
         self.assertEqual(info["error"]["code"], "api_parse_failure")
 
+    def test_http_json_decode_failure_remains_distinct_from_normalization_failure(self):
+        class Response:
+            status = 200
+            def read(self, _limit):
+                return b"{not-json"
+            def getheader(self, name, default=""):
+                return "application/json" if name == "Content-Type" else default
+
+        class Connection:
+            def __init__(self, *args, **kwargs):
+                self.sock = SimpleNamespace(getpeercert=lambda **kwargs: b"fixture-cert")
+            def connect(self):
+                pass
+            def request(self, method, path, headers):
+                pass
+            def getresponse(self):
+                return Response()
+            def close(self):
+                pass
+
+        with patch("unifi_api.HTTPSConnection", Connection), self.assertRaises(APIError) as captured:
+            _request(self.config, "/proxy/network/integration/v1/info", "fixture-only-key")
+        self.assertEqual(captured.exception.code, "api_parse_failure")
+
     def test_telemetry_normalization_failure_is_contained(self):
         calls = []
         with patch("unifi_api._telemetry", side_effect=ValueError("unexpected shape")):
@@ -760,7 +1425,7 @@ class UniFiAPITests(unittest.TestCase):
         normalization = next(item for item in result["endpoints"] if item["name"] == "normalization")
         self.assertTrue(normalization["required"])
         self.assertEqual(normalization["status"], "error")
-        self.assertEqual(normalization["error"]["code"], "api_parse_failure")
+        self.assertEqual(normalization["error"]["code"], "api_normalization_failure")
 
     def test_api_endpoint_registry_has_no_root_resources(self):
         self.assertEqual(API_ENDPOINTS, (

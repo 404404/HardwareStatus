@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/cppla/serverstatus/server/contracts"
 )
 
 func TestStatsStartupDegradesSafelyAndRewritesInvalidFiles(t *testing.T) {
@@ -47,6 +50,79 @@ func TestStatsStartupDegradesSafelyAndRewritesInvalidFiles(t *testing.T) {
 				t.Fatalf("atomic-write temporary files remain: %v, %v", matches, err)
 			}
 		})
+	}
+}
+
+func TestDeviceV2StateWriteIsIndependentFromLegacyStatsFailure(t *testing.T) {
+	registry := testRegistry(testRegistryDevice("device-alpha", "Alpha", 10, true, "device_v2", nil))
+	app := newMultiDeviceTestApp(t, minimalTestConfig(), registry, contracts.LegacyMappingDocument{Version: 1})
+	statePath := app.opts.PersistencePath
+	blockingFile := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blockingFile, []byte("block"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app.opts.StatsPath = filepath.Join(blockingFile, "stats.json")
+	now := time.Now().UTC()
+	if _, err := app.ingestDeviceUpdateAt(deviceIngestRequest{
+		DeviceID: "device-alpha", ProtocolMode: "device_v2",
+		CollectedAt: now, FlatStats: []byte(`{"cpu":42}`), Generation: 1,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := app.PersistStats(); err == nil {
+		t.Fatal("legacy stats path failure was not reported")
+	}
+	state, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("Device v2 state was not written after legacy stats failure: %v", err)
+	}
+	var persisted map[string]any
+	if err := json.Unmarshal(state, &persisted); err != nil {
+		t.Fatalf("Device v2 state written after stats failure is invalid JSON: %v", err)
+	}
+	devices, ok := persisted["devices"].([]any)
+	if !ok {
+		t.Fatalf("persisted Device v2 state has no devices array: %#v", persisted)
+	}
+	foundDevice := false
+	for _, rawDevice := range devices {
+		device, ok := rawDevice.(map[string]any)
+		if ok && device["device_id"] == "device-alpha" {
+			foundDevice = true
+			break
+		}
+	}
+	if !foundDevice {
+		t.Fatalf("persisted Device v2 state omitted the accepted device: %#v", persisted["devices"])
+	}
+	status := app.persistenceHealthStatus()
+	if status["stats"] != "error" || status["device_v2_state"] != "ok" {
+		t.Fatalf("health did not distinguish stats and Device v2 persistence: %#v", status)
+	}
+	response := performRequest(app.router(), "GET", "/api/health", "", "")
+	var health map[string]any
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &health) != nil || health["ok"] != true {
+		t.Fatalf("process health contract unexpectedly failed: status=%d body=%s", response.Code, response.Body.String())
+	}
+	healthPersistence, ok := health["persistence"].(map[string]any)
+	if !ok || healthPersistence["stats"] != "error" || healthPersistence["device_v2_state"] != "ok" {
+		t.Fatalf("HTTP health hid independent persistence outcomes: %#v", health["persistence"])
+	}
+}
+
+func TestPersistenceFailureLoggingIsRateLimitedAndRecoveryIsVisible(t *testing.T) {
+	app := newTestApp(t, minimalTestConfig())
+	var output bytes.Buffer
+	app.logger = log.New(&output, "", 0)
+	app.recordPersistenceResult(os.ErrPermission)
+	app.recordPersistenceResult(os.ErrPermission)
+	if got := strings.Count(output.String(), "persistence write failed"); got != 1 {
+		t.Fatalf("repeated persistence error was not rate limited: %q", output.String())
+	}
+	app.recordPersistenceResult(nil)
+	if !strings.Contains(output.String(), "persistence writes recovered") {
+		t.Fatalf("recovery transition was not logged: %q", output.String())
 	}
 }
 

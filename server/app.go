@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -115,10 +116,21 @@ type App struct {
 	certMu sync.RWMutex
 	certs  map[string]*CertState
 
-	statsWake chan struct{}
-	persistMu sync.Mutex
-	logger    *log.Logger
+	statsWake          chan struct{}
+	persistMu          sync.Mutex
+	logger             *log.Logger
+	persistenceFailure atomic.Bool
+	persistenceLastLog atomic.Int64
+	statsWriteStatus   atomic.Int32
+	stateWriteStatus   atomic.Int32
 }
+
+const (
+	persistenceWriteNotChecked int32 = iota
+	persistenceWriteOK
+	persistenceWriteFailed
+	persistenceWriteNotConfigured
+)
 
 func NewApp(opts Options) (*App, error) {
 	var err error
@@ -130,6 +142,12 @@ func NewApp(opts Options) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := os.MkdirAll(filepath.Dir(opts.StatsPath), 0o755); err != nil {
+		return nil, errors.New("stats persistence path is unavailable")
+	}
+	if err := probeStatsPath(opts.StatsPath); err != nil {
+		return nil, errors.New("stats persistence path is unavailable")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &App{
 		opts:      opts,
@@ -139,7 +157,7 @@ func NewApp(opts Options) (*App, error) {
 		nodes:     make(map[string]*NodeState),
 		certs:     make(map[string]*CertState),
 		statsWake: make(chan struct{}, 1),
-		logger:    log.New(os.Stdout, "serverstatus ", log.LstdFlags|log.Lmicroseconds),
+		logger:    log.New(os.Stdout, "hardwarestatus-server ", log.LstdFlags|log.Lmicroseconds),
 	}
 	if err := app.loadMultiDeviceRuntime(runtime); err != nil {
 		cancel()
@@ -156,6 +174,8 @@ func NewApp(opts Options) (*App, error) {
 			return nil, errors.New("multi-device persistence path is unavailable")
 		}
 		paths.close()
+	} else {
+		app.stateWriteStatus.Store(persistenceWriteNotConfigured)
 	}
 	if err := app.configureDeviceEndpoint(); err != nil {
 		cancel()
@@ -178,7 +198,7 @@ func (a *App) StartBackground() {
 func (a *App) Close() {
 	a.cancel()
 	a.disconnectAll("Server shutting down...")
-	_ = a.PersistStats()
+	a.PersistStats()
 }
 
 func (a *App) ConfigSnapshot() ConfigDocument {
@@ -314,8 +334,27 @@ func (a *App) statsLoop() {
 		case <-ticker.C:
 		case <-a.statsWake:
 		}
-		if err := a.PersistStats(); err != nil {
-			a.logger.Printf("write stats: %v", err)
+		a.PersistStats()
+	}
+}
+
+func (a *App) recordPersistenceResult(err error) {
+	if err == nil {
+		if a.persistenceFailure.Swap(false) {
+			a.logger.Printf("persistence writes recovered")
+		}
+		return
+	}
+	a.persistenceFailure.Store(true)
+	now := time.Now().Unix()
+	for {
+		last := a.persistenceLastLog.Load()
+		if now-last < 60 {
+			return
+		}
+		if a.persistenceLastLog.CompareAndSwap(last, now) {
+			a.logger.Printf("persistence write failed: %v", err)
+			return
 		}
 	}
 }
@@ -459,17 +498,52 @@ func (a *App) snapshotStatsAt(consumeReload bool, now time.Time) map[string]any 
 func (a *App) PersistStats() error {
 	a.persistMu.Lock()
 	defer a.persistMu.Unlock()
-	if err := writeStatsFile(a.opts.StatsPath, a.snapshotStats(true)); err != nil {
-		return err
+	statsErr := writeStatsFile(a.opts.StatsPath, a.snapshotStats(true))
+	if statsErr == nil {
+		a.statsWriteStatus.Store(persistenceWriteOK)
+	} else {
+		a.statsWriteStatus.Store(persistenceWriteFailed)
 	}
 	if a.registry == nil {
-		return nil
+		a.stateWriteStatus.Store(persistenceWriteNotConfigured)
+		a.recordPersistenceResult(statsErr)
+		return statsErr
 	}
 	snapshot, err := a.snapshotPersistenceV2(time.Now())
 	if err != nil {
-		return err
+		a.stateWriteStatus.Store(persistenceWriteFailed)
+		combined := errors.Join(statsErr, err)
+		a.recordPersistenceResult(combined)
+		return combined
 	}
-	return writePersistenceV2(a.opts.PersistencePath, snapshot)
+	stateErr := writePersistenceV2(a.opts.PersistencePath, snapshot)
+	if stateErr == nil {
+		a.stateWriteStatus.Store(persistenceWriteOK)
+	} else {
+		a.stateWriteStatus.Store(persistenceWriteFailed)
+	}
+	combined := errors.Join(statsErr, stateErr)
+	a.recordPersistenceResult(combined)
+	return combined
+}
+
+func (a *App) persistenceHealthStatus() map[string]string {
+	status := func(value int32) string {
+		switch value {
+		case persistenceWriteOK:
+			return "ok"
+		case persistenceWriteFailed:
+			return "error"
+		case persistenceWriteNotConfigured:
+			return "not_configured"
+		default:
+			return "not_yet_checked"
+		}
+	}
+	return map[string]string{
+		"stats":           status(a.statsWriteStatus.Load()),
+		"device_v2_state": status(a.stateWriteStatus.Load()),
+	}
 }
 
 func monthResetWindow(now time.Time, monthStart int) bool {

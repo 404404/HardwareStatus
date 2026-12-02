@@ -1,41 +1,59 @@
-ARG ALPINE_IMAGE=alpine:3.13
-ARG VERSION=2.5
+ARG ALPINE_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+ARG VERSION=3.0
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 ARG SOURCE_URL=https://github.com/404404/HardwareStatus
-ARG CATALOG_REVISION=486dacbcb8d0f14e5ee171ce99c6a5ffabc0fb62
-ARG CATALOG_SCHEMA_VERSION=1
-ARG CATALOG_SHA256=2251eddb656af89483a3497ca2fe46bf60339c3f96ae38b3390761d7f379a371
+ARG CATALOG_REVISION=1387116c9daa723ef29c7dee6164ee27b696e147
+ARG CATALOG_SCHEMA_VERSION=2
+ARG CATALOG_SHA256=dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6
 FROM ${ALPINE_IMAGE}
 
-ARG VERSION=2.5
+ARG ALPINE_IMAGE
+ARG VERSION=3.0
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 ARG SOURCE_URL=https://github.com/404404/HardwareStatus
-ARG CATALOG_REVISION=486dacbcb8d0f14e5ee171ce99c6a5ffabc0fb62
-ARG CATALOG_SCHEMA_VERSION=1
-ARG CATALOG_SHA256=2251eddb656af89483a3497ca2fe46bf60339c3f96ae38b3390761d7f379a371
+ARG CATALOG_REVISION=1387116c9daa723ef29c7dee6164ee27b696e147
+ARG CATALOG_SCHEMA_VERSION=2
+ARG CATALOG_SHA256=dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6
 
 LABEL org.opencontainers.image.title="HardwareStatus Client" \
-    org.opencontainers.image.description="HardwareStatus host and Hermes profile collector" \
+    org.opencontainers.image.description="HardwareStatus host and optional Hermes Agent collector" \
     org.opencontainers.image.version="${VERSION}" \
     org.opencontainers.image.revision="${VCS_REF}" \
     org.opencontainers.image.created="${BUILD_DATE}" \
     org.opencontainers.image.source="${SOURCE_URL}" \
     org.opencontainers.image.licenses="MIT" \
-    io.hermesstatus.component="client" \
-    io.hermesstatus.unifi.catalog.revision="${CATALOG_REVISION}" \
-    io.hermesstatus.unifi.catalog.schema_version="${CATALOG_SCHEMA_VERSION}" \
-    io.hermesstatus.unifi.catalog.sha256="${CATALOG_SHA256}"
+    io.hardwarestatus.component="client" \
+    io.hardwarestatus.runtime.alpine="3.24.4" \
+    io.hardwarestatus.runtime.base="${ALPINE_IMAGE}" \
+    io.hardwarestatus.runtime.python="3.14" \
+    io.hardwarestatus.runtime.package-source="alpine-v3.24-main-community" \
+    io.hardwarestatus.unifi.catalog.revision="${CATALOG_REVISION}" \
+    io.hardwarestatus.unifi.catalog.schema_version="${CATALOG_SCHEMA_VERSION}" \
+    io.hardwarestatus.unifi.catalog.sha256="${CATALOG_SHA256}"
 WORKDIR /app
 
 # smartmontools reads the configured host device; util-linux provides lscpu.
-RUN apk add --no-cache python3 py3-psutil py3-yaml iproute2 procps smartmontools util-linux openssh-client \
+# This changed package-install instruction invalidates the old BuildKit layer. --no-cache refreshes the pinned v3.24 repositories.
+RUN apk add --no-cache ca-certificates python3 py3-psutil py3-yaml iproute2 procps smartmontools util-linux openssh-client-default \
+    && apk add --no-cache --upgrade \
+      'libcrypto3>=3.5.9-r2' \
+      'libssl3>=3.5.9-r2' \
     && mkdir -p /host/etc.defaults \
-    && touch /host/etc.defaults/VERSION
+    && touch /host/etc.defaults/VERSION \
+    && test "$(cat /etc/alpine-release)" = "3.24.4" \
+    && python3 -c 'import sys; assert sys.version_info[:2] == (3, 14)' \
+    && python3 -c 'import psutil, yaml; assert psutil.__version__; assert yaml.__version__' \
+    && command -v smartctl >/dev/null \
+    && command -v lsblk >/dev/null \
+    && command -v lscpu >/dev/null \
+    && command -v ssh >/dev/null \
+    && command -v ss >/dev/null
 
 COPY clients/client-linux.py /app/client-linux.py
 COPY clients/client-psutil.py /app/client-psutil.py
+COPY clients/runtime_sampling.py /app/runtime_sampling.py
 COPY clients/multi_device_contracts.py /app/multi_device_contracts.py
 COPY clients/client_config_v1.py /app/client_config_v1.py
 COPY clients/secure_file.py /app/secure_file.py
@@ -72,11 +90,11 @@ ENV INTERVAL=1 \
     HARDWARE_INTERVAL=600 \
     DOCKER_INTERVAL=60 \
     DOCKER_CONTAINER_LIMIT=0 \
-    CLIENT_STATUS_DIR=/var/lib/serverstatus-client \
+    CLIENT_STATUS_DIR=/var/lib/hardwarestatus-client \
     HERMES_EXPORT_CONFIG=/app/hermes-exporter.json \
     HERMES_ROOT=/home/hermes \
-    HERMES_STATUS_DIR=/var/lib/serverstatus-client/hermes \
-    HERMES_STATUS_FILE=/var/lib/serverstatus-client/hermes/hermes.json \
+    HERMES_STATUS_DIR=/var/lib/hardwarestatus-client/hermes \
+    HERMES_STATUS_FILE=/var/lib/hardwarestatus-client/hermes/hermes.json \
     HERMES_EXPORT_ENABLED=true \
     HERMES_EXPORT_INTERVAL=600 \
     HERMES_SNAPSHOT_INTERVAL=10 \
@@ -95,12 +113,13 @@ ENV INTERVAL=1 \
     EASYTIER_INTERVAL_SECONDS=30 \
     EASYTIER_TIMEOUT_SECONDS=5 \
     EASYTIER_ADMINISTRATIVE_ROLE= \
-    HERMESSTATUS_CLIENT_VERSION=${VERSION} \
-    HERMESSTATUS_CLIENT_REVISION=${VCS_REF} \
-    HERMESSTATUS_CLIENT_BUILD_TIME=${BUILD_DATE} \
-    HERMESSTATUS_UNIFI_CATALOG_REVISION=${CATALOG_REVISION} \
-    HERMESSTATUS_UNIFI_CATALOG_SCHEMA_VERSION=${CATALOG_SCHEMA_VERSION} \
-    HERMESSTATUS_UNIFI_CATALOG_SHA256=${CATALOG_SHA256}
+    HARDWARESTATUS_CLIENT_VERSION=${VERSION} \
+    HARDWARESTATUS_CLIENT_REVISION=${VCS_REF} \
+    HARDWARESTATUS_CLIENT_BUILD_TIME=${BUILD_DATE} \
+    HARDWARESTATUS_CLIENT_PROTOCOL=device_v2 \
+    HARDWARESTATUS_UNIFI_CATALOG_REVISION=${CATALOG_REVISION} \
+    HARDWARESTATUS_UNIFI_CATALOG_SCHEMA_VERSION=${CATALOG_SCHEMA_VERSION} \
+    HARDWARESTATUS_UNIFI_CATALOG_SHA256=${CATALOG_SHA256}
 
 RUN chmod +x /app/entrypoint.sh /app/unifi_askpass.py
 

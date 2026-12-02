@@ -1,6 +1,15 @@
-FROM golang:1.25-alpine AS builder
+ARG GO_BUILDER_IMAGE=golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+ARG SERVER_BASE_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+ARG GO_TOOLCHAIN_VERSION=1.27.4
+ARG GOAMD64=v1
 
-ARG VERSION=2.5
+FROM ${GO_BUILDER_IMAGE} AS builder
+
+ARG GO_BUILDER_IMAGE
+ARG GO_TOOLCHAIN_VERSION
+ARG GOAMD64
+
+ARG VERSION=3.0
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 ARG SOURCE_URL=https://github.com/404404/HardwareStatus
@@ -13,17 +22,29 @@ RUN go mod download
 COPY server/*.go ./
 COPY server/contracts ./contracts
 
-RUN CGO_ENABLED=0 GOOS=linux go build \
+RUN set -eu; \
+    test "$(go env GOVERSION)" = "go${GO_TOOLCHAIN_VERSION}"; \
+    test "$(go env GOARCH)" = "amd64"; \
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=${GOAMD64} go build \
     -trimpath \
     -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${VCS_REF} -X main.buildTime=${BUILD_DATE}" \
-    -o /out/serverstatus .
+    -o /out/hardwarestatus-server .; \
+    go version -m /out/hardwarestatus-server | grep -F "go${GO_TOOLCHAIN_VERSION}"; \
+    printf 'SERVER_BINARY_GO_BUILD=%s\n' "$(go version -m /out/hardwarestatus-server | sed -n '1s/.*: //p')"
 
-FROM alpine:3.22
+FROM ${SERVER_BASE_IMAGE}
 
-ARG VERSION=2.5
+ARG VERSION=3.0
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 ARG SOURCE_URL=https://github.com/404404/HardwareStatus
+ARG CATALOG_REVISION=1387116c9daa723ef29c7dee6164ee27b696e147
+ARG CATALOG_SCHEMA_VERSION=2
+ARG CATALOG_SHA256=dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6
+ARG SERVER_BASE_IMAGE
+ARG GO_BUILDER_IMAGE
+ARG GO_TOOLCHAIN_VERSION
+ARG GOAMD64
 
 LABEL maintainer="cppla <https://cpp.la>" \
     org.opencontainers.image.title="HardwareStatus Server" \
@@ -33,25 +54,33 @@ LABEL maintainer="cppla <https://cpp.la>" \
     org.opencontainers.image.created="${BUILD_DATE}" \
     org.opencontainers.image.source="${SOURCE_URL}" \
     org.opencontainers.image.licenses="MIT" \
-    io.hermesstatus.component="server"
+    io.hardwarestatus.component="server" \
+    io.hardwarestatus.runtime.alpine="3.24.4" \
+    io.hardwarestatus.runtime.base="${SERVER_BASE_IMAGE}" \
+    io.hardwarestatus.build.go.version="${GO_TOOLCHAIN_VERSION}" \
+    io.hardwarestatus.build.go.base="${GO_BUILDER_IMAGE}" \
+    io.hardwarestatus.build.goamd64="${GOAMD64}" \
+    io.hardwarestatus.unifi.catalog.revision="${CATALOG_REVISION}" \
+    io.hardwarestatus.unifi.catalog.schema_version="${CATALOG_SCHEMA_VERSION}" \
+    io.hardwarestatus.unifi.catalog.sha256="${CATALOG_SHA256}"
 
+# This changed package-install instruction invalidates the old BuildKit layer. --no-cache refreshes the pinned v3.24 repositories.
 RUN apk add --no-cache ca-certificates tzdata \
+    && apk add --no-cache --upgrade \
+      'libcrypto3>=3.5.9-r2' \
+      'libssl3>=3.5.9-r2' \
     && mkdir -p /app/config /app/data /app/web
 
-COPY --from=builder /out/serverstatus /usr/local/bin/serverstatus
+COPY --from=builder /out/hardwarestatus-server /usr/local/bin/hardwarestatus-server
+RUN ln -s /usr/local/bin/hardwarestatus-server /usr/local/bin/serverstatus
 COPY server/config.json /app/config/config.json
 COPY web /app/web/
 
-ENV TZ=Asia/Shanghai \
-    CONFIG_PATH=/app/config/config.json \
-    STATS_PATH=/app/data/stats.json \
-    WEB_DIR=/app/web \
-    HTTP_ADDR=:80 \
-    AGENT_ADDR=:35601
+ENV TZ=Asia/Shanghai
 
 EXPOSE 80 35601
 
 HEALTHCHECK --interval=10s --timeout=3s --retries=3 \
     CMD wget -q -O /dev/null http://127.0.0.1/api/health || exit 1
 
-ENTRYPOINT ["/usr/local/bin/serverstatus"]
+ENTRYPOINT ["/usr/local/bin/hardwarestatus-server"]

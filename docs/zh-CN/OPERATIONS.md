@@ -27,6 +27,11 @@ freshness 和资源诊断。不要通过进入容器执行任意 shell、改 rou
 EasyTier 对 Direct/Relay/IPv6 UDP 缺乏证据时应显示 `null`/不可观测，而不是 false。UniFi 在关联
 WAN、风扇、端口或静态能力前必须先核对设备/接口 identity。
 
+Client 的 `io_read`/`io_write` 是每个配置采样间隔内累计的非负字节增量，不是字节/秒。Linux
+汇总会排除分区以及被上层 block device 持有的设备，避免整盘与分区、RAID/device-mapper 与成员盘
+重复累计。`process` 是当前可见 PID 数；`thread` 使用 `/proc/loadavg` 中 Linux scheduling entity
+总数。采集器不读取逐 PID I/O、命令行或用户名。观测不可用时省略字段，不发送伪造的零值。
+
 ## 备份、重启与回滚
 
 修改 Server 前，私有备份并校验准确 state 文件及其 `~` 备份、配置/Registry revision 和旧不可变

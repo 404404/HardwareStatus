@@ -101,6 +101,10 @@ async function run(){
   assert.match(appSource, /invalid_value/);
   assert.match(appSource, /未配置 UniFi 目标/);
   assert.equal(app.unifiErrorText({error: {code: 'payload_too_large'}}), 'UniFi 遥测数据过大');
+  assert.equal(app.unifiErrorText({error: {code: 'api_normalization_failure'}}), 'UniFi API 数据归一化失败');
+  assert.equal(app.unifiErrorText({error: {code: 'api_target_identity_unresolved'}}), '无法将 UniFi API 网关与 SSH 设备身份匹配');
+  const targetIdentityDiagnostic = app.collectionDiagnosticsMarkup([], {configured: true, api: {endpoints: [{name: 'target_identity', required: true, status: 'error', error: {code: 'api_target_identity_unresolved', message: 'fallback'}}]}});
+  assert.match(targetIdentityDiagnostic, /缺少可将 UniFi API 网关与 SSH 设备匹配的身份观测/);
   assert.doesNotMatch(appSource, /已配置 UniFi 目标，但访问失败，请检查 SSH 密码和 API Key/);
   const collectionDiagnostics = app.collectionDiagnosticsMarkup([{domain: "hardware", component: "storage.physical_disks", status: "degraded", code: "smart_value_invalid", field: "hardware.storage.physical_disks[].error", reason: "<script>", source: "smartctl"}]);
   assert.match(collectionDiagnostics, /smart_value_invalid/);
@@ -191,7 +195,7 @@ async function run(){
     poe: {supported: true, total_max_power_w: 420, port_max_power_w: {1: 15.4, 2: 15.4, 3: 15.4, 4: 15.4, 5: 30, 6: 30, 7: 30, 8: 30, 9: 60, 10: 60, 11: 60, 12: 60}},
     storage: {
       nvme: {supported: 'unsupported', present: 'not_present', observed: false, capacity_bytes: null},
-      sata_ssd: {supported: 'supported', present: 'present', observed: false, capacity_bytes: 128000000000},
+      ssd: {supported: 'supported', present: 'present', observed: false, capacity_bytes: 128000000000},
       tf: {supported: 'supported', present: 'not_present', observed: false, capacity_bytes: null}
     },
     diagnostics: {collection_status: 'available', ignored_observations: [{id: 'fan3', reason: 'profile_not_populated'}]}
@@ -236,17 +240,30 @@ async function run(){
   assert.match(app.unifiPowerRows(udwUniFi), /unifi-power-inline/);
   assert.match(app.unifiPowerRows(udwUniFi), /usage-bar/);
   const udwStorageRows = app.unifiStorageRows(udwUniFi).map(row => row.join(' ')).join(' ');
-  assert.match(udwStorageRows, /SATA SSD/);
+  assert.match(udwStorageRows, /SSD/);
   assert.match(udwStorageRows, /128 GB/);
   assert.match(udwStorageRows, /TF/);
   assert.match(udwStorageRows, /未安装/);
   assert.doesNotMatch(udwStorageRows, /NVMe/);
+  const udmStorageMarkup = app.unifiStorageMarkup({...udwUniFi, storage: {
+    emmc: {supported: 'supported', present: 'present', observed: false, capacity_bytes: 16000000000},
+    ssd: {supported: 'supported', present: 'present', observed: false, capacity_bytes: 128000000000},
+    hdd: {supported: 'supported', present: 'unknown', observed: false, capacity_bytes: null},
+    nvme: {supported: 'unsupported', present: 'not_present', observed: false, capacity_bytes: null},
+    sata_ssd: {supported: 'unsupported', present: 'not_present', observed: false, capacity_bytes: null},
+    tf: {supported: 'unsupported', present: 'not_present', observed: false, capacity_bytes: null}
+  }});
+  assert.doesNotMatch(udmStorageMarkup, /eMMC/);
+  assert.match(udmStorageMarkup, /SSD/);
+  assert.match(udmStorageMarkup, /HDD/);
+  assert.match(udmStorageMarkup, /未知/);
+  assert.doesNotMatch(udmStorageMarkup, /NVMe|SATA SSD|TF/);
   const ucgStorageRows = app.unifiStorageRows(ucgMaxUniFi).map(row => row.join(' ')).join(' ');
   assert.match(ucgStorageRows, /NVMe/);
   assert.doesNotMatch(ucgStorageRows, /SATA SSD|TF/);
   const storageWithUsage = {...udwUniFi, storage: {
     ...udwUniFi.storage,
-    sata_ssd: {...udwUniFi.storage.sata_ssd, filesystem_total_bytes: 110000000000, used_bytes: 64000000000, usage_percent: 50}
+    ssd: {...udwUniFi.storage.ssd, filesystem_total_bytes: 110000000000, used_bytes: 64000000000, usage_percent: 50}
   }};
   const storageMarkup = app.unifiStorageMarkup(storageWithUsage);
   assert.match(storageMarkup, /unifi-storage-table/);
@@ -255,7 +272,7 @@ async function run(){
   assert.match(storageMarkup, /50%/);
   const storageWithoutFilesystemTotal = app.unifiStorageMarkup({...udwUniFi, storage: {
     ...udwUniFi.storage,
-    sata_ssd: {...udwUniFi.storage.sata_ssd, used_bytes: 64000000000, usage_percent: 50}
+    ssd: {...udwUniFi.storage.ssd, used_bytes: 64000000000, usage_percent: 50}
   }});
   assert.match(storageWithoutFilesystemTotal, /未采集/);
   assert.doesNotMatch(storageWithoutFilesystemTotal, /64\.0 GB \/ 128 GB/);
@@ -268,12 +285,29 @@ async function run(){
   }});
   assert.match(unsupportedStorageMarkup, /暂无可显示的存储能力/);
   assert.doesNotMatch(unsupportedStorageMarkup, /NVMe|不支持/);
-  assert.doesNotMatch(app.unifiPowerRows({...udwUniFi, power_supplies: [{id: 'psu1', supported: 'unsupported', present: 'not_present', observed: false, state: 'not_observed'}]}), /支持能力|不支持/);
-  assert.match(app.unifiPowerRows({...udwUniFi, power_supplies: [{id: 'psu1', supported: 'unsupported', present: 'not_present', observed: false, state: 'not_observed'}]}), /未安装/);
+  const unsupportedPowerObservation = {...udwUniFi, power_supplies: [{id: 'psu1', supported: 'unsupported', present: 'not_present', observed: false, state: 'not_observed'}]};
+  assert.equal(app.unifiPowerRows(unsupportedPowerObservation), '');
+  assert.equal(app.unifiPowerSectionVisible(unsupportedPowerObservation), false);
   assert.match(app.unifiPowerRows(udwUniFi), /未提供/);
   assert.equal(app.unifiPowerRows(ucgMaxUniFi), '');
   assert.equal(app.unifiPowerSectionVisible(ucgMaxUniFi), false);
   assert.equal(app.unifiPowerSectionVisible(udwUniFi), true);
+  const udwZeroPower = {...udwUniFi, power_supplies: [{id: 'psu1', supported: 'supported', present: 'present', observed: true, power_w: 0, max_power_w: 550}]};
+  assert.equal(app.unifiPowerSectionVisible(udwZeroPower), true);
+  assert.match(app.unifiPowerRows(udwZeroPower), /0 W \/ 550 W/);
+  const udmSEWithoutPMBus = {...udwUniFi, profile: 'auto',
+    power: {supported: true, psu_slots: 1, psu_unit_capacity_w: 240},
+    power_supplies: [{id: 'psu1', supported: 'supported', present: 'unknown', observed: false, state: 'not_observed'}],
+    storage: {emmc: {supported: 'supported', present: 'present', capacity_bytes: 16000000000},
+      ssd: {supported: 'supported', present: 'present', capacity_bytes: 128000000000},
+      hdd: {supported: 'supported', present: 'unknown', capacity_bytes: null}}
+  };
+  assert.equal(app.unifiPowerSectionVisible(udmSEWithoutPMBus), false);
+  assert.equal(app.unifiPowerRows(udmSEWithoutPMBus), '');
+  assert.doesNotMatch(app.unifiStorageMarkup(udmSEWithoutPMBus), /eMMC/);
+  assert.doesNotMatch(app.unifiStorageRows(udmSEWithoutPMBus).map(row => row.join(' ')).join(' '), /eMMC/);
+  assert.match(app.unifiStorageMarkup(udmSEWithoutPMBus), /SSD/);
+  assert.match(app.unifiStorageMarkup(udmSEWithoutPMBus), /HDD/);
   const apiFixture = {enabled: true, status: 'available', telemetry: {
     identity: {model: 'UniFi Dream Wall', display_name: 'UDW', firmware: '5.1.31', status: 'ONLINE'},
     controller: {application_version: '10.5.67', state: 'ONLINE'},
@@ -299,6 +333,12 @@ async function run(){
     lags: [], topology: null, anomalies: null
   }};
   const systemCards = app.unifiSystemCards({...udwUniFi, api: apiFixture});
+  const udmSESystemCards = app.unifiSystemCards({...udwUniFi, profile: 'auto',
+    system: {...udwUniFi.system, cpu_model: 'Annapurna AL324'},
+    api: {...apiFixture, telemetry: {...apiFixture.telemetry,
+      identity: {...apiFixture.telemetry.identity, model: 'UniFi Dream Machine PRO SE', display_name: 'UDM SE'}
+    }}
+  });
   const apiTelemetryMarkup = app.unifiApiTelemetryMarkup({...udwUniFi, api: apiFixture});
   const apiDiagnosticsMarkup = app.collectionDiagnosticsMarkup([], {...udwUniFi, api: {
     ...apiFixture,
@@ -311,6 +351,13 @@ async function run(){
   assert.match(apiDiagnosticsMarkup, /<th>对应标签页<\/th>/);
   assert.match(apiDiagnosticsMarkup, /<th>必需<\/th>/);
   const portTelemetryMarkup = app.unifiPortTelemetryMarkup({...udwUniFi, api: apiFixture});
+  const normalizationDiagnosticsMarkup = app.collectionDiagnosticsMarkup([], {...udwUniFi, api: {
+    enabled: true, endpoints: [{name: 'normalization', required: true, status: 'error', error: {
+      code: 'api_normalization_failure', message: 'UniFi API data could not be normalized', source: 'unifi-api'
+    }}]
+  }});
+  assert.match(normalizationDiagnosticsMarkup, /api_normalization_failure/);
+  assert.match(normalizationDiagnosticsMarkup, /UniFi API data could not be normalized/);
   const noPoeApiFixture = {...apiFixture, telemetry: {...apiFixture.telemetry,
     identity: {...apiFixture.telemetry.identity, model: 'UCG Max', display_name: 'UCG Max'},
     uplinks: [{name: 'UCG Max', device_id: 'ucg-1', model: 'UCG Max', model_profile_status: 'known', device_type: 'gateway', management_ip: '192.168.1.1', online: true, link_state: 'ONLINE'}],
@@ -324,6 +371,144 @@ async function run(){
     ]
   }}});
   const wanMarkup = app.unifiWanMarkup({...udwUniFi, api: {...apiFixture, telemetry: {...apiFixture.telemetry, wans: [{id: 'wan1', name: 'WAN', online: true, role: 'active', isp: 'Example ISP', asn: '64500', link_speed_mbps: 2500, latency_ms: 12.3, speedtest: {observed: true, timestamp: '2026-01-01T00:00:00Z', latency_ms: 2.5, download_mbps: 900, upload_mbps: 100}}]}}});
+  const rpsFixture = {
+    supported: true, observed: true, collection_status: 'available', stale: false,
+    devices: [{model: 'USP RPS', model_id: 'USP-RPS', status: 'online', stale: false, observed_at: '2026-11-30T03:19:00Z',
+      capabilities: {dc_outputs: {items: Array.from({length: 6}, (_, index) => ({index: index + 1, kind: 'dc_power_output'}))},
+        dc_power_rails: [{id: 'rail-11v5', nominal_voltage_v: 11.5, max_capacity_w: 350}, {id: 'rail-52v', nominal_voltage_v: 52, max_capacity_w: 600}]},
+      total_output_power_w: 101, total_output_power_quality: 'same_sample_port_sum',
+      ports: [
+        ...[1, 2, 3, 4].map(index => ({index, connection_state: index === 4 ? 'connected_standby' : 'disconnected', power_active: false, power_delivering: false, relationship_status: 'not_observed', measured_power_w: 0, power_quality: 'measured_output_sum', output_12v: {power_w: 0}, output_54v: {power_w: 0}})),
+        {index: 5, connection_state: 'delivering_power', power_active: true, power_delivering: true, relationship_status: 'matched', protected_device_id: 'protected-1', protected_device_model: 'USW Pro HD 24', measured_power_w: 21, power_quality: 'measured_output_sum', output_12v: {power_w: 21}, output_54v: {power_w: 0}},
+        {index: 6, connection_state: 'delivering_power', power_active: true, power_delivering: true, relationship_status: 'matched', protected_device_id: 'protected-2', protected_device_model: 'UniFi Dream Machine PRO SE', measured_power_w: 80, power_quality: 'measured_output_sum', output_12v: {power_w: 13}, output_54v: {power_w: 67}}
+      ]
+    }]
+  };
+  const rpsDeviceItems = [
+    {device_id: 'protected-1', name: 'Closet Switch', model: 'USW Pro HD 24'},
+    {device_id: 'protected-2', name: 'UDM SE', model: 'UniFi Dream Machine PRO SE'}
+  ];
+  const rpsUniFi = {...udwUniFi, api: {telemetry: {devices: {items: rpsDeviceItems}}}, rps: rpsFixture};
+  const rpsMarkup = app.unifiRPSMarkup(rpsUniFi);
+  assert.equal(app.unifiRPSSectionVisible(rpsUniFi), true);
+  assert.match(rpsMarkup, /冗余电源系统（RPS）[\s\S]*<span class="badge ok">在线<\/span>/);
+  assert.match(rpsMarkup, /采样：/);
+  assert.match(rpsMarkup, /RPS 输出状态不代表受保护设备的 AC 电源故障/);
+  assert.match(rpsMarkup, /总功率[\s\S]*101 W \/ 950 W/);
+  assert.match(rpsMarkup, /12V功率[\s\S]*34 W \/ 350 W/);
+  assert.match(rpsMarkup, /54V功率[\s\S]*67 W \/ 600 W/);
+  assert.match(rpsMarkup, /总功率使用率/);
+  assert.match(rpsMarkup, /12V功率使用率/);
+  assert.match(rpsMarkup, /54V功率使用率/);
+  assert.match(rpsMarkup, /已连接（待命）/);
+  assert.match(rpsMarkup, /正在供电/);
+  assert.match(rpsMarkup, /101 W/);
+  assert.match(rpsMarkup, /<td>21 W<\/td><td>0 W<\/td><td>21 W<\/td>/);
+  assert.match(rpsMarkup, /<td>13 W<\/td><td>67 W<\/td><td>80 W<\/td>/);
+  assert.doesNotMatch(rpsMarkup, /11\.5V 21 W|52V 67 W/);
+  assert.match(rpsMarkup, /<td title="型号：USW Pro HD 24">Closet Switch<\/td>/);
+  assert.match(rpsMarkup, /<td title="型号：UniFi Dream Machine SE">UDM SE<\/td>/);
+  assert.match(rpsMarkup, /<th>端口号<\/th>[\s\S]*<th>状态<\/th>[\s\S]*<th>电源激活<\/th>[\s\S]*<th>正在供电<\/th>[\s\S]*<th>关联设备<\/th>[\s\S]*<th>设备编号<\/th>[\s\S]*<th>12V功率<\/th>[\s\S]*<th>54V功率<\/th>[\s\S]*<th>总计功率<\/th>/);
+  assert.match(rpsMarkup, /<td class="strong-cell">5<\/td>/);
+  assert.doesNotMatch(rpsMarkup, /<td class="strong-cell">DC [0-9]/);
+  assert.doesNotMatch(rpsMarkup, /<img src=x/);
+  assert.doesNotMatch(rpsMarkup, /AC 故障|AC failure|power_source/);
+  const udmSEPort = {...rpsFixture.devices[0].ports[4], protected_device_id: 'c960443c-dd2a-3826-b01e-df361e332f14', protected_device_model: 'UniFi Dream Machine PRO SE'};
+  const udmSERpsMarkup = app.unifiRPSMarkup({
+    ...rpsUniFi,
+    api: {telemetry: {devices: {items: [{device_id: udmSEPort.protected_device_id, name: 'UDM SE', model: 'UniFi Dream Machine PRO SE'}]}}},
+    rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [...rpsFixture.devices[0].ports.slice(0, 4), udmSEPort, ...rpsFixture.devices[0].ports.slice(5)]}]}
+  });
+  assert.match(udmSERpsMarkup, /<td title="型号：UniFi Dream Machine SE">UDM SE<\/td><td class="mono">c960443c-dd2a-3826-b01e-df361e332f14<\/td>/);
+  const consistentName = 'Warehouse UDM SE';
+  const consistentId = 'udm-se-target';
+  const consistentTelemetry = {...apiFixture.telemetry,
+    identity: {model: 'UniFi Dream Machine PRO SE', display_name: consistentName, status: 'ONLINE'},
+    devices: {...apiFixture.telemetry.devices, items: [{device_id: consistentId, name: consistentName,
+      model: 'UniFi Dream Machine PRO SE', model_id: 'UDM-SE', model_profile_status: 'known', online: true}]},
+    uplinks: [{device_id: consistentId, name: consistentName, model: 'UniFi Dream Machine PRO SE', model_id: 'UDM-SE', model_profile_status: 'known', online: true}],
+    ports: [{device_id: consistentId, port_idx: 1, name: 'Port 1', poe_out: false, up: true, speed_mbps: 1000, max_speed_mbps: 1000}]
+  };
+  const consistentUniFi = {...udwUniFi, api: {...apiFixture, telemetry: consistentTelemetry}};
+  const consistentCards = app.unifiSystemCards(consistentUniFi);
+  const consistentPorts = app.unifiPortTelemetryMarkup(consistentUniFi);
+  const consistentRpsPort = {...rpsFixture.devices[0].ports[4], protected_device_id: consistentId,
+    protected_device_model: 'UniFi Dream Machine PRO SE'};
+  const consistentRps = app.unifiRPSMarkup({...consistentUniFi, rps: {...rpsFixture,
+    devices: [{...rpsFixture.devices[0], ports: [consistentRpsPort]}]}});
+  assert.match(consistentCards, new RegExp(`title="${consistentName}">${consistentName}<\\/div>`));
+  assert.match(consistentPorts, new RegExp(`>${consistentName}<\\/button>`));
+  assert.match(consistentRps, new RegExp(`<td title="型号：UniFi Dream Machine SE">${consistentName}<\\/td>`));
+  const duplicateNameTelemetry = {...consistentTelemetry,
+    devices: {...consistentTelemetry.devices, items: [
+      {device_id: 'same-model-a', name: 'Twin Gateway', model: 'UniFi Dream Machine PRO SE', model_profile_status: 'known'},
+      {device_id: 'same-model-b', name: 'Twin Gateway', model: 'UniFi Dream Machine PRO SE', model_profile_status: 'known'}
+    ]},
+    ports: ['same-model-a', 'same-model-b'].map(device_id => ({device_id, port_idx: 1, name: 'Port 1', up: true}))
+  };
+  const duplicateNamePorts = app.unifiPortTelemetryMarkup({...udwUniFi,
+    api: {...apiFixture, telemetry: duplicateNameTelemetry}});
+  assert.equal((duplicateNamePorts.match(/>Twin Gateway<\/button>/g) || []).length, 2,
+    'same-named devices with the same model remain separate by exact device ID');
+  const missingNameTelemetry = {...consistentTelemetry,
+    identity: {model: 'UniFi Dream Machine PRO SE', display_name: '   ', name: 42},
+    devices: {...consistentTelemetry.devices, items: [{device_id: consistentId, name: {}, model: 'UniFi Dream Machine PRO SE', model_profile_status: 'known'}]},
+    uplinks: [],
+    ports: [{device_id: consistentId, port_idx: 1, name: 'Port 1', up: true}]
+  };
+  const missingNameUniFi = {...udwUniFi, api: {...apiFixture, telemetry: missingNameTelemetry}};
+  const missingNameCards = app.unifiSystemCards(missingNameUniFi);
+  const missingNamePorts = app.unifiPortTelemetryMarkup(missingNameUniFi);
+  const missingNameRps = app.unifiRPSMarkup({...missingNameUniFi, rps: {...rpsFixture,
+    devices: [{...rpsFixture.devices[0], ports: [{...consistentRpsPort}]}]}});
+  assert.match(missingNameCards, /title="设备名称未观测">设备名称未观测<\/div>[\s\S]*<div class="card-subvalue" title="UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
+  assert.match(missingNamePorts, /设备名称未观测/);
+  assert.match(missingNameRps, /设备名称未观测；型号：UniFi Dream Machine SE/);
+  assert.doesNotMatch(missingNamePorts, /UniFi Dream Machine PRO SE/);
+  const disconnectedPort = {...rpsFixture.devices[0].ports[0], relationship_status: 'matched', protected_device_id: 'protected-1'};
+  const disconnectedMarkup = app.unifiRPSMarkup({...rpsUniFi, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [disconnectedPort]}]}});
+  const disconnectedRow = disconnectedMarkup.match(/<tr><td class="strong-cell">1<\/td>[^]*?<\/tr>/)?.[0] || '';
+  assert.match(disconnectedRow, /<td title="设备未连接">设备未连接<\/td>/);
+  assert.match(disconnectedRow, /<td class="mono">—<\/td>/);
+  assert.doesNotMatch(disconnectedRow, /未观测到精确关联/);
+  assert.equal(disconnectedPort.protected_device_id, 'protected-1', 'display masking must not mutate raw telemetry');
+  const connectedUnmatched = app.unifiRPSMarkup({...rpsUniFi, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [{...rpsFixture.devices[0].ports[4], relationship_status: 'not_observed', connection_state: 'connected_standby'}]}]}});
+  assert.match(connectedUnmatched, /未观测到精确关联/);
+  const ambiguousRps = app.unifiRPSMarkup({...rpsUniFi, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [{...rpsFixture.devices[0].ports[4], relationship_status: 'ambiguous'}]}]}});
+  assert.match(ambiguousRps, /关联不唯一/);
+  const missingInventory = app.unifiRPSMarkup({...rpsUniFi, api: {telemetry: {devices: {items: []}}}, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [rpsFixture.devices[0].ports[4]]}]}});
+  assert.match(missingInventory, /关联设备信息不可用/);
+  const missingName = app.unifiRPSMarkup({...rpsUniFi, api: {telemetry: {devices: {items: [{device_id: 'protected-1', model: 'USW Pro HD 24'}]}}}, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [rpsFixture.devices[0].ports[4]]}]}});
+  assert.match(missingName, /title="设备名称未观测；型号：USW Pro HD 24">设备名称未观测<\/td>/);
+  const duplicateId = app.unifiRPSMarkup({...rpsUniFi, api: {telemetry: {devices: {items: [rpsDeviceItems[0], {...rpsDeviceItems[0], name: 'Duplicate ID'}]}}}, rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [rpsFixture.devices[0].ports[4]]}]}});
+  assert.match(duplicateId, /关联不唯一/);
+  const duplicateNames = app.unifiRPSMarkup({...rpsUniFi,
+    api: {telemetry: {devices: {items: [
+      {device_id: 'protected-1', name: 'Duplicate name', model: 'USW Pro HD 24'},
+      {device_id: 'protected-2', name: 'Duplicate name', model: 'UniFi Dream Machine PRO SE'}
+    ]}}}
+  });
+  assert.match(duplicateNames, /<td title="型号：USW Pro HD 24">Duplicate name<\/td><td class="mono">protected-1<\/td>/);
+  assert.match(duplicateNames, /<td title="型号：UniFi Dream Machine SE">Duplicate name<\/td><td class="mono">protected-2<\/td>/);
+  const sameModelDevices = app.unifiRPSMarkup({...rpsUniFi,
+    api: {telemetry: {devices: {items: [
+      {device_id: 'protected-1', name: 'Switch A', model: 'USW Pro HD 24'},
+      {device_id: 'protected-2', name: 'Switch B', model: 'USW Pro HD 24'}
+    ]}}}
+  });
+  assert.match(sameModelDevices, /<td title="型号：USW Pro HD 24">Switch A<\/td><td class="mono">protected-1<\/td>/);
+  assert.match(sameModelDevices, /<td title="型号：USW Pro HD 24">Switch B<\/td><td class="mono">protected-2<\/td>/);
+  const escapedName = app.unifiRPSMarkup({...rpsUniFi,
+    api: {telemetry: {devices: {items: [
+      {device_id: 'protected-1', name: '<img src=x onerror=alert(1)>', model: 'USW Pro HD 24'}
+    ]}}},
+    rps: {...rpsFixture, devices: [{...rpsFixture.devices[0], ports: [rpsFixture.devices[0].ports[4]]}]}
+  });
+  assert.match(escapedName, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.doesNotMatch(escapedName, /<img src=x/);
+  const rpsUnavailable = app.unifiRPSMarkup({...udwUniFi, rps: {...rpsFixture, collection_status: 'unavailable'}});
+  assert.match(rpsUnavailable, /RPS 遥测源不可用/);
+  assert.equal(app.unifiRPSSectionVisible({...udwUniFi, rps: {supported: true, observed: false, collection_status: 'not_observed', devices: []}}), false);
   assert.match(portTelemetryMarkup, /unifi-ports-table/);
   assert.match(portTelemetryMarkup, /Port 7/);
   assert.match(portTelemetryMarkup, /2\.5 GbE/);
@@ -389,6 +574,27 @@ async function run(){
   assert.match(systemCards, /UDW/);
   assert.match(systemCards, /UniFi Dream Wall/);
   assert.match(systemCards, /<h2>CPU<\/h2>/);
+  assert.match(udmSESystemCards, /Annapurna AL324/);
+  assert.match(udmSESystemCards, /UniFi Dream Machine SE/);
+  assert.match(udmSESystemCards, /title="UDM SE">UDM SE<\/div>[\s\S]*<div class="card-subvalue" title="UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
+  assert.doesNotMatch(udmSESystemCards, /UniFi Dream Machine PRO SE/);
+  const renamedGatewayCards = app.unifiSystemCards({...udwUniFi, api: {...apiFixture, telemetry: {...apiFixture.telemetry,
+    identity: {...apiFixture.telemetry.identity, model: 'UniFi Dream Machine PRO SE', display_name: 'East Wing Gateway'}
+  }}});
+  assert.match(renamedGatewayCards, /title="East Wing Gateway">East Wing Gateway<\/div>/);
+  assert.match(app.unifiSystemCards({...udwUniFi, api: {...apiFixture, telemetry: {...apiFixture.telemetry,
+    identity: {...apiFixture.telemetry.identity, model: 'UniFi Dream Machine PRO SE', display_name: 'North UDM'}
+  }}}), /title="North UDM">North UDM<\/div>/);
+  const escapedGatewayCards = app.unifiSystemCards({...udwUniFi, api: {...apiFixture, telemetry: {...apiFixture.telemetry,
+    identity: {...apiFixture.telemetry.identity, display_name: '<img src=x onerror=alert(1)>', model: 'UniFi Dream Machine PRO SE'}
+  }}});
+  assert.match(escapedGatewayCards, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.doesNotMatch(escapedGatewayCards, /<img src=x/);
+  const modelFallbackCards = app.unifiSystemCards({...udwUniFi, api: {...apiFixture, telemetry: {...apiFixture.telemetry,
+    identity: {model: 'UniFi Dream Machine PRO SE'}
+  }}});
+  assert.match(modelFallbackCards, /title="设备名称未观测">设备名称未观测<\/div>[\s\S]*<div class="card-subvalue" title="UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261201-3/);
   assert.match(systemCards, /<h2>内存<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>CPU 使用率<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>内存使用率<\/h2>/);
@@ -758,6 +964,11 @@ async function run(){
   app.writeStoredDeviceId(storage, '<script>');
   assert.equal(app.readStoredDeviceId(storage), null);
   assert.equal(stored.has(app.DEVICE_STORAGE_KEY), false);
+  stored.set(app.LEGACY_DEVICE_STORAGE_KEY, 'device-alpha');
+  assert.equal(app.readStoredDeviceId(storage), 'device-alpha');
+  assert.equal(stored.get(app.DEVICE_STORAGE_KEY), 'device-alpha');
+  assert.equal(stored.has(app.LEGACY_DEVICE_STORAGE_KEY), false);
+  assert.match(indexMarkup, /<title>HardwareStatus<\/title>/);
   const hostile = {
     servers: [{
       ...alpha,
@@ -972,7 +1183,7 @@ async function run(){
   assert.match(hardwareMarkup, /id="hardwareFilesystemsBody"/);
   assert.match(hardwareMarkup, /卷 \/ 文件系统/);
   assert.match(indexMarkup, /css\/app\.css\?v=20260828-1/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20260828-1/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261201-3/);
   assert.match(hardwareMarkup, /id="hardwareDisksBody"/);
   assert.deepEqual(
     [...hardwareMarkup.matchAll(/<th>([^<]+)<\/th>/g)].map(match => match[1]),
@@ -1063,6 +1274,8 @@ async function run(){
   assert.equal((appSource.match(/setIntervalImplementation\(/g) || []).length, 1);
   assert.equal((appSource.match(/fetchStats\(\)/g) || []).length, 1);
   assert.equal((appSource.match(/currentStats:/g) || []).length, 1);
+  assert.match(appSource, /配置提示：/);
+  assert.doesNotMatch(appSource, /Profile：\$\{textOrDash\(unifi\.profile\)\}/);
   assert.doesNotMatch(appSource, /lastDocument/);
   const selectorSource = appSource.slice(
     appSource.indexOf('function renderDeviceSelector'),

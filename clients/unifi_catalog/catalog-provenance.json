@@ -1,6 +1,6 @@
 {
-  "catalog_schema_version": 1,
-  "catalog_sha256": "2251eddb656af89483a3497ca2fe46bf60339c3f96ae38b3390761d7f379a371",
+  "catalog_schema_version": 2,
+  "catalog_sha256": "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6",
   "repository": "404404/UniFi_Catalog",
-  "revision": "486dacbcb8d0f14e5ee171ce99c6a5ffabc0fb62"
+  "revision": "1387116c9daa723ef29c7dee6164ee27b696e147"
 }

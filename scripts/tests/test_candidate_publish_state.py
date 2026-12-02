@@ -236,6 +236,10 @@ class CandidatePublishStateTests(unittest.TestCase):
         server = present("server", metadata("server", version="3.0"))
         client = present("client", metadata("client", version="3.0"))
         self.assertEqual(classify(server, client, "3.0")["action"], "ALREADY_PUBLISHED")
+        bad_server = metadata("server", version="3.0")
+        bad_server["labels"]["io.hardwarestatus.build.go.version"] = "1.25.0"
+        with self.assertRaisesRegex(MODULE.CandidateStateError, "runtime_label"):
+            classify(present("server", bad_server), MODULE.Observation("ABSENT"), "3.0")
         wrong_runtime = metadata("client", version="3.0")
         wrong_runtime["labels"]["io.hardwarestatus.runtime.python"] = "3.8"
         with self.assertRaisesRegex(MODULE.CandidateStateError, "runtime_label"):
@@ -432,6 +436,11 @@ class CandidatePublishStateTests(unittest.TestCase):
         self.assertIn("merge-base --is-ancestor", workflow)
         self.assertIn("org.opencontainers.image.version=3.0", workflow)
         self.assertIn("VERSION=3.0", workflow)
+        self.assertIn('python-version: "3.14.10"', workflow)
+        self.assertIn('go-version: "1.27.4"', workflow)
+        self.assertIn("sbom: true", workflow)
+        self.assertIn("provenance: mode=max", workflow)
+        self.assertIn("io.hardwarestatus.runtime.python=3.14", workflow)
         self.assertIn("govulncheck@v1.10.0", workflow)
         self.assertEqual(workflow.count("packages: write"), 1)
         publish_section = workflow.split("\n  publish:\n", 1)[1]
@@ -478,7 +487,13 @@ class CandidatePublishStateTests(unittest.TestCase):
         # the negative cases stop targeting the intended step.
         self.assertEqual(download_step.get("working-directory"), "source/server")
 
+    def test_published_digest_validation_isolated_from_package_write_job(self):
+        self._assert_published_digest_validation_is_read_only()
+
     def test_published_digest_validation_runs_in_read_only_job(self):
+        self._assert_published_digest_validation_is_read_only()
+
+    def _assert_published_digest_validation_is_read_only(self):
         workflow = (ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml").read_text(encoding="utf-8")
         publish_section = workflow.split("\n  publish:\n", 1)[1].split("\n  published-image-validation:\n", 1)[0]
         validation_section = workflow.split("\n  published-image-validation:\n", 1)[1]

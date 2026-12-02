@@ -1,0 +1,45 @@
+{
+  "fixture_kind": "sanitized_live_identity_observation",
+  "observation_date_utc": "2026-11-30",
+  "source_scope": "GK50 read-only SSH and UniFi API observation",
+  "redaction": "All addresses, MACs, and device identifiers below are consistent pseudonyms; relationships and address inequality are preserved.",
+  "configured_ssh_target": "192.0.2.10",
+  "ssh_authenticated_host": {
+    "host_key_validation": "passed",
+    "local_addresses": ["192.0.2.10", "192.0.2.11", "2001:db8::10"],
+    "interface_macs": ["02:11:22:33:44:55"]
+  },
+  "api_site": {
+    "count": 1,
+    "selected_site_ref": "site-live-01"
+  },
+  "api_gateway_inventory": {
+    "id": "gateway-live-udw",
+    "role": "gateway",
+    "model": "UniFi Dream Wall",
+    "managementIp": "198.51.100.20",
+    "macAddress": "02:11:22:33:44:55",
+    "state": "ONLINE"
+  },
+  "api_device_detail": {
+    "id": "gateway-live-udw",
+    "model": "UniFi Dream Wall",
+    "macAddress": "02:11:22:33:44:55"
+  },
+  "legacy_stat_device_gateway_ref": "gateway-live-udw",
+  "observed_identity_relations": {
+    "configured_target_is_ssh_local_address": true,
+    "api_management_ip_equals_configured_target": false,
+    "api_management_ip_in_ssh_local_addresses": false,
+    "api_mac_in_ssh_interface_macs": true,
+    "api_inventory_and_detail_ids_match": true,
+    "api_inventory_and_detail_macs_match": true
+  },
+  "live_projection_summary": {
+    "catalog_sku": "UDW",
+    "physical_port_count": 20,
+    "sata_ssd_static_capacity_bytes": 128000000000,
+    "power_psu_slots": 2,
+    "power_psu_unit_capacity_w": 550
+  }
+}

@@ -61,9 +61,10 @@ therefore not a claim that the displayed count is the total count.
 
 ## UniFi authority boundary
 
-The Client collects only fixed, read-only SSH/API sources selected by an
-explicit profile. A profile chooses collection sources; it is not a hardware
-identity. Runtime API/SSH identity must match a verified alias in the frozen
+The Client collects only fixed, read-only generic SSH/API sources, with an
+optional adapter selected after runtime identity resolution. A configured
+profile/model hint is not hardware identity and never selects a source file.
+Runtime API/SSH identity must match a verified alias in the frozen
 `clients/unifi_catalog/` bundle before static ports, PoE, storage, power, or
 processor facts are projected. Unknown or candidate aliases retain bounded
 runtime observations but never receive fabricated static capability.

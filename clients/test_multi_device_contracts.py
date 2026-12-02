@@ -57,7 +57,7 @@ class ClientV2ConfigContractTests(unittest.TestCase):
         self.assertTrue(config.verify_tls)
         self.assertEqual(
             config.token_file,
-            "/run/secrets/hermesstatus-device-token",
+            "/run/secrets/hardwarestatus-device-token",
         )
 
     def test_cli_over_env_over_file_over_defaults(self):
@@ -146,7 +146,8 @@ class ClientV2ConfigContractTests(unittest.TestCase):
         self.assertFalse(disabled["properties"]["enabled"]["const"])
         self.assertTrue(enabled["properties"]["enabled"]["const"])
         self.assertFalse(enabled["additionalProperties"])
-        self.assertEqual(enabled["properties"]["profile"]["enum"], ["udw", "ucg-max"])
+        self.assertEqual(enabled["properties"]["profile"]["pattern"], "^[a-z0-9]+(?:-[a-z0-9]+)*$")
+        self.assertNotIn("profile", enabled["required"])
         self.assertNotIn("command", enabled["properties"])
         self.assertNotIn("password", enabled["properties"])
 
@@ -158,11 +159,28 @@ class ClientV2ConfigContractTests(unittest.TestCase):
             "connect_timeout_seconds": 10, "interval_seconds": 60,
         }
         config = resolve_client_config(file_values={**self.file_values, "unifi": unifi})
-        self.assertEqual(config.unifi.profile_id, "udw")
+        self.assertEqual(config.unifi.profile_hint, "udw")
         self.assertEqual(config.unifi.interval_seconds, 60)
-        for mutation in ({**unifi, "command": "id"}, {**unifi, "profile": "unknown"}, {**unifi, "host": "192.0.2.1;id"}, {"enabled": False, "profile": "udw"}):
+        for mutation in ({**unifi, "command": "id"}, {**unifi, "profile": "../udm-se"}, {**unifi, "host": "192.0.2.1;id"}, {"enabled": False, "profile": "udw"}):
             with self.subTest(mutation=mutation), self.assertRaises(ClientContractError):
                 resolve_client_config(file_values={**self.file_values, "unifi": mutation})
+
+    def test_unifi_profile_is_an_optional_safe_hint_not_an_allowlist(self):
+        base = {
+            "enabled": True, "host": "192.0.2.1", "port": 22, "username": "root",
+            "credential_file": "/run/secrets/unifi-password", "known_hosts_file": "/run/secrets/unifi-known-hosts",
+            "connect_timeout_seconds": 10, "interval_seconds": 60,
+        }
+        for hint in (None, "auto", "udw", "ucg-max", "udm-se", "future-console-9"):
+            value = dict(base)
+            if hint is not None:
+                value["profile"] = hint
+            config = resolve_client_config(file_values={**self.file_values, "unifi": value})
+            self.assertEqual(config.unifi.profile_hint, hint or "auto")
+        for hint in ("UDM-SE", "udm_se", "-udm", "udm--se", "a" * 65, "udm se", "$(id)"):
+            with self.subTest(hint=hint), self.assertRaises(ClientContractError) as ctx:
+                resolve_client_config(file_values={**self.file_values, "unifi": {**base, "profile": hint}})
+            self.assertEqual(ctx.exception.code, "invalid_unifi_profile")
 
     def test_unifi_api_site_selector_is_preserved(self):
         unifi = {

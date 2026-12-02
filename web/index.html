@@ -4,19 +4,19 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="description" content="HardwareStatus 多设备云监控面板" />
-    <title>云监控</title>
+    <title>HardwareStatus</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="css/app.css?v=20260828-1" />
 </head>
 <body>
     <header class="topbar">
-        <div class="brand" title="云监控">
+        <div class="brand" title="HardwareStatus">
             <span class="logo-mark" aria-hidden="true">
                 <svg viewBox="0 0 128 86" width="24" height="18" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M4 46H28L38 34L55 82L65 4L74 47H88M100 47H110M122 47H126" />
                 </svg>
             </span>
-            <span class="logo-text"><span class="logo-accent">云</span>监控</span>
+            <span class="logo-text">HardwareStatus</span>
         </div>
         <nav class="nav" aria-label="主导航" role="tablist">
             <button id="homeTab" type="button" class="active" role="tab" aria-selected="true" aria-controls="homePage" aria-current="page" data-page-target="home">主页</button>
@@ -237,6 +237,9 @@
                     <div class="section-head"><h2 id="unifiNetworkTitle">UniFi设备端口状态</h2><span class="section-meta">仅显示已验证的只读摘要</span></div>
                     <div id="unifiPorts" class="unifi-ports"></div>
                 </section>
+                <section class="data-section" aria-labelledby="unifiRPSTitle" hidden>
+                    <div id="unifiRPS" class="unifi-rps"></div>
+                </section>
                 <section class="data-section" aria-labelledby="unifiWanTitle">
                     <div class="section-head"><h2 id="unifiWanTitle">WAN / ISP / SLA</h2><span class="section-meta">仅显示只读观测到的链路与质量指标</span></div>
                     <div id="unifiWan" class="unifi-wan"></div>
@@ -290,6 +293,6 @@
         <button id="aboutButton" type="button" class="footer-button" aria-haspopup="dialog">关于 / 构建信息</button>
     </footer>
 
-    <script src="js/app.js?v=20260828-1" defer></script>
+    <script src="js/app.js?v=20261201-3" defer></script>
 </body>
 </html>

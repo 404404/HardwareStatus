@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import ipaddress
 import json
 import math
 import os
+import re
 import ssl
 import stat
 import time
@@ -19,7 +21,7 @@ from datetime import datetime, timezone
 from http.client import HTTPSConnection
 from urllib.parse import quote, urlsplit
 
-from unifi_model_catalog import MODEL_DIRECTORY, load_catalog, resolve_model
+from unifi_model_catalog import MODEL_DIRECTORY, load_catalog, project_static_capabilities, resolve_model
 
 API_ENDPOINTS = (
     ("info", "/proxy/network/integration/v1/info"),
@@ -76,11 +78,15 @@ def _safe_error(code: str):
         "api_timeout": "UniFi API request timed out",
         "api_http_error": "UniFi API returned an HTTP error",
         "api_parse_failure": "UniFi API response was not valid JSON",
+        "api_normalization_failure": "UniFi API data could not be normalized",
         "api_endpoint_unsupported": "UniFi API endpoint is unsupported",
         "api_partial_failure": "UniFi API returned a partial observation",
         "api_site_ambiguity": "UniFi API site selection is ambiguous",
         "api_site_not_found": "UniFi API site selection found no match",
         "api_target_resolution": "UniFi API target device could not be resolved",
+        "api_target_ambiguity": "UniFi API gateway identity is ambiguous",
+        "api_target_identity_mismatch": "UniFi API gateway does not match the configured SSH target",
+        "api_target_identity_unresolved": "UniFi API gateway could not be matched to the SSH-authenticated device",
         "api_site_reference_missing": "UniFi site internal reference is unavailable",
     }
     return {
@@ -155,6 +161,17 @@ def _context(ca_file: str | None, tls_sha256: str | None = None):
 def _text(value):
     if isinstance(value, str) and value.strip():
         return value.strip()[:MAX_API_TEXT]
+    return None
+
+
+def _device_name(device):
+    """Return the first valid observed device name from the shared API fields."""
+    if not isinstance(device, dict):
+        return None
+    for key in ("name", "display_name", "displayName", "hostname", "label"):
+        value = _text(device.get(key))
+        if value is not None:
+            return value
     return None
 
 
@@ -293,32 +310,129 @@ def _normalized_token(value):
     return "".join(char for char in str(value or "").casefold() if char.isalnum())
 
 
-def _target_device(devices, profile_id=None):
-    candidates = [item for item in devices[:MAX_API_ITEMS] if _identifier(item.get("id"))]
-    if not candidates:
-        raise APIError("api_target_resolution")
-    token = _normalized_token(profile_id)
-    scored = []
-    for item in candidates:
-        score = 0
-        model = _normalized_token(_first(item, "model", "model_name", "modelName"))
-        name = _normalized_token(_first(item, "name", "display_name", "displayName"))
-        role = _normalized_token(_first(item, "role", "type", "device_type", "deviceType", "category"))
-        if token and token in model:
-            score += 8
-        if token and token in name:
-            score += 4
-        if any(value in role for value in ("gateway", "console", "router")):
-            score += 2
-        if score:
-            scored.append((score, item))
-    if not scored:
-        raise APIError("api_target_resolution")
-    highest = max(score for score, _ in scored)
-    matches = [item for score, item in scored if score == highest]
-    if len(matches) != 1:
-        raise APIError("api_target_resolution")
-    return matches[0]
+def _target_device(devices, profile_id=None, *, target_host=None, ssh_identity=None):
+    """Select a unique live gateway from observed role/Catalog identity.
+
+    ``profile_id`` remains an ignored compatibility argument. Configured hints
+    and device names are never evidence for target identity.
+    """
+    candidates = []
+    explicit_gateway_roles = {"gateway", "console", "router", "security gateway"}
+    for item in devices[:MAX_API_ITEMS]:
+        if not isinstance(item, dict) or not _identifier(item.get("id")):
+            continue
+        role = str(_first(item, "role", "device_type", "deviceType", "type", "category") or "").strip().casefold()
+        model_name = _text(_first(item, "model", "model_name", "modelName", "device_model"))
+        catalog_model = resolve_model(MODEL_CATALOG, model_name, kind="api_model")
+        is_gateway = role in explicit_gateway_roles or (
+            catalog_model is not None and catalog_model.get("device_type") == "gateway"
+        )
+        state = _status_online(_first(item, "online", "is_online", "isOnline", "connected", "alive", "status", "state"))
+        if is_gateway and state is not False:
+            candidates.append((item, state))
+
+    ssh_identity = ssh_identity if isinstance(ssh_identity, dict) else {}
+    configured_address = _runtime_address(target_host)
+    local_addresses = {
+        address for value in ssh_identity.get("local_addresses", [])
+        if (address := _runtime_address(value)) is not None
+    }
+    local_macs = {
+        mac for value in ssh_identity.get("interface_macs", [])
+        if (mac := _normalized_mac(value)) is not None
+    }
+
+    def candidate_address(item):
+        return _runtime_address(_first(item, "management_ip", "managementIp", "ip_address", "ipAddress", "ip"))
+
+    def candidate_mac(item):
+        return _normalized_mac(_first(item, "mac", "mac_address", "macAddress", "hardware_address", "hardwareAddress"))
+
+    # Collect independent positive identity proofs. A configured host may be
+    # an SSH-side interface address while UniFi reports a different management
+    # address; matching the API address to the authenticated SSH interface or
+    # matching the controller MAC to an SSH interface still proves identity.
+    proof_sets = []
+    if configured_address is not None:
+        proof_sets.append({id(item) for item, _ in candidates if candidate_address(item) == configured_address})
+    if local_addresses:
+        proof_sets.append({id(item) for item, _ in candidates if candidate_address(item) in local_addresses})
+    if local_macs:
+        proof_sets.append({id(item) for item, _ in candidates if candidate_mac(item) in local_macs})
+    positive = [proof for proof in proof_sets if proof]
+    if positive:
+        matched_ids = set.intersection(*positive)
+        if not matched_ids:
+            raise APIError("api_target_identity_mismatch")
+        matched = [item for item, _ in candidates if id(item) in matched_ids]
+        if len(matched) == 1:
+            return matched[0]
+        raise APIError("api_target_ambiguity")
+
+    # The configured SSH destination is not itself proof that the sole API
+    # gateway is the same device. Without a positive cross-source match, keep
+    # the API identity unresolved while retaining site-level observations.
+    if target_host is not None:
+        if len(candidates) > 1:
+            raise APIError("api_target_ambiguity")
+        raise APIError("api_target_identity_unresolved")
+    online = [item for item, state in candidates if state is True]
+    unknown_state = [item for item, state in candidates if state is None]
+    if len(candidates) > 1 and online and unknown_state:
+        raise APIError("api_target_ambiguity")
+    if len(online) == 1:
+        return online[0]
+    if len(online) > 1:
+        raise APIError("api_target_ambiguity")
+    if len(unknown_state) == 1:
+        return unknown_state[0]
+    if len(unknown_state) > 1:
+        raise APIError("api_target_ambiguity")
+    raise APIError("api_target_resolution")
+
+
+def _runtime_address(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return ipaddress.ip_address(value.strip())
+    except ValueError:
+        return None
+
+
+def _normalized_mac(value):
+    if not isinstance(value, str):
+        return None
+    normalized = re.sub(r"[:-]", "", value.strip())
+    if len(normalized) != 12 or not re.fullmatch(r"[0-9a-fA-F]{12}", normalized):
+        return None
+    return normalized.lower()
+
+
+def _target_detail_conflicts(target, detail):
+    """Reject a detail response that identifies a different inventory device/model."""
+    if not isinstance(target, dict) or not isinstance(detail, dict):
+        return False
+    inventory_id = _identifier(_first(target, "id", "device_id", "deviceId"))
+    detail_id = _identifier(_first(detail, "id", "device_id", "deviceId"))
+    if inventory_id and detail_id and inventory_id != detail_id:
+        return True
+    inventory_mac = _normalized_mac(_first(target, "mac", "mac_address", "macAddress", "hardware_address", "hardwareAddress"))
+    detail_mac = _normalized_mac(_first(detail, "mac", "mac_address", "macAddress", "hardware_address", "hardwareAddress"))
+    if inventory_mac and detail_mac and inventory_mac != detail_mac:
+        return True
+    inventory_serial = _normalized_token(_first(target, "serial", "serial_number", "serialNumber"))
+    detail_serial = _normalized_token(_first(detail, "serial", "serial_number", "serialNumber"))
+    if inventory_serial and detail_serial and inventory_serial != detail_serial:
+        return True
+    inventory_model = _text(_first(target, "model", "model_name", "modelName", "device_model"))
+    detail_model = _text(_first(detail, "model", "model_name", "modelName", "device_model"))
+    inventory_catalog = resolve_model(MODEL_CATALOG, inventory_model, kind="api_model")
+    detail_catalog = resolve_model(MODEL_CATALOG, detail_model, kind="api_model")
+    return bool(
+        inventory_catalog and detail_catalog
+        and inventory_catalog.get("canonical_sku") != detail_catalog.get("canonical_sku")
+    )
 
 
 def _site_path(site_id, resource, device_id=None, suffix=None):
@@ -372,16 +486,37 @@ def _summary(name: str, payload):
 
 def _identity(info, devices, target=None):
     source = info if isinstance(info, dict) else {}
-    gateway = target if isinstance(target, dict) else next(iter(devices), {})
+    gateway = target if isinstance(target, dict) else {}
     result = {}
+    target_id = _identifier(_first(gateway, "id", "device_id", "deviceId", "_id", "external_id"))
+    exact_inventory = [
+        item for item in (devices or [])[:MAX_API_ITEMS]
+        if isinstance(item, dict)
+        and target_id is not None
+        and _identifier(_first(item, "id", "device_id", "deviceId", "_id", "external_id")) == target_id
+    ]
+    # A device label is an observed name only when it belongs to the
+    # already-qualified target ID. Never borrow the controller-wide info name
+    # or select another inventory row by model, address, or display text.
+    observed_name = None
+    if len(exact_inventory) == 1:
+        observed_name = _device_name(exact_inventory[0])
+    if observed_name is None and target_id is not None:
+        observed_name = _device_name(gateway)
+    if observed_name:
+        result["display_name"] = observed_name
     aliases = {
-        "model": ("model", "model_name", "modelName", "device_model"),
-        "display_name": ("display_name", "displayName", "name", "hostname"),
-        "firmware": ("firmware", "firmware_version", "firmwareVersion", "os_version"),
-        "status": ("status", "state", "device_status"),
+        # Model identity is exclusively the selected gateway's runtime value.
+        "model": (gateway, ("model", "model_name", "modelName", "device_model")),
+        "firmware": (gateway, ("firmware", "firmware_version", "firmwareVersion", "os_version")),
+        "status": (gateway, ("status", "state", "device_status")),
     }
-    for output, keys in aliases.items():
-        value = _text(_first(source, *keys)) or _text(_first(gateway, *keys))
+    for output, (owner, keys) in aliases.items():
+        value = _text(_first(owner, *keys))
+        # Controller-wide info may describe the controller itself, not the
+        # already-qualified gateway. It must never establish Catalog identity.
+        if value is None and output != "model":
+            value = _text(_first(source, *keys))
         if value:
             result[output] = value
     uptime = _number(_first(source, "uptime_seconds", "uptimeSeconds", "uptime"))
@@ -419,6 +554,192 @@ def _status_online(value):
     if text in {"offline", "disconnected", "down", "inactive", "error"}:
         return False
     return None
+
+
+RPS_PORT_STATES = {
+    "disconnected": "disconnected",
+    "connecting": "connecting",
+    "connected_standby": "connected_standby",
+    "connected (standby)": "connected_standby",
+    "connected standby": "connected_standby",
+    "delivering_power": "delivering_power",
+    "delivering power": "delivering_power",
+    "power delivering": "delivering_power",
+    "insufficient_power_availability": "insufficient_power",
+    "insufficient power availability": "insufficient_power",
+    "power_overload": "power_overload",
+    "power overload": "power_overload",
+    "psu_power_overload": "psu_power_overload",
+    "psu power overload": "psu_power_overload",
+    "disabled": "disabled",
+}
+
+
+def _rps_state(value):
+    if not isinstance(value, str):
+        return "unknown"
+    token = " ".join(value.strip().casefold().replace("_", " ").split())
+    return RPS_PORT_STATES.get(token, "unknown")
+
+
+def _rps_peer_key(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value.strip().casefold()
+
+
+def _rps_port_projection(port, devices, observed_at):
+    index = _counter(port, "port_idx", "portIndex", "index")
+    if index is None or index < 1 or index > 6:
+        return None
+    peer = port.get("peer") if isinstance(port.get("peer"), dict) else {}
+    peer_key = _rps_peer_key(_first(peer, "mac", "macAddress"))
+    peer_matches = [
+        item for item in devices
+        if peer_key is not None and peer_key == _rps_peer_key(_first(item, "macAddress", "mac", "hardwareAddress"))
+    ]
+    protected = peer_matches[0] if len(peer_matches) == 1 else None
+    peer_status = "matched" if protected is not None else "ambiguous" if len(peer_matches) > 1 else "not_observed"
+    result = {
+        "index": index,
+        "connection_state": _rps_state(_first(port, "port_state", "portState", "state")),
+        "power_active": _boolean(_first(port, "power_active", "powerActive")),
+        "power_delivering": _boolean(_first(port, "power_delivering", "powerDelivering")),
+        "protected_device_id": _identifier(_first(protected, "id", "device_id", "deviceId")) if protected else None,
+        "protected_device_model": _text(_first(protected, "model", "model_name", "modelName", "device_model")) if protected else None,
+        "relationship_status": peer_status,
+        "observed_at": observed_at,
+    }
+    for output, source_fields in (
+        ("output_12v", ("power_12v_voltage", "power_12v_current", "power_12v_power")),
+        ("output_54v", ("power_54v_voltage", "power_54v_current", "power_54v_power")),
+    ):
+        result[output] = {
+            "voltage_v": _decimal(_first(port, source_fields[0]), minimum=0),
+            "current_a": _decimal(_first(port, source_fields[1]), minimum=0),
+            "power_w": _decimal(_first(port, source_fields[2]), minimum=0),
+        }
+    rail_power = [result[rail]["power_w"] for rail in ("output_12v", "output_54v")]
+    result["measured_power_w"] = sum(rail_power) if all(value is not None for value in rail_power) else None
+    result["power_quality"] = "measured_output_sum" if result["measured_power_w"] is not None else "unavailable"
+    return result
+
+
+def _rps_total_power(ports):
+    if len(ports) == 6 and {item["index"] for item in ports} == set(range(1, 7)):
+        values = [item.get("measured_power_w") for item in ports]
+        if all(value is not None for value in values):
+            return sum(values), "same_sample_port_sum"
+    return None, "unavailable"
+
+
+def _rps_projection(legacy_payload, devices, collected_at):
+    """Sanitize RPS observations from the already-authorized stat/device source."""
+    device_records = [item for item in (devices or [])[:MAX_API_ITEMS] if isinstance(item, dict)]
+    api_rps = []
+    for item in device_records:
+        model_name = _text(_first(item, "model", "model_name", "modelName", "device_model"))
+        resolved = resolve_model(MODEL_CATALOG, model_name, kind="api_model")
+        if resolved is not None and resolved.get("device_type") == "rps":
+            api_rps.append(item)
+    api_rps = api_rps[:8]
+    if legacy_payload is None:
+        collection_status = "unavailable" if api_rps else "not_observed"
+        legacy_records = []
+    else:
+        collection_status = "not_observed"
+        legacy_records = _items(legacy_payload)
+    legacy_rps = []
+    for item in legacy_records[:MAX_API_ITEMS]:
+        model_name = _text(_first(item, "model", "model_name", "modelName", "device_model"))
+        resolved = resolve_model(MODEL_CATALOG, model_name, kind="legacy_model")
+        if resolved is not None and resolved.get("device_type") == "rps":
+            legacy_rps.append(item)
+    projected = []
+    for api_device in api_rps:
+        api_id = _identifier(_first(api_device, "id", "device_id", "deviceId", "_id"))
+        api_peer_identity = _rps_peer_key(_first(api_device, "macAddress", "mac", "hardwareAddress"))
+        matches = [
+            item for item in legacy_rps
+            if api_peer_identity is not None and api_peer_identity == _rps_peer_key(_first(item, "mac", "macAddress", "hardwareAddress"))
+        ]
+        legacy = matches[0] if len(matches) == 1 else None
+        identity_status = "matched" if legacy is not None else "ambiguous" if len(matches) > 1 else "unmatched"
+        legacy_model = _text(_first(legacy, "model", "model_name", "modelName")) if legacy else None
+        observed_at = _timestamp_value(_first(legacy, "last_seen", "lastSeen")) if legacy else None
+        legacy_rps_data = legacy.get("rps") if isinstance(legacy, dict) and isinstance(legacy.get("rps"), dict) else {}
+        raw_ports = legacy_rps_data.get("rps_port_table")
+        ports = []
+        seen_port_indexes = set()
+        if identity_status == "matched" and isinstance(raw_ports, list):
+            for item in raw_ports[:6]:
+                if isinstance(item, dict):
+                    record = _rps_port_projection(item, device_records, observed_at)
+                    if record is not None and record["index"] not in seen_port_indexes:
+                        ports.append(record)
+                        seen_port_indexes.add(record["index"])
+        total_output_power_w, total_output_power_quality = _rps_total_power(ports)
+        model_id = resolved_model["canonical_sku"] if (resolved_model := resolve_model(
+            MODEL_CATALOG, _text(_first(api_device, "model", "model_name", "modelName")), kind="api_model"
+        )) is not None else None
+        static_capabilities = project_static_capabilities(resolved_model) if resolved_model is not None else None
+        projected.append({
+            "device_id": api_id,
+            "model": _text(_first(api_device, "model", "model_name", "modelName")),
+            "model_id": model_id,
+            "model_profile_status": "known" if model_id is not None else "unknown",
+            "capabilities": static_capabilities,
+            "legacy_model": legacy_model,
+            "status": "online" if _status_online(_first(api_device, "state", "status", "online")) is True else "offline" if _status_online(_first(api_device, "state", "status", "online")) is False else "unknown",
+            "firmware": _text(_first(api_device, "firmwareVersion", "firmware_version", "firmware")),
+            "identity_status": identity_status,
+            "telemetry_observed": legacy is not None and isinstance(raw_ports, list),
+            "observed_at": observed_at,
+            "stale": legacy is None or observed_at is None or _is_rps_stale(observed_at, collected_at),
+            "ports": sorted(ports, key=lambda item: item["index"]),
+            "total_output_power_w": total_output_power_w,
+            "total_output_power_quality": total_output_power_quality,
+        })
+    if api_rps and legacy_payload is not None:
+        complete = [
+            item.get("identity_status") == "matched" and item.get("telemetry_observed") and len(item.get("ports", [])) == 6
+            for item in projected
+        ]
+        collection_status = "available" if complete and all(complete) else "partial"
+    source_error = None
+    if api_rps and legacy_payload is None:
+        source_error = {
+            "code": "api_partial_failure",
+            "message": "UniFi RPS telemetry source is unavailable",
+            "source": "unifi-api",
+            "retryable": True,
+            "http_status": None,
+        }
+    return {
+        "schema_version": 1,
+        "source": "legacy_stat_device",
+        "supported": True,
+        "collection_status": collection_status,
+        "observed": bool(api_rps),
+        "collected_at": collected_at,
+        "stale": any(item["stale"] for item in projected),
+        "error": source_error,
+        "devices": projected,
+    }
+
+
+def _is_rps_stale(observed_at, collected_at, max_age_seconds=300):
+    observed = _timestamp_value(observed_at)
+    collected = _timestamp_value(collected_at)
+    if observed is None or collected is None:
+        return True
+    try:
+        observed_dt = datetime.fromisoformat(observed.replace("Z", "+00:00"))
+        collected_dt = datetime.fromisoformat(collected.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    age = (collected_dt - observed_dt).total_seconds()
+    return age < -60 or age > max_age_seconds
 
 
 def _device_summary(devices, *, target=None, target_detail=None, ports=None):
@@ -886,12 +1207,10 @@ def _device_descriptor(device, *, include_capabilities=False):
     device_id = _identifier(_first(device, "id", "device_id", "deviceId", "_id", "external_id"))
     if device_id:
         result["device_id"] = device_id
-    name = _text(_first(device, "name", "display_name", "displayName", "hostname", "label"))
+    name = _device_name(device)
     model = _text(_first(device, "model", "model_name", "modelName", "device_model"))
     if name:
         result["name"] = name
-    elif model:
-        result["name"] = model
     if model:
         result["model"] = model
     model_record = resolve_model(MODEL_CATALOG, model)
@@ -952,8 +1271,10 @@ def _wans_and_uplinks(devices, target_detail=None, extra_wans=None):
                     wans.append(record)
             elif len(uplinks) < MAX_API_UPLINKS:
                 uplink = dict(descriptor)
-                for output, keys in (("name", ("model", "model_name", "modelName", "device_model", "name", "interface", "interface_name", "interfaceName")), ("link_state", ("link_state", "linkState", "state", "status")), ("duplex", ("duplex",)), ("wan_id", ("wan_id", "wanId"))):
+                for output, keys in (("name", ("interface", "interface_name", "interfaceName")), ("link_state", ("link_state", "linkState", "state", "status")), ("duplex", ("duplex",)), ("wan_id", ("wan_id", "wanId"))):
                     value = _text(_first(item, *keys))
+                    if output == "name":
+                        value = _device_name(item) or value
                     if value and output not in uplink:
                         uplink[output] = value
                 speed = _number(_first(item, "speed_mbps", "speedMbps", "link_speed_mbps", "linkSpeedMbps"))
@@ -1260,7 +1581,11 @@ def _single_port_ap_runtime(device, model, static_ports, raw_ports):
         for port in raw_ports if isinstance(port, dict)
     ):
         return None
-    candidates = [
+    # For a one-port AP, an explicitly observed wired uplink has exactly one
+    # physical destination even when the static catalog does not classify its
+    # port role. Do not generalize this positional association to multi-port
+    # devices.
+    candidates = list(static_ports.values()) if len(static_ports) == 1 else [
         port for port in static_ports.values()
         if "uplink" in port.get("roles", []) and "data_in" in port.get("roles", [])
     ]
@@ -1273,10 +1598,34 @@ def _single_port_ap_runtime(device, model, static_ports, raw_ports):
     return observation
 
 
+ETHERNET_CATALOG_DEVICE_TYPES = frozenset({"gateway", "switch", "ap"})
+
+
+def _is_ethernet_catalog_model(model):
+    """Return whether a resolved V1 model has an Ethernet device contract."""
+    return (
+        isinstance(model, dict)
+        and model.get("schema_version") == 1
+        and model.get("device_type") in ETHERNET_CATALOG_DEVICE_TYPES
+        and isinstance(model.get("ports"), dict)
+        and isinstance(model["ports"].get("items"), list)
+    )
+
+
+def _static_ethernet_ports(model):
+    """Read static ports only from a validated Ethernet-shaped Catalog model."""
+    if not _is_ethernet_catalog_model(model):
+        return {}
+    return {
+        port["index"]: port
+        for port in model["ports"]["items"]
+        if isinstance(port, dict) and isinstance(port.get("index"), int)
+        and not isinstance(port.get("index"), bool)
+    }
+
+
 def _ports(legacy_payload, target, previous_samples, sample_time, target_detail=None, devices=None):
     target_id = _identifier(target.get("id")) if isinstance(target, dict) else None
-    if not target_id:
-        return None, None
     known_devices = {}
     device_models = {}
     for device in [target] + list(devices or []):
@@ -1295,11 +1644,16 @@ def _ports(legacy_payload, target, previous_samples, sample_time, target_detail=
         device_id = next((device_id for device_id in known_devices if any(_identifier(legacy.get(key)) == device_id for key in ("device_id", "_id", "external_id"))), None)
         if device_id is None:
             continue
+        model = device_models.get(device_id)
+        # Catalog V2 RPS models are valid resolved models, but their six
+        # outputs are DC telemetry and must never enter the Ethernet table.
+        # Unknown models retain the existing runtime-only Ethernet behavior.
+        if model is not None and not _is_ethernet_catalog_model(model):
+            continue
         matched = True
         matched_device_ids.add(device_id)
-        detail_capabilities = _detail_port_capabilities(target_detail) if device_id == target_id else {}
-        model = device_models.get(device_id)
-        static_ports = {port["index"]: port for port in model["ports"]["items"]} if model else {}
+        detail_capabilities = _detail_port_capabilities(target_detail) if target_id and device_id == target_id else {}
+        static_ports = _static_ethernet_ports(model)
         raw_ports = legacy.get("port_table") if isinstance(legacy.get("port_table"), list) else []
         for port in raw_ports[:MAX_UNIFI_PORTS_PER_DEVICE]:
             index = _counter(port, "port_idx", "idx", "portIndex")
@@ -1336,7 +1690,10 @@ def _ports(legacy_payload, target, previous_samples, sample_time, target_detail=
     # The Catalog is the left side of this join. A controller may omit a
     # device's runtime port observations entirely, while its resolved static
     # physical topology remains safe and useful to display.
-    catalog_device_ids = {device_id for device_id, model in device_models.items() if model is not None}
+    catalog_device_ids = {
+        device_id for device_id, model in device_models.items()
+        if _is_ethernet_catalog_model(model)
+    }
     if not matched and not catalog_device_ids:
         return None, None
     matched_device_ids.update(catalog_device_ids)
@@ -1344,7 +1701,7 @@ def _ports(legacy_payload, target, previous_samples, sample_time, target_detail=
     port_records = []
     for device_id in sorted(matched_device_ids):
         model = device_models.get(device_id)
-        static_ports = {port["index"]: port for port in model["ports"]["items"]} if model else {}
+        static_ports = _static_ethernet_ports(model)
         emitted = set()
         for static in sorted(static_ports.values(), key=lambda port: port["index"]):
             key = (device_id, static["index"])
@@ -1454,7 +1811,7 @@ def _latest_statistics(stats):
     return result or None
 
 
-def _telemetry(payloads, *, site=None, target=None, previous_samples=None, sample_time=None, target_profile=None):
+def _telemetry(payloads, *, site=None, target=None, previous_samples=None, sample_time=None):
     info = payloads.get("info")
     devices = _items(payloads.get("devices"))
     clients = _items(payloads.get("clients"))
@@ -1464,12 +1821,19 @@ def _telemetry(payloads, *, site=None, target=None, previous_samples=None, sampl
     # current Device v2 API contract does not expose the raw statistics
     # object. Keep it out of the normalized projection unless each field is
     # explicitly represented by the server model.
-    identity = _identity(info, devices, target_detail or target)
+    identity_target = dict(target) if isinstance(target, dict) else {}
+    if isinstance(target_detail, dict):
+        detail_values = dict(target_detail)
+        if _text(_first(identity_target, "model", "model_name", "modelName", "device_model")):
+            for key in ("model", "model_name", "modelName", "device_model"):
+                detail_values.pop(key, None)
+        identity_target.update(detail_values)
+    identity = _identity(info, devices, identity_target or None)
     controller = _controller(info, target_detail or target)
     extra_wans = [payloads.get(name) for name, _ in WAN_ENDPOINTS if payloads.get(name) is not None]
     extra_wans.extend((_statistics_wans(payloads.get("device_stats")), _statistics_wans(payloads.get("legacy_stat_health")), _statistics_wans(payloads.get("legacy_stat_sysinfo")), _statistics_wans(payloads.get("legacy_stat_device"))))
     wans, uplinks = _wans_and_uplinks(devices, target_detail, extra_wans)
-    ports, port_summary = _ports(payloads.get("legacy_stat_device"), target, previous_samples if previous_samples is not None else {}, sample_time if sample_time is not None else time.monotonic(), target_detail=target_detail, devices=devices) if target is not None and payloads.get("legacy_stat_device") is not None else (None, None)
+    ports, port_summary = _ports(payloads.get("legacy_stat_device"), target, previous_samples if previous_samples is not None else {}, sample_time if sample_time is not None else time.monotonic(), target_detail=target_detail, devices=devices) if payloads.get("legacy_stat_device") is not None else (None, None)
     site_model = None
     if isinstance(site, dict):
         site_model = {"integration_id": site.get("id"), "internal_reference": site.get("internal_reference"), "name": site.get("name")}
@@ -1489,6 +1853,7 @@ def _telemetry(payloads, *, site=None, target=None, previous_samples=None, sampl
         "lags": _lag_records(payloads["lags"]) if payloads.get("lags") is not None else None,
         "topology": _topology_summary(payloads["topology"]) if payloads.get("topology") is not None else None,
         "anomalies": _anomaly_summary(payloads["port_anomalies"]) if payloads.get("port_anomalies") is not None else None,
+        "rps": _rps_projection(payloads.get("legacy_stat_device"), devices, _now()) if payloads.get("devices") is not None else None,
     }
     return telemetry if any(value is not None for value in telemetry.values()) else None
 
@@ -1545,15 +1910,18 @@ def _request(config, path: str, key: str):
 
 
 class UniFiAPICollector:
-    def __init__(self, config, *, request=None, target_profile=None, clock=None):
+    def __init__(self, config, *, request=None, target_profile=None, ssh_target_host=None, clock=None):
         self.config = config
         self._request = request or _request
-        self.target_profile = target_profile or getattr(config, "profile_id", None)
+        # ``target_profile`` is accepted for source compatibility only. It
+        # never participates in target selection or telemetry projection.
+        self.ssh_target_host = ssh_target_host
         self.site_selector = getattr(config, "site_id", None)
         self._port_samples = {}
         self._clock = clock or time.monotonic
 
-    def collect(self):
+    def collect(self, *, ssh_identity=None):
+        ssh_identity = ssh_identity if isinstance(ssh_identity, dict) else None
         attempted = _now()
         deadline = self._clock() + API_COLLECTION_MAX_SECONDS
         try:
@@ -1665,43 +2033,58 @@ class UniFiAPICollector:
             device_records = _items(devices)
             if devices is not None:
                 try:
-                    target = _target_device(device_records, self.target_profile)
+                    target = _target_device(
+                        device_records, target_host=self.ssh_target_host,
+                        ssh_identity=ssh_identity,
+                    )
                 except APIError as exc:
                     error = _safe_error(exc.code)
-                    failure_details["devices"] = error
-                    for item in endpoint_results:
-                        if item["name"] == "devices":
-                            item.update({"status": "error", "http_status": None, "error": error})
-                            break
-                    failures.append(("devices", error, True))
+                    failure_details["target_identity"] = error
+                    endpoint_results.append({
+                        "name": "target_identity", "required": True,
+                        "status": "error", "http_status": None, "error": error,
+                    })
+                    failures.append(("target_identity", error, True))
                 if target is not None:
                     device_id = _identifier(target.get("id"))
                     detail = call("device_detail", _site_path(site_id, "devices", device_id), required=True)
-                    stats = call("device_stats", _site_path(site_id, "devices", device_id, "statistics/latest"), required=True)
-                    if detail is None or stats is None:
-                        # The individual required endpoint entries above carry
-                        # the actionable failure. Do not collapse them into a
-                        # duplicate devices error.
-                        pass
-                    call("clients", _site_path(site_id, "clients"), required=False)
-                    call("networks", _site_path(site_id, "networks"), required=False)
-                    internal_reference = _identifier(selected_site.get("internal_reference"))
-                    call("lags", _site_path(site_id, "switching/lags"), required=False)
-                    if internal_reference:
-                        call("legacy_stat_device", _legacy_site_path(internal_reference, "stat/device"), required=False)
-                        call("legacy_stat_health", _legacy_site_path(internal_reference, "stat/health"), required=False)
-                        call("legacy_stat_sysinfo", _legacy_site_path(internal_reference, "stat/sysinfo"), required=False)
-                        call("topology", _v2_site_path(internal_reference, "topology"), required=False)
-                        call("port_anomalies", _v2_site_path(internal_reference, "ports/port-anomalies"), required=False)
-                    call("wan_official", _site_path(site_id, "wans"), required=False)
-                    if internal_reference:
-                        call("wan_enriched", _v2_site_path(internal_reference, "wan/enriched-configuration"), required=False)
-                        call("wan_load_balance", _v2_site_path(internal_reference, "wan/load-balancing/status"), required=False)
-                        call("wan_load_balance_config", _v2_site_path(internal_reference, "wan/load-balancing/configuration"), required=False)
-                        call("wan_slas", _v2_site_path(internal_reference, "wan-slas"), required=False)
-                        groups = _network_groups(payloads.get("wan_enriched"))
-                        if groups:
-                            call_many("wan_isp_status", [_v2_site_path(internal_reference, f"wan/{quote(group, safe='')}/isp-status") for group in groups], identities=groups)
+                    if detail is not None and _target_detail_conflicts(target, detail):
+                        error = _safe_error("api_target_identity_mismatch")
+                        failure_details["device_detail"] = error
+                        for item in endpoint_results:
+                            if item["name"] == "device_detail":
+                                item.update({"status": "error", "http_status": None, "error": error})
+                                break
+                        failures.append(("device_detail", error, True))
+                        payloads.pop("device_detail", None)
+                        detail = None
+                        target = None
+                    if target is not None:
+                        call("device_stats", _site_path(site_id, "devices", device_id, "statistics/latest"), required=True)
+
+            # These endpoints describe the selected site, not a single
+            # verified gateway. Keep collecting them even when cross-source
+            # gateway identity is unresolved, so useful site inventory, ports
+            # and RPS data are not discarded with a target-resolution error.
+            call("clients", _site_path(site_id, "clients"), required=False)
+            call("networks", _site_path(site_id, "networks"), required=False)
+            internal_reference = _identifier(selected_site.get("internal_reference"))
+            call("lags", _site_path(site_id, "switching/lags"), required=False)
+            if internal_reference:
+                call("legacy_stat_device", _legacy_site_path(internal_reference, "stat/device"), required=False)
+                call("legacy_stat_health", _legacy_site_path(internal_reference, "stat/health"), required=False)
+                call("legacy_stat_sysinfo", _legacy_site_path(internal_reference, "stat/sysinfo"), required=False)
+                call("topology", _v2_site_path(internal_reference, "topology"), required=False)
+                call("port_anomalies", _v2_site_path(internal_reference, "ports/port-anomalies"), required=False)
+            call("wan_official", _site_path(site_id, "wans"), required=False)
+            if internal_reference:
+                call("wan_enriched", _v2_site_path(internal_reference, "wan/enriched-configuration"), required=False)
+                call("wan_load_balance", _v2_site_path(internal_reference, "wan/load-balancing/status"), required=False)
+                call("wan_load_balance_config", _v2_site_path(internal_reference, "wan/load-balancing/configuration"), required=False)
+                call("wan_slas", _v2_site_path(internal_reference, "wan-slas"), required=False)
+                groups = _network_groups(payloads.get("wan_enriched"))
+                if groups:
+                    call_many("wan_isp_status", [_v2_site_path(internal_reference, f"wan/{quote(group, safe='')}/isp-status") for group in groups], identities=groups)
 
         summary = None
         if "info" in payloads:
@@ -1717,9 +2100,11 @@ class UniFiAPICollector:
                 failures.append(("info", error, True))
         telemetry = None
         try:
-            telemetry = _telemetry(payloads, site=selected_site, target=target, previous_samples=self._port_samples, sample_time=self._clock(), target_profile=self.target_profile)
-        except (APIError, AttributeError, KeyError, TypeError, ValueError) as exc:
-            error = _safe_error(exc.code if isinstance(exc, APIError) else "api_parse_failure")
+            telemetry = _telemetry(payloads, site=selected_site, target=target, previous_samples=self._port_samples, sample_time=self._clock())
+        except Exception:
+            # The HTTP adapter has already decoded JSON before this point.
+            # Do not misreport a local projection bug as a response parse error.
+            error = _safe_error("api_normalization_failure")
             failure_details["normalization"] = error
             endpoint_results.append({"name": "normalization", "required": True, "status": "error", "http_status": None, "error": error})
             failures.append(("normalization", error, True))

@@ -1,12 +1,11 @@
 # Deployment
 
-Deploy only immutable GitHub-CI images from a recorded candidate. The currently
-published package names intentionally remain `hermesstatus-server` and
-`hermesstatus-client` after the repository rename.
+Deploy only immutable GitHub-CI images from a recorded candidate. New candidate
+packages use the canonical HardwareStatus namespace:
 
 ```yaml
-image: ghcr.io/404404/hermesstatus-server@sha256:<approved-server-digest>
-image: ghcr.io/404404/hermesstatus-client@sha256:<approved-client-digest>
+image: ghcr.io/404404/hardwarestatus-server@sha256:<approved-server-digest>
+image: ghcr.io/404404/hardwarestatus-client@sha256:<approved-client-digest>
 ```
 
 Do not replace these with `latest`, a broad version tag, or a local build.
@@ -25,6 +24,18 @@ is accepted.
 Do not share writable Server state between qualification and production
 projects. Preserve existing read-only mounts, tmpfs, device mappings, TLS/SSH
 material, and the single-writer identity contract.
+
+Keep the Server root filesystem read-only and mount its dedicated writable
+state directory at `/app/data`. Set both
+`HARDWARESTATUS_STATS_PATH=/app/data/stats.json` and
+`HARDWARESTATUS_PERSISTENCE_PATH=/app/data/state-v2.json`; do not write the
+stats projection under `/app/web`. Startup verifies that the stats directory
+supports atomic writes. A failure of the legacy stats projection is reported
+separately and does not prevent an independent Device v2 state write.
+`GET /api/health` reports HTTP/Agent process availability separately from
+`persistence.stats` and `persistence.device_v2_state` (`not_yet_checked`, `ok`,
+`error`, or `not_configured`); an HTTP 200 is not proof that either file was
+written.
 
 ## Normal sequence
 

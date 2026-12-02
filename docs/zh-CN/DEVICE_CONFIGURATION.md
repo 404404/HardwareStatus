@@ -1,7 +1,7 @@
 # 设备配置
 
-Device v2 配置用于建立身份和最小权限采集，不是远程控制配置格式。仓库名称为
-HardwareStatus，而本文中的 `hermesstatus` 容器路径是刻意保留的兼容路径。
+Device v2 配置用于建立身份和最小权限采集，不是远程控制配置格式。新部署的产品身份与
+容器内路径统一使用 HardwareStatus；已有 `hermesstatus` 容器路径仍作为兼容别名支持。
 
 ## 路径与挂载
 
@@ -9,10 +9,11 @@ HardwareStatus，而本文中的 `hermesstatus` 容器路径是刻意保留的�
 
 | 主机 | 主机路径 | 容器路径 |
 | --- | --- | --- |
-| Linux/GK50 | `/home/hermes/status/config/client-config.json` | `/run/secrets/hermesstatus/client-config.json` |
-| Synology DSM | `/volume1/docker/status/config/client-config.json` | `/run/secrets/hermesstatus/client-config.json` |
+| Linux/GK50 | `/home/hermes/status/config/client-config.json` | `/run/secrets/hardwarestatus/client-config.json` |
+| Synology DSM | `/volume1/docker/status/config/client-config.json` | `/run/secrets/hardwarestatus/client-config.json` |
 
-Device v2 token 必须单独挂载到 `/run/secrets/hermesstatus-device-token`。配置、token、CA、
+Device v2 token 必须单独挂载到 `/run/secrets/hardwarestatus-device-token`。显式引用旧 token
+路径的现有配置仍通过兼容 mount 生效。配置、token、CA、
 UniFi password/API-key/known_hosts 和 Lucky token 都应为 root-owned、权限受限的常规文件并
 只读挂载；诊断时不得输出文件内容。
 
@@ -41,9 +42,12 @@ mapping；文件系统 probe 只需要它实际使用的窄范围只读 host pat
 Hermes/Lucky/EasyTier/UniFi 的可选故障仅属于各自 domain，不会重命名、去认证或让宿主 Device
 v2 Client 离线。
 
-UniFi 的 profile、target、credential file、严格 `known_hosts`、可选 API-key file 和 TLS pin 都
-是有界字段。profile 只选择固定 source；经过验证的 Catalog 身份控制静态能力。任何字段都不能
-增加远程命令、任意路径或任意 controller URL。
+UniFi 的 profile 是可选有界配置提示，省略表示 `auto`；旧 `udw`、`ucg-max` 与安全格式的
+未来机型 slug 均复用固定通用采集。提示不建立身份、不选择文件/命令，也不授予静态能力。目标需由
+API Gateway 角色或 verified Catalog alias 唯一确认；静态能力只由 runtime Catalog 身份投影。
+target、credential file、严格 `known_hosts`、可选 API-key file 和 TLS pin 仍严格校验。任何字段都
+不能增加远程命令、任意路径或任意 controller URL。使用新提示前先升级 Server，旧 Server 只接受
+历史两个 profile 值。
 
 ## 预检清单
 

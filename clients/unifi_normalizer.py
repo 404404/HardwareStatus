@@ -1,4 +1,4 @@
-"""Profile-driven, bounded UniFi normalization for Device v2 telemetry."""
+"""Generic, bounded UniFi normalization for Device v2 telemetry."""
 import copy
 import math
 from datetime import datetime, timezone
@@ -327,6 +327,9 @@ def _power(hardware_cache=None, model=None):
 
 def _storage(hardware_cache=None, model=None, filesystem=None):
     result = {
+        "emmc": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
+        "ssd": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
+        "hdd": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
         "nvme": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
         "sata_ssd": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
         "tf": {"supported": "unknown", "present": "unknown", "observed": False, "capacity_bytes": None},
@@ -338,7 +341,7 @@ def _storage(hardware_cache=None, model=None, filesystem=None):
             for capability in result.values():
                 capability["supported"] = "unsupported"
                 capability["present"] = "not_present"
-        aliases = {"nvme": "nvme", "ssd": "sata_ssd", "sata_ssd": "sata_ssd", "microsd": "tf", "tf": "tf"}
+        aliases = {"emmc": "emmc", "ssd": "ssd", "hdd": "hdd", "nvme": "nvme", "sata_ssd": "sata_ssd", "microsd": "tf", "tf": "tf"}
         for capability in items:
             name = aliases.get(capability.get("type"))
             if name is None:
@@ -365,10 +368,21 @@ def _storage(hardware_cache=None, model=None, filesystem=None):
             item = dict(record)
             item["category"] = "tf"
             records.append(item)
-    aliases = {"sata_ssd": {"sata_ssd", "sata", "ssd"}, "tf": {"tf", "sd", "mmc", "tf_card"}, "nvme": {"nvme"}}
+    aliases = {
+        "ssd": {"ssd"},
+        "sata_ssd": {"sata_ssd", "sata"},
+        "tf": {"tf", "sd", "mmc", "tf_card"},
+        "nvme": {"nvme"},
+    }
     for record in records:
         category = str(record.get("category", record.get("type", record.get("id", "")))).lower().replace("-", "_")
         name = next((key for key, values in aliases.items() if category in values or any(value in category for value in values)), None)
+        if name == "sata_ssd" and result["sata_ssd"].get("supported") != "supported" and result["ssd"].get("supported") == "supported":
+            # Older fixed-source records call the UDW's Catalog `ssd` device
+            # a SATA SSD. Preserve that observation without changing the
+            # Catalog's generic SSD media type or labeling UDM-SE storage as
+            # SATA when the Catalog does not claim that interface.
+            name = "ssd"
         if name is None or name not in result:
             continue
         item = result[name]
@@ -397,6 +411,8 @@ def _storage(hardware_cache=None, model=None, filesystem=None):
             item["observed"] = True
     if isinstance(filesystem, dict) and filesystem.get("status") == "available":
         item = result.get("sata_ssd")
+        if item is None or item.get("supported") != "supported":
+            item = result.get("ssd")
         if item is not None and item.get("supported") == "supported" and filesystem.get("mountpoint") == "/ssd1":
             filesystem_total_observed = False
             for output in ("filesystem_total_bytes", "used_bytes", "available_bytes", "usage_percent"):
@@ -420,15 +436,90 @@ def _api_observation(raw, previous=None):
     return {"enabled": False, "status": "disabled", "last_attempt": None, "last_success": None, "endpoints": [], "summary": None, "error": None}
 
 
-def normalize(profile, raw, previous=None, model=None):
+def _api_and_rps_observation(raw, previous=None):
+    api = copy.deepcopy(_api_observation(raw, previous))
+    telemetry = api.get("telemetry") if isinstance(api, dict) else None
+    rps_raw = telemetry.pop("rps", None) if isinstance(telemetry, dict) else None
+    if isinstance(rps_raw, dict):
+        return api, _normalize_rps(rps_raw)
+    old_rps = previous.get("rps") if isinstance(previous, dict) else None
+    if isinstance(old_rps, dict):
+        old_rps = copy.deepcopy(old_rps)
+        old_rps["stale"] = True
+        for device in old_rps.get("devices", []):
+            if isinstance(device, dict):
+                device["stale"] = True
+    return api, old_rps if isinstance(old_rps, dict) else None
+
+
+def _normalize_rps(raw):
+    """Keep the optional RPS component bounded and separate from host power."""
+    if not isinstance(raw, dict):
+        return None
+    devices = []
+    for device in raw.get("devices", [])[:8] if isinstance(raw.get("devices"), list) else []:
+        if not isinstance(device, dict):
+            continue
+        ports = []
+        for port in device.get("ports", [])[:6] if isinstance(device.get("ports"), list) else []:
+            if not isinstance(port, dict):
+                continue
+            ports.append({
+                "index": port.get("index"),
+                "connection_state": port.get("connection_state", "unknown"),
+                "power_active": port.get("power_active"),
+                "power_delivering": port.get("power_delivering"),
+                "protected_device_id": port.get("protected_device_id"),
+                "protected_device_model": port.get("protected_device_model"),
+                "relationship_status": port.get("relationship_status", "not_observed"),
+                "observed_at": port.get("observed_at"),
+                "output_12v": copy.deepcopy(port.get("output_12v", {"voltage_v": None, "current_a": None, "power_w": None})),
+                "output_54v": copy.deepcopy(port.get("output_54v", {"voltage_v": None, "current_a": None, "power_w": None})),
+                "measured_power_w": port.get("measured_power_w"),
+                "power_quality": port.get("power_quality", "unavailable"),
+            })
+        devices.append({
+            "device_id": device.get("device_id"),
+            "model": device.get("model"),
+            "legacy_model": device.get("legacy_model"),
+            "model_id": device.get("model_id"),
+            "model_profile_status": device.get("model_profile_status", "unknown"),
+            "capabilities": copy.deepcopy(device.get("capabilities")),
+            "status": device.get("status", "unknown"),
+            "firmware": device.get("firmware"),
+            "identity_status": device.get("identity_status", "unmatched"),
+            "telemetry_observed": bool(device.get("telemetry_observed")),
+            "observed_at": device.get("observed_at"),
+            "stale": bool(device.get("stale", True)),
+            "ports": ports,
+            "total_output_power_w": device.get("total_output_power_w"),
+            "total_output_power_quality": device.get("total_output_power_quality", "unavailable"),
+        })
+    return {
+        "schema_version": raw.get("schema_version", 1),
+        "source": raw.get("source", "legacy_stat_device"),
+        "supported": bool(raw.get("supported")),
+        "collection_status": raw.get("collection_status", "not_observed"),
+        "observed": bool(raw.get("observed")),
+        "collected_at": raw.get("collected_at"),
+        "stale": bool(raw.get("stale")),
+        "error": copy.deepcopy(raw.get("error")),
+        "devices": devices,
+    }
+
+
+def normalize(profile, raw, previous=None, model=None, *, profile_hint=None):
     now = _timestamp(raw)
+    configured_hint = profile_hint or profile.get("profile_hint", "auto")
+    api_observation, rps_observation = _api_and_rps_observation(raw, previous)
     transport = raw.get("transport", {})
     if not transport.get("ok"):
         return {
-            "profile": profile["profile_id"],
+            "profile": configured_hint,
             "transport": {"status": "unavailable", "last_attempt": now,
                           "last_success": previous.get("updated_at") if previous else None},
-            "api": _api_observation(raw, previous),
+            "api": api_observation,
+            "rps": rps_observation,
             "power": _model_power(model),
             "poe": _model_poe(model),
             "system": previous.get("system") if previous else None,
@@ -445,16 +536,20 @@ def normalize(profile, raw, previous=None, model=None):
     total, idle = _parse_cpu(generic["proc_stat_cpu"])
     cpu_pct, cpu_reason = _cpu_delta(total, idle, previous)
     try:
-        temperature = float(generic["cpu_temperature_raw"])
         uptime = float(generic["uptime_raw"].split()[0])
         load = [float(value) for value in generic["loadavg_raw"].split()[:3]]
     except (TypeError, ValueError, IndexError) as exc:
         raise ValueError("invalid generic observation") from exc
+    temperature = None
+    try:
+        candidate_temperature = float(generic.get("cpu_temperature_raw"))
+    except (TypeError, ValueError):
+        candidate_temperature = None
+    if (candidate_temperature is not None and math.isfinite(candidate_temperature)
+            and -100 <= candidate_temperature <= 250):
+        temperature = candidate_temperature
     if (
         len(load) != 3
-        or not math.isfinite(temperature)
-        or temperature < -100
-        or temperature > 250
         or not math.isfinite(uptime)
         or uptime < 0
         or any(not math.isfinite(value) or value < 0 for value in load)
@@ -462,18 +557,16 @@ def normalize(profile, raw, previous=None, model=None):
         raise ValueError("invalid generic observation")
     diagnostics_raw = raw.get("diagnostics", {}) if isinstance(raw.get("diagnostics", {}), dict) else {}
     hardware_cache = diagnostics_raw.get("hardware_cache") if isinstance(diagnostics_raw.get("hardware_cache"), (dict, list)) else None
-    target_id = raw.get("target_id")
-    profile_id = raw.get("profile_id")
-    target_matches_profile = target_id in (None, profile["profile_id"]) and profile_id in (None, profile["profile_id"])
-    fan_observations = diagnostics_raw.get("fans", {}) if target_matches_profile else {}
-    fans, ignored = _fans(fan_observations, hardware_cache if target_matches_profile else None, model)
+    fan_observations = diagnostics_raw.get("fans", {})
+    fans, ignored = _fans(fan_observations, hardware_cache, model)
     diagnostic_status = "available" if raw.get("diagnostics") else "not_collected"
     if raw.get("diagnostics", {}).get("collection_status") == "unavailable":
         diagnostic_status = "unavailable"
     return {
-        "profile": profile["profile_id"],
+        "profile": configured_hint,
         "transport": {"status": "available", "last_attempt": now, "last_success": now},
-        "api": _api_observation(raw, previous),
+        "api": api_observation,
+        "rps": rps_observation,
         "power": _model_power(model),
         "poe": _model_poe(model),
         "system": {

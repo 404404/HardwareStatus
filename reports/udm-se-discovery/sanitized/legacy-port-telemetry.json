@@ -1,0 +1,27 @@
+{
+  "fixture_kind": "live_legacy_stat_device_port_projection",
+  "captured_at_utc": "2026-11-29T13:11:51Z",
+  "source_endpoint": "/proxy/network/api/s/{site}/stat/device",
+  "gateway_ref": "device-gateway-udm-se-01",
+  "model": "UDMPROSE",
+  "wan1": {"port_idx":9,"media":"2.5GE","up":true,"speed":2500},
+  "wan2": {"port_idx":7,"media":"GE","up":true,"speed":1000},
+  "last_wan_interfaces": {
+    "WAN": {"ip":"<redacted-string>","alive":true},
+    "WAN2": {"ip":"<redacted-string>","alive":false}
+  },
+  "port_table": [
+    {"port_idx":1,"media":"GE","speed":10,"up":false,"is_uplink":false,"poe_caps":3,"poe_class":"Class 0","poe_mode":"auto","poe_power":"0.00","poe_enable":false,"poe_good":false,"poe_voltage":"0.00","poe_current":"0.00"},
+    {"port_idx":10,"media":"SFP+","speed":10,"up":false,"is_uplink":false,"poe_caps":null,"poe_class":"Class 0","poe_mode":null,"poe_power":"0.00","poe_enable":false,"poe_good":false,"poe_voltage":"0.00","poe_current":"0.00"},
+    {"port_idx":11,"media":"SFP+","speed":10000,"up":true,"is_uplink":false,"poe_caps":null,"poe_class":"Class 0","poe_mode":null,"poe_power":"0.00","poe_enable":false,"poe_good":false,"poe_voltage":"0.00","poe_current":"0.00"},
+    {"port_idx":2,"media":"GE","speed":10,"up":false,"is_uplink":false,"poe_caps":3,"poe_class":"Class 0","poe_mode":"auto","poe_power":"0.00","poe_enable":false,"poe_good":false,"poe_voltage":"0.00","poe_current":"0.00"},
+    {"port_idx":3,"media":"GE","speed":10,"up":false,"is_uplink":false,"poe_caps":1,"poe_class":"Class 0","poe_mode":"auto","poe_power":"0.00","poe_enable":false,"poe_good":false,"poe_voltage":"0.00","poe_current":"0.00"},
+    {"port_idx":4,"media":"GE","speed":10,"up":false,"is_uplink":false,"poe_caps":1,"poe_class":"Class 0","poe_mode":"auto","poe_power":"0.00","poe_enable":false,"poe_good":false,"poe_voltage":"0.00","poe_current":"0.00"},
+    {"port_idx":5,"media":"GE","speed":10,"up":false,"is_uplink":false,"poe_caps":1,"poe_class":"Class 0","poe_mode":"auto","poe_power":"0.00","poe_enable":false,"poe_good":false,"poe_voltage":"0.00","poe_current":"0.00"},
+    {"port_idx":6,"media":"GE","speed":10,"up":false,"is_uplink":false,"poe_caps":1,"poe_class":"Class 0","poe_mode":"auto","poe_power":"0.00","poe_enable":false,"poe_good":false,"poe_voltage":"0.00","poe_current":"0.00"},
+    {"port_idx":7,"media":"GE","speed":1000,"up":true,"is_uplink":false,"poe_caps":1,"poe_class":"Class 0","poe_mode":"auto","poe_power":"0.00","poe_enable":false,"poe_good":false,"poe_voltage":"0.00","poe_current":"0.00"},
+    {"port_idx":8,"media":"GE","speed":10,"up":false,"is_uplink":false,"poe_caps":1,"poe_class":"Class 0","poe_mode":"auto","poe_power":"0.00","poe_enable":false,"poe_good":false,"poe_voltage":"0.00","poe_current":"0.00"},
+    {"port_idx":9,"media":"2.5GE","speed":2500,"up":true,"is_uplink":false,"poe_caps":null,"poe_class":"Class 0","poe_mode":null,"poe_power":"0.00","poe_enable":false,"poe_good":false,"poe_voltage":"0.00","poe_current":"0.00"}
+  ],
+  "interpretation_boundary": "WAN1/WAN2 records are current dynamic assignments (WAN1=idx9, WAN2=idx7). port_table is in raw array order; its is_uplink flags are all false and do not override the explicit wan1/wan2 mapping. Roles are not copied into static Catalog defaults."
+}

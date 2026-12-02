@@ -14,7 +14,12 @@ CORE_SOURCES = frozenset({
 
 REMOTE_CORE_SCRIPT = r'''set -eu
 printf '%s\n' '__HS_CPU_TEMP__'
-/sbin/ubnt-systool cputemp
+cpu_temp=unknown
+if [ -x /sbin/ubnt-systool ]; then
+  cpu_temp=$(/sbin/ubnt-systool cputemp 2>/dev/null | head -n 1) || cpu_temp=unknown
+  [ -n "$cpu_temp" ] || cpu_temp=unknown
+fi
+printf '%s\n' "$cpu_temp"
 printf '%s\n' '__HS_PROC_STAT__'
 awk '/^cpu / {print; exit}' /proc/stat
 printf '%s\n' '__HS_MEMINFO__'
@@ -23,6 +28,14 @@ printf '%s\n' '__HS_UPTIME__'
 cat /proc/uptime
 printf '%s\n' '__HS_LOADAVG__'
 cat /proc/loadavg
+printf '%s\n' '__HS_LOCAL_ADDRESSES__'
+if command -v ip >/dev/null 2>&1; then
+  ip -o address show 2>/dev/null | awk '$3 == "inet" || $3 == "inet6" {split($4, address, "/"); print address[1]}' | head -n 64 || true
+fi
+printf '%s\n' '__HS_INTERFACE_MACS__'
+if command -v ip >/dev/null 2>&1; then
+  ip -o link show 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "link/ether") {print $(i + 1); break}}' | head -n 64 || true
+fi
 printf '%s\n' '__HS_END__'
 '''
 

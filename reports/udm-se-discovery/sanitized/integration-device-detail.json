@@ -1,0 +1,26 @@
+{
+  "fixture_kind": "live_integration_api_device_detail_projection",
+  "captured_at_utc": "2026-11-29T13:11:51Z",
+  "source_endpoint": "/proxy/network/integration/v1/sites/{site_id}/devices/{device_id}",
+  "http_status": 200,
+  "device_ref": "device-gateway-udm-se-01",
+  "model": "UniFi Dream Machine PRO SE",
+  "state": "ONLINE",
+  "firmwareVersion": "6.0.19",
+  "interfaces": {
+    "ports": [
+      {"idx":1,"connector":"RJ45","maxSpeedMbps":1000,"speedMbps":10,"state":"DOWN","poe":{"standard":"802.3at","enabled":true,"state":"DOWN"}},
+      {"idx":10,"connector":"SFPPLUS","maxSpeedMbps":10000,"speedMbps":10,"state":"DOWN","poe":null},
+      {"idx":11,"connector":"SFPPLUS","maxSpeedMbps":10000,"speedMbps":10000,"state":"UP","poe":null},
+      {"idx":2,"connector":"RJ45","maxSpeedMbps":1000,"speedMbps":10,"state":"DOWN","poe":{"standard":"802.3at","enabled":true,"state":"DOWN"}},
+      {"idx":3,"connector":"RJ45","maxSpeedMbps":1000,"speedMbps":10,"state":"DOWN","poe":{"standard":"802.3af","enabled":true,"state":"DOWN"}},
+      {"idx":4,"connector":"RJ45","maxSpeedMbps":1000,"speedMbps":10,"state":"DOWN","poe":{"standard":"802.3af","enabled":true,"state":"DOWN"}},
+      {"idx":5,"connector":"RJ45","maxSpeedMbps":1000,"speedMbps":10,"state":"DOWN","poe":{"standard":"802.3af","enabled":true,"state":"DOWN"}},
+      {"idx":6,"connector":"RJ45","maxSpeedMbps":1000,"speedMbps":10,"state":"DOWN","poe":{"standard":"802.3af","enabled":true,"state":"DOWN"}},
+      {"idx":7,"connector":"RJ45","maxSpeedMbps":1000,"speedMbps":1000,"state":"UP","poe":{"standard":"802.3af","enabled":true,"state":"DOWN"}},
+      {"idx":8,"connector":"RJ45","maxSpeedMbps":1000,"speedMbps":10,"state":"DOWN","poe":{"standard":"802.3af","enabled":true,"state":"DOWN"}},
+      {"idx":9,"connector":"RJ45","maxSpeedMbps":2500,"speedMbps":2500,"state":"UP","poe":null}
+    ]
+  },
+  "projection_note": "Original interfaces.ports array order is preserved (1,10,11,2,...); idx is the source's explicit port identifier. speedMbps=10 on DOWN links is retained raw and is not treated as negotiated link speed."
+}

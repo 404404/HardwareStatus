@@ -1,0 +1,28 @@
+{
+  "fixture_kind": "live_read_only_storage_observation",
+  "captured_at_utc": "2026-11-29T13:29:54Z",
+  "source":"lsblk -b -n -o NAME,TYPE,SIZE,ROTA,FSTYPE,MOUNTPOINT",
+  "block_devices":[
+    {"name":"loop0","type":"loop","size_bytes":918532096,"rota":1,"fstype":"squashfs","mountpoint":"/mnt/.rofs"},
+    {"name":"sda","type":"disk","size_bytes":128035676160,"rota":0,"fstype":null,"mountpoint":null},
+    {"name":"sda1","type":"part","size_bytes":536870912,"rota":0,"fstype":null,"mountpoint":null},
+    {"name":"sda2","type":"part","size_bytes":7516192768,"rota":0,"fstype":"swap","mountpoint":"[SWAP]"},
+    {"name":"sda5","type":"part","size_bytes":119445724672,"rota":0,"fstype":"ext4","mountpoint":"/ssd1"},
+    {"name":"mtdblock0","type":"disk","size_bytes":1835008,"rota":0,"fstype":null,"mountpoint":null},
+    {"name":"mtdblock1","type":"disk","size_bytes":65536,"rota":0,"fstype":null,"mountpoint":null},
+    {"name":"mtdblock2","type":"disk","size_bytes":65536,"rota":0,"fstype":null,"mountpoint":null},
+    {"name":"mtdblock3","type":"disk","size_bytes":65536,"rota":0,"fstype":null,"mountpoint":null},
+    {"name":"mtdblock4","type":"disk","size_bytes":65536,"rota":0,"fstype":null,"mountpoint":null},
+    {"name":"mtdblock5","type":"disk","size_bytes":6291456,"rota":0,"fstype":null,"mountpoint":null},
+    {"name":"boot","type":"disk","size_bytes":15634268160,"rota":1,"fstype":null,"mountpoint":null},
+    {"name":"boot1","type":"part","size_bytes":67108864,"rota":1,"fstype":"ext4","mountpoint":null},
+    {"name":"boot2","type":"part","size_bytes":33554432,"rota":1,"fstype":null,"mountpoint":null},
+    {"name":"boot3","type":"part","size_bytes":2147483648,"rota":1,"fstype":"ext4","mountpoint":"/boot/firmware"},
+    {"name":"boot4","type":"part","size_bytes":1073741824,"rota":1,"fstype":"ext4","mountpoint":"/var/log"},
+    {"name":"boot5","type":"part","size_bytes":2147483648,"rota":1,"fstype":"ext4","mountpoint":"/persistent"},
+    {"name":"boot6","type":"part","size_bytes":10162798592,"rota":1,"fstype":"ext4","mountpoint":"/mnt/.rwfs"}
+  ],
+  "ssd_filesystem":{"source":"/dev/sda5","target":"/ssd1","fstype":"ext4"},
+  "smart":{"query":"smartctl -H -d scsi /dev/sda","status":"SMART Health Status: OK","self_test_run":false},
+  "findings":{"separate_rotating_hdd_observed":false,"physical_hdd_bay_presence":"static capability; no installed HDD observed","emmc_block_device_observed":false,"128gb_nonrotational_device_observed":true,"mapping_to_integrated_ssd":"consistent with vendor 128GB SSD; association inferred, not proven by serial or label"}
+}

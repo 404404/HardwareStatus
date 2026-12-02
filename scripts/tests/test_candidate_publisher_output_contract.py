@@ -162,8 +162,8 @@ def assert_publisher_output_contract(workflow, root=ROOT):
         ):
             if command_contract not in validator_text:
                 raise AssertionError("shared image validator is missing a required check: " + command_contract)
-    candidate_tag_contract = candidate_root / "scripts/candidate_tag_contract.py"
     trusted_tag_contract = root / "scripts/candidate_tag_contract.py"
+    candidate_tag_contract = candidate_root / "scripts/candidate_tag_contract.py"
     if candidate_source_dir and (
         not candidate_tag_contract.is_file()
         or candidate_tag_contract.read_bytes() != trusted_tag_contract.read_bytes()

@@ -1,0 +1,46 @@
+{
+  "fixture_kind": "live_thermal_hwmon_sensor_observation",
+  "captured_at_utc": "2026-11-29T13:29:54Z",
+  "thermal_zones": [
+    {
+      "zone":"thermal_zone0",
+      "type":"cpu-thermal",
+      "temp":62000,
+      "unit":"millidegrees_celsius",
+      "trip_points":[{"type":"critical","temp":105000,"unit":"millidegrees_celsius"}]
+    }
+  ],
+  "hwmon_sysfs": [
+    {
+      "class_entry":"hwmon0",
+      "resolved_path":"/sys/devices/platform/soc/<redacted-i2c-path>/hwmon/hwmon0",
+      "direct_name_file":"not_observed_readable",
+      "direct_temp_fan_pwm_attributes":"not_observed_readable"
+    }
+  ],
+  "sensors_json": {
+    "adt7475-i2c-4-2e": {
+      "Adapter":"i2c-0-mux (chan_id 3)",
+      "in1":{"in1_input":0.914,"in1_min":0.0,"in1_max":2.988,"in1_alarm":0.0},
+      "+3.3V":{"in2_input":3.338,"in2_min":2.96,"in2_max":3.631,"in2_alarm":0.0},
+      "fan1":{"fan1_input":0.0,"fan1_min":0.0,"fan1_alarm":0.0},
+      "fan2":{"fan2_input":1200.0,"fan2_min":0.0,"fan2_alarm":0.0},
+      "fan3":{"fan3_input":0.0,"fan3_min":0.0,"fan3_alarm":0.0},
+      "fan4":{"fan4_input":0.0,"fan4_min":0.0,"fan4_alarm":0.0},
+      "temp1":{"temp1_input":48.25,"temp1_max":191.0,"temp1_min":-63.0,"temp1_crit":100.0,"temp1_crit_hyst":96.0,"temp1_alarm":0.0,"temp1_fault":0.0,"temp1_offset":0.0},
+      "Board Temp":{"temp2_input":47.0,"temp2_max":191.0,"temp2_min":-63.0,"temp2_crit":100.0,"temp2_crit_hyst":96.0,"temp2_alarm":0.0,"temp2_offset":0.0},
+      "temp3":{"temp3_input":46.75,"temp3_max":191.0,"temp3_min":-63.0,"temp3_crit":100.0,"temp3_crit_hyst":96.0,"temp3_alarm":0.0,"temp3_fault":0.0,"temp3_offset":0.0},
+      "pwm1":{"pwm1":0.0,"pwm1_freq":22500.0,"pwm1_enable":1.0},
+      "pwm2":{"pwm2":44.5,"pwm2_freq":22500.0,"pwm2_enable":1.0},
+      "pwm3":{"pwm3":12.5,"pwm3_freq":22500.0,"pwm3_enable":1.0}
+    }
+  },
+  "classification": {
+    "fan_channels_observed": 4,
+    "fan_channels_nonzero": 1,
+    "physical_fan_count": "unknown",
+    "pwm_semantics_and_units": "not_qualified; read-only observation only",
+    "zero_rpm_means_failure": false,
+    "temperature_domains_are_equivalent": false
+  }
+}

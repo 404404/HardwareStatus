@@ -1,0 +1,26 @@
+{
+  "fixture_kind": "sanitized_live_observation",
+  "observation_window": "single_read_only_discovery_session",
+  "site_selection": {
+    "integration_site_count": 1,
+    "configured_site_selector_present": false,
+    "selected_site_ref": "site-redacted-01",
+    "selection_basis": "sole_site"
+  },
+  "gateway_candidates": {
+    "integration_api_udm_se_candidates": 1,
+    "legacy_gateway_type_udm_candidates": 1,
+    "stale_ucg_max_records": 0,
+    "gateway_ambiguity": false
+  },
+  "target_identity": {
+    "integration_model": "UniFi Dream Machine PRO SE",
+    "legacy_model": "UDMPROSE",
+    "legacy_sysid": 59948,
+    "ssh_model": "UniFi Dream Machine SE",
+    "device_tree_platform": "Annapurna Labs Alpine V2 UBNT",
+    "device_tree_platform_is_unique_model_identity": false
+  },
+  "resolution_recommendation": "require unique controller-console identity and stable model identifiers; do not resolve by configured profile, display name, shared device-tree platform, list order, or stale gateway records",
+  "redaction": "site and device identifiers are pseudonymous; no addresses, MACs, serials, or credentials are present"
+}

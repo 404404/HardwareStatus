@@ -1,4 +1,5 @@
 import copy
+import gzip
 import hashlib
 import json
 import random
@@ -75,9 +76,9 @@ class UniFiPortContractTests(unittest.TestCase):
 
 
 class UniFiModelCatalogTests(unittest.TestCase):
-    def test_qualified_bundle_has_20_models_and_no_fuzzy_resolution(self):
+    def test_qualified_bundle_has_22_models_and_no_fuzzy_resolution(self):
         catalog = load_catalog()
-        self.assertEqual(len(catalog), 20)
+        self.assertEqual(len(catalog), 22)
         for sku in ("UDW", "UCG-Max", "USW-Pro-HD-24", "USW-Pro-HD-24-PoE",
                     "USW-Pro-Max-16", "USW-Pro-Max-16-PoE",
                     "USW-Pro-Max-24", "USW-Pro-Max-24-PoE",
@@ -85,32 +86,74 @@ class UniFiModelCatalogTests(unittest.TestCase):
             self.assertIn(sku, catalog)
         aliases = (
             ("api_model", "UniFi Dream Wall", "UDW"),
-            ("ssh_model", "Annapurna Labs Alpine V2 UBNT", "UDW"),
             ("sysid", "0xea2a", "UDW"),
             ("api_model", "UCG Max", "UCG-Max"),
             ("ssh_model", "Qualcomm Technologies, Inc. IPQ5332/AP-MI03.1", "UCG-Max"),
             ("api_model", "USW Flex Mini", "USW-Flex-Mini"),
+            ("api_model", "USP RPS", "USP-RPS"),
+            ("legacy_model", "USPRPS", "USP-RPS"),
         )
         for kind, value, expected_sku in aliases:
             with self.subTest(kind=kind, value=value):
                 self.assertEqual(resolve_model(catalog, value, kind=kind)["canonical_sku"], expected_sku)
         self.assertIsNone(resolve_model(catalog, "unknown-runtime-model"))
+        self.assertIsNone(resolve_model(catalog, "Annapurna Labs Alpine V2 UBNT", kind="ssh_model"))
         self.assertIsNone(resolve_model(catalog, "Cloud Gateway Max"))
         self.assertIsNone(resolve_model(catalog, "UCG-Max"))
         self.assertIsNone(resolve_model(catalog, "UCG-Max", kind="not-an-identifier"))
+        self.assertIsNone(resolve_model(catalog, "USP-RPS", kind="api_model"))
         self.assertEqual(resolve_model(catalog, "UCG-Max", explicit_sku=True)["canonical_sku"], "UCG-Max")
 
+    def test_udm_se_verified_identity_and_catalog_capabilities(self):
+        catalog = load_catalog()
+        expected = {
+            "api_model": "UniFi Dream Machine PRO SE",
+            "sysid": "0xea2c",
+            "ssh_model": "UniFi Dream Machine SE",
+        }
+        for kind, value in expected.items():
+            with self.subTest(kind=kind):
+                model = resolve_model(catalog, value, kind=kind)
+                self.assertIsNotNone(model)
+                self.assertEqual(model["canonical_sku"], "UDM-SE")
+        udm = project_static_capabilities(catalog["UDM-SE"])
+        self.assertEqual(len(udm["ports"]["items"]), 11)
+        self.assertEqual(udm["processor"]["model"], "Annapurna AL324")
+        self.assertEqual(sum(port["poe_out"] is True for port in udm["ports"]["items"]), 8)
+        self.assertEqual(udm["fans"], {"status": "unknown", "count": None})
+        hdd = next(item for item in udm["storage"]["items"] if item["type"] == "hdd")
+        self.assertEqual(hdd["kind"], "user_slot")
+        self.assertEqual(hdd["default_presence"], "unknown")
+        self.assertIsNone(hdd["capacity_bytes"])
+        self.assertEqual(udm["power"]["psu_slots"], 1)
+
     def test_catalog_revision_and_checksum_are_pinned(self):
-        self.assertEqual(CATALOG_SOURCE_REVISION, "486dacbcb8d0f14e5ee171ce99c6a5ffabc0fb62")
-        self.assertEqual(CATALOG_BUNDLE_SHA256, "2251eddb656af89483a3497ca2fe46bf60339c3f96ae38b3390761d7f379a371")
+        self.assertEqual(CATALOG_SOURCE_REVISION, "1387116c9daa723ef29c7dee6164ee27b696e147")
+        self.assertEqual(CATALOG_BUNDLE_SHA256, "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6")
         manifest = CATALOG_BUNDLE_PATH.with_name("catalog.sha256").read_text(encoding="ascii").strip()
         self.assertEqual(manifest, CATALOG_BUNDLE_SHA256 + "  catalog.json")
+
+    def test_old_21_model_bundle_and_new_22_model_bundle_are_both_loadable(self):
+        old_bytes = gzip.decompress((ROOT / "unifi_fixtures" / "catalog-v2-schema2-21.json.gz").read_bytes())
+        old_digest = "ba59930b18e88df78bef35cc51ee2ba897169fb8cdcae20465aa69878c6664fa"
+        self.assertEqual(hashlib.sha256(old_bytes).hexdigest(), old_digest)
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / "catalog.json"
+            bundle.write_bytes(old_bytes)
+            bundle.with_name("catalog.sha256").write_text(old_digest + "  catalog.json\n", encoding="ascii")
+            old_catalog = load_catalog(directory)
+        self.assertEqual(len(old_catalog), 21)
+        self.assertNotIn("UDM-SE", old_catalog)
+        new_catalog = load_catalog()
+        self.assertEqual(len(new_catalog), 22)
+        hdd = next(item for item in new_catalog["UDM-SE"]["storage"]["items"] if item["type"] == "hdd")
+        self.assertEqual(hdd["default_presence"], "unknown")
 
     def test_u6_enterprise_inwall_static_speeds_are_pinned_from_catalog(self):
         catalog = load_catalog()
         ports = project_static_capabilities(catalog["U6-Enterprise-IW"])["ports"]["items"]
-        self.assertEqual(ports[0]["max_speed_mbps"], 1000)
-        self.assertEqual(ports[4]["max_speed_mbps"], 2500)
+        self.assertEqual(ports[0]["max_speed_mbps"], 2500)
+        self.assertEqual(ports[4]["max_speed_mbps"], 1000)
 
     def test_static_projection_preserves_bundle_shape_without_runtime_aliases(self):
         catalog = load_catalog()
@@ -249,7 +292,7 @@ class UniFiModelCatalogTests(unittest.TestCase):
             shutil.copyfile(ROOT / "unifi_catalog" / "catalog.json", source / "catalog.json")
             shutil.copyfile(ROOT / "unifi_catalog" / "catalog.sha256", source / "catalog.sha256")
             bundle = json.loads((source / "catalog.json").read_text(encoding="utf-8"))
-            bundle["schema_version"] = 2
+            bundle["schema_version"] = 3
             raw = json.dumps(bundle, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
             (source / "catalog.json").write_bytes(raw)
             (source / "catalog.sha256").write_text(hashlib.sha256(raw).hexdigest() + "  catalog.json\n", encoding="ascii")

@@ -15,6 +15,44 @@ permissions:
   contents: read
 
 jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      revision: ${{ steps.lock.outputs.revision }}
+      schema_version: ${{ steps.lock.outputs.schema_version }}
+      sha256: ${{ steps.lock.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
+        with:
+          python-version: "3.14.10"
+      - name: Read Catalog lock
+        id: lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c 'import json; p=json.load(open("unifi-catalog.lock.json", encoding="utf-8")); print("revision=" + p["revision"]); print("schema_version=" + str(p["schema_version"])); print("sha256=" + p["catalog_sha256"])' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          repository: 404404/UniFi_Catalog
+          ref: ${{ steps.lock.outputs.revision }}
+          path: external/UniFi_Catalog
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Install Catalog validation dependency
+        run: python3 -m pip install --disable-pip-version-check --no-input -r external/UniFi_Catalog/requirements-dev.txt
+      - name: Validate and stage locked Catalog
+        run: |
+          python3 scripts/acquire_unifi_catalog.py \
+            --source-dir external/UniFi_Catalog \
+            --output-dir clients/unifi_catalog
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
+        with:
+          name: hardwarestatus-ci-catalog
+          path: clients/unifi_catalog
+          if-no-files-found: error
+
   contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -37,7 +75,7 @@ jobs:
           "$install_dir/actionlint" -shellcheck= .github/workflows/*.yml
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
         with:
-          python-version: "3.x"
+          python-version: "3.14.10"
       - run: python3 scripts/validate_migration_contracts.py
 
   go:
@@ -50,8 +88,10 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
       - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0 (node24)
         with:
-          go-version-file: server/go.mod
+          go-version: "1.27.4"
           cache-dependency-path: server/go.sum
+      - name: Verify the selected compiler and target architecture
+        run: test "$(go version)" = "go version go1.27.4 linux/amd64"
       - run: go mod download
       - name: Check gofmt
         run: |
@@ -64,19 +104,72 @@ jobs:
       - run: go test -race ./...
       - run: go vet ./...
       - run: go build ./...
+      - name: Audit reachable Go vulnerabilities with the pinned official tool
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
 
   python:
+    needs: catalog
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (node24)
+        with:
+          name: hardwarestatus-ci-catalog
+          path: clients/unifi_catalog
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
         with:
-          python-version: "3.x"
+          python-version: "3.14.10"
       - run: python3 -m unittest discover -s clients -p 'test_*.py'
       - run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
       - run: python3 -m py_compile clients/client-linux.py clients/client-psutil.py clients/host_collector.py scripts/export-hermes-status.py scripts/hermes_config_summary.py
-      - run: sh -n clients/entrypoint.sh && bash -n status.sh
+      - run: sh -n clients/entrypoint.sh && bash -n status.sh && bash -n scripts/install_trivy.sh
+
+  client-runtime:
+    needs: catalog
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (node24)
+        with:
+          name: hardwarestatus-ci-catalog
+          path: clients/unifi_catalog
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
+        with:
+          python-version: "3.14.10"
+      - name: Install the Client's runtime test dependencies
+        run: python3 -m pip install --disable-pip-version-check --no-input "psutil==7.2.2" "PyYAML==6.0.3"
+      - name: Run all Client tests on Python 3.14
+        run: python3 -m unittest discover -s clients -p 'test_*.py'
+      - name: Compile every Python source copied into the Client image
+        run: >-
+          python3 -m py_compile
+          clients/client-linux.py
+          clients/client-psutil.py
+          clients/multi_device_contracts.py
+          clients/client_config_v1.py
+          clients/secure_file.py
+          clients/device_client_config.py
+          clients/device_client_transport.py
+          clients/host_collector.py
+          clients/lucky_collector.py
+          clients/easytier_collector.py
+          clients/unifi_collector.py
+          clients/unifi_model_catalog.py
+          clients/unifi_api.py
+          clients/unifi_profile_loader.py
+          clients/unifi_source_registry.py
+          clients/unifi_raw_collector.py
+          clients/unifi_ssh_transport.py
+          clients/unifi_askpass.py
+          clients/unifi_normalizer.py
+          scripts/export-hermes-status.py
+          scripts/hermes_config_summary.py
+          scripts/client_image_unifi_fixture.py
+      - run: sh -n clients/entrypoint.sh
 
   frontend:
     runs-on: ubuntu-latest
@@ -100,60 +193,129 @@ jobs:
       - run: SERVER=192.0.2.10 SERVERSTATUS_USER=ci-node PASSWORD=ci-placeholder CLIENT_PRIVILEGED=false HERMES_ROOT_HOST=/tmp/hermes CLIENT_STATUS_DIR_HOST=/tmp/client-status docker compose -f docker-compose-client.yml config --quiet
 
   images:
+    needs: [catalog, contracts, go, python, client-runtime, frontend, compose, security]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          # The PR merge tree is tested by the other jobs; the candidate image
+          # smoke must carry the actual feature-head identity instead.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (node24)
+        with:
+          name: hardwarestatus-ci-catalog
+          path: clients/unifi_catalog
       - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0 (node24)
+      - name: Pull the immutable RC3 Client compatibility image
+        env:
+          RC3_CLIENT_IMAGE: ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd
+        run: docker pull "$RC3_CLIENT_IMAGE"
+      # The image smoke uses Node to render Server-projected UniFi HTML.
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0 (node24)
+        with:
+          node-version: "22"
+          package-manager-cache: false
       - name: Prepare image provenance
         id: provenance
         shell: bash
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          CATALOG_REVISION: ${{ needs.catalog.outputs.revision }}
+          CATALOG_SCHEMA_VERSION: ${{ needs.catalog.outputs.schema_version }}
+          CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
         run: |
-          echo "candidate_tag=2.5-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
-          echo "product_version=2.5" >> "$GITHUB_OUTPUT"
-          echo "vcs_ref=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$SOURCE_SHA" = "$(git rev-parse HEAD)"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          lock = json.loads(Path("unifi-catalog.lock.json").read_text(encoding="utf-8"))
+          expected = {
+              "revision": os.environ["CATALOG_REVISION"],
+              "schema_version": int(os.environ["CATALOG_SCHEMA_VERSION"]),
+              "catalog_sha256": os.environ["CATALOG_SHA256"],
+          }
+          if any(lock.get(key) != value for key, value in expected.items()):
+              raise SystemExit("Catalog artifact metadata does not match the exact Client source lock")
+          PY
+          candidate_tag="$(python3 scripts/candidate_tag_contract.py --version 3.0 --revision "$SOURCE_SHA")"
+          echo "candidate_tag=$candidate_tag" >> "$GITHUB_OUTPUT"
+          echo "product_version=3.0" >> "$GITHUB_OUTPUT"
+          echo "vcs_ref=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "build_date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
           echo "source=https://github.com/404404/HardwareStatus" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7.0.0 (node24)
         with:
           context: .
           file: Dockerfile.server
+          platforms: linux/amd64
           push: false
           load: true
-          tags: hermesstatus-server:${{ steps.provenance.outputs.candidate_tag }}
+          tags: hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }}
           build-args: |
             VERSION=${{ steps.provenance.outputs.product_version }}
             VCS_REF=${{ steps.provenance.outputs.vcs_ref }}
             BUILD_DATE=${{ steps.provenance.outputs.build_date }}
             SOURCE_URL=${{ steps.provenance.outputs.source }}
+            CATALOG_REVISION=${{ needs.catalog.outputs.revision }}
+            CATALOG_SCHEMA_VERSION=${{ needs.catalog.outputs.schema_version }}
+            CATALOG_SHA256=${{ needs.catalog.outputs.sha256 }}
+            GO_TOOLCHAIN_VERSION=1.27.4
+            GOAMD64=v1
           cache-from: type=gha,scope=server
           cache-to: type=gha,mode=max,scope=server
-      - run: docker image inspect hermesstatus-server:${{ steps.provenance.outputs.candidate_tag }} --format '{{json .Config.Entrypoint}}' | grep serverstatus
+      - run: docker image inspect hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }} --format '{{json .Config.Entrypoint}}' | grep hardwarestatus-server
       - uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7.0.0 (node24)
         with:
           context: .
           file: Dockerfile.client
+          platforms: linux/amd64
           push: false
           load: true
-          tags: hermesstatus-client:${{ steps.provenance.outputs.candidate_tag }}
+          tags: hardwarestatus-client:${{ steps.provenance.outputs.candidate_tag }}
           build-args: |
             VERSION=${{ steps.provenance.outputs.product_version }}
             VCS_REF=${{ steps.provenance.outputs.vcs_ref }}
             BUILD_DATE=${{ steps.provenance.outputs.build_date }}
             SOURCE_URL=${{ steps.provenance.outputs.source }}
+            CATALOG_REVISION=${{ needs.catalog.outputs.revision }}
+            CATALOG_SCHEMA_VERSION=${{ needs.catalog.outputs.schema_version }}
+            CATALOG_SHA256=${{ needs.catalog.outputs.sha256 }}
           cache-from: type=gha,scope=client
           cache-to: type=gha,mode=max,scope=client
-      - run: docker image inspect hermesstatus-client:${{ steps.provenance.outputs.candidate_tag }} --format '{{json .Config.Entrypoint}}' | grep entrypoint.sh
-      - name: Validate image provenance
+      - run: docker image inspect hardwarestatus-client:${{ steps.provenance.outputs.candidate_tag }} --format '{{json .Config.Entrypoint}}' | grep entrypoint.sh
+      - name: Run shared local image qualification without registry writes
         run: |
-          python3 scripts/validate_image_provenance.py \
-            --server-image hermesstatus-server:${{ steps.provenance.outputs.candidate_tag }} \
-            --client-image hermesstatus-client:${{ steps.provenance.outputs.candidate_tag }} \
+          set -euo pipefail
+          python3 scripts/validate_candidate_images.py \
+            --reference-mode local \
+            --server-image "hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }}" \
+            --client-image "hardwarestatus-client:${{ steps.provenance.outputs.candidate_tag }}" \
+            --rc3-client-image "ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd" \
             --candidate-tag "${{ steps.provenance.outputs.candidate_tag }}" \
             --version "${{ steps.provenance.outputs.product_version }}" \
             --revision "${{ steps.provenance.outputs.vcs_ref }}" \
             --created "${{ steps.provenance.outputs.build_date }}" \
-            --source "${{ steps.provenance.outputs.source }}"
+            --source "${{ steps.provenance.outputs.source }}" \
+            --catalog-revision "${{ needs.catalog.outputs.revision }}" \
+            --catalog-schema-version "${{ needs.catalog.outputs.schema_version }}" \
+            --catalog-sha256 "${{ needs.catalog.outputs.sha256 }}" \
+            --output-dir "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
+        if: always()
+        with:
+          name: hardwarestatus-3.0-runtime-and-supply-chain-${{ steps.provenance.outputs.vcs_ref }}
+          path: |
+            ${{ runner.temp }}/hardwarestatus-client-runtime.json
+            ${{ runner.temp }}/server.spdx.json
+            ${{ runner.temp }}/client.spdx.json
+            ${{ runner.temp }}/server-vulnerabilities.json
+            ${{ runner.temp }}/client-vulnerabilities.json
+          if-no-files-found: ignore
 
   security:
     runs-on: ubuntu-latest
