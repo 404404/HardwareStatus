@@ -1276,7 +1276,8 @@ async function run(){
   assert.equal((appSource.match(/currentStats:/g) || []).length, 1);
   assert.match(appSource, /\['配置状态\/配置文件'/);
   assert.doesNotMatch(appSource, /\['配置状态\/配置提示'/);
-  assert.match(appSource, /配置提示：/);
+  assert.match(appSource, /配置文件：/);
+  assert.doesNotMatch(appSource, /配置提示：/);
   assert.doesNotMatch(appSource, /Profile：\$\{textOrDash\(unifi\.profile\)\}/);
   assert.doesNotMatch(appSource, /lastDocument/);
   const selectorSource = appSource.slice(
