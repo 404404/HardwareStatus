@@ -69,6 +69,9 @@ RUN apk add --no-cache ca-certificates tzdata \
     && apk add --no-cache --upgrade \
       'libcrypto3>=3.5.9-r2' \
       'libssl3>=3.5.9-r2' \
+      'busybox>=1.37.0-r32' \
+      'busybox-binsh>=1.37.0-r32' \
+      'ssl_client>=1.37.0-r32' \
     && mkdir -p /app/config /app/data /app/web
 
 COPY --from=builder /out/hardwarestatus-server /usr/local/bin/hardwarestatus-server

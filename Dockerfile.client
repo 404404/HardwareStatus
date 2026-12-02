@@ -40,6 +40,9 @@ RUN apk add --no-cache ca-certificates python3 py3-psutil py3-yaml iproute2 proc
     && apk add --no-cache --upgrade \
       'libcrypto3>=3.5.9-r2' \
       'libssl3>=3.5.9-r2' \
+      'busybox>=1.37.0-r32' \
+      'busybox-binsh>=1.37.0-r32' \
+      'ssl_client>=1.37.0-r32' \
     && mkdir -p /host/etc.defaults \
     && touch /host/etc.defaults/VERSION \
     && test "$(cat /etc/alpine-release)" = "3.24.4" \
