@@ -1,4 +1,23 @@
-# Tokens.ci global module — 3.1 design proposal
+# Tokens.ci global module — 3.1 design and implementation record
+
+## Implementation status — feature branch
+
+The Server collector, strict configuration loader, versioned persistence,
+cached global API, synthetic contract tests, and Global-scope UI are now
+implemented on the isolated `codex/tokens-ci-global-module` feature branch.
+The design-only warnings and pre-implementation gates below describe the
+original proposal and are superseded only where this status note and the
+current implementation/schema/test files explicitly say so. This is not yet
+merged to a trusted 3.0 mainline, published, or production-qualified. Do not
+enable it in production based solely on branch tests.
+
+Current implementation contracts live in `server/tokens_collector.go`,
+`server/tokens_model.go`, `schemas/global-tokens-api-v1.schema.json`,
+`schemas/global-tokens-v1.schema.json`, and `docs/TOKENSCI_GLOBAL_MODULE.md`.
+Current checks are `go test ./...`,
+`python3 -m unittest scripts.tests.test_tokens_design_schemas`, and
+`node web/js/app.test.js`; the full CI and image/persistence qualification
+remain pending a verified 3.0 mainline and PR.
 
 Status: design only. This branch contains no collector, route, UI, persistence migration, or production configuration. Keep it separate from HardwareStatus 3.0 PR #40; begin implementation only after 3.0 is formally merged and released.
 
@@ -44,7 +63,7 @@ Do not present the upstream chart-scoped `modelUsage` as an all-time model distr
 
 ## Configuration contract
 
-Use a separate Server `tokens-config.json`; it is not part of Client/Device v2 configuration. `schemas/tokens-config.schema.json` is a design-only draft. Defaults and bounds:
+Use a separate Server `tokens-config.json`; it is not part of Client/Device v2 configuration. The strict Go loader and `schemas/tokens-config.schema.json` share the documented defaults and bounds:
 
 - `enabled`: required; default behavior is false when file absent.
 - `username`: required only when enabled; 1–64 safe account characters, starts with alphanumeric, no slash, dot-segment, URL or path control.
@@ -117,15 +136,15 @@ Use `null` as “not observed”; render it as `—`, not `0`. If data is partia
 python3 -m unittest scripts.tests.test_tokens_design_schemas
 ```
 
-The test-only `jsonschema` dependency is not a runtime dependency. Do not wire these schemas into production until a separate implementation PR includes the Go loader, API projection, persistence migration, frontend and older/newer Server compatibility tests.
+The test-only `jsonschema` dependency is not a runtime dependency. Runtime validation is performed by the strict Go loader; the JSON Schemas are used as versioned contracts and are validated in tests. The collector, API projection, persistence, and frontend are implemented on the isolated feature branch; trusted CI, image qualification, and compatibility testing remain pending.
 
-## Implementation gates and remaining decisions
+## Remaining qualification decisions
 
-Before implementation, maintainers still need to approve:
+Before merge or deployment, maintainers still need to review:
 
 1. The exposure boundary: v1 follows the existing Dashboard JSON boundary, so enabling a public profile exposes it to every Dashboard viewer. Publicly reachable deployments must keep the module disabled unless that is acceptable.
-2. Operational behavior when the source changes public-profile fields or disables/deletes an account: current design purges on explicit 401/403/404/private; actual live transitions need contract tests with sanitized responses.
+2. Live behavior when the source changes public-profile fields or disables/deletes an account has not been exercised; local tests cover sanitized 401/403/404/private responses and cache purge behavior.
 3. The upstream publishes no confirmed rate-limit policy in the one-response probe. 600 seconds and the bounded retry policy are HardwareStatus conservative defaults, not a claimed Tokens.ci guarantee.
-4. Confirm a versioned persisted-state migration test and corruption/backup recovery tests in the implementation PR.
+4. The persisted state is versioned and corruption/backup recovery is covered locally; operational backup restore and old/new Server compatibility still require isolated release qualification.
 
 No Device v2 schema, identity, credential, single-writer, replay-protection, Client report, UniFi Catalog, or device persistence contract changes are proposed.

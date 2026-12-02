@@ -5,13 +5,14 @@
   "description": "Persisted server-global state. Collector status describes the latest lifecycle; last_good_snapshot is the last accepted upstream observation and is not overwritten by a failed attempt. A disabled module may retain an account-bound snapshot internally, but must not expose it. Null metrics mean not observed, never zero.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "collector", "last_good_snapshot"],
+  "required": ["schema_version", "account_key", "collector", "last_good_snapshot"],
   "properties": {
     "schema_version": {"const": 1},
+    "account_key": {"oneOf": [{"type": "null"}, {"type": "string", "pattern": "^[a-f0-9]{64}$"}], "description": "SHA-256 binding of the fixed source and normalized username; null only before an account is configured."},
     "collector": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "last_attempt_at", "last_success_at", "retry_not_before_at", "upstream_updated_at", "upstream_last_submission_at", "upstream_is_stale", "last_error", "missing_fields"],
+      "required": ["status", "last_attempt_at", "last_success_at", "retry_not_before_at", "upstream_updated_at", "upstream_last_submission_at", "upstream_is_stale", "last_error", "missing_fields", "retry_streak", "rate_limit_streak"],
       "properties": {
         "status": {"enum": ["disabled", "initial", "available", "partial", "stale", "unavailable", "invalid_data"]},
         "last_attempt_at": {"$ref": "#/$defs/nullableDateTime"},
@@ -39,7 +40,9 @@
           "maxItems": 32,
           "uniqueItems": true,
           "items": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^/(stats|contributions|user)(/[A-Za-z0-9_.-]+){1,4}$"}
-        }
+        },
+        "retry_streak": {"type": "integer", "minimum": 0, "maximum": 32, "default": 0},
+        "rate_limit_streak": {"type": "integer", "minimum": 0, "maximum": 32, "default": 0}
       }
     },
     "last_good_snapshot": {
@@ -70,6 +73,17 @@
       }
     },
     "upstreamRange": {
+      "oneOf": [
+        {"$ref": "#/$defs/nonEmptyUpstreamRange"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["start", "end"],
+          "properties": {"start": {"type": "null"}, "end": {"type": "null"}}
+        }
+      ]
+    },
+    "nonEmptyUpstreamRange": {
       "type": "object",
       "additionalProperties": false,
       "required": ["start", "end"],
@@ -139,7 +153,7 @@
           "required": ["date_range", "chart_range"],
           "properties": {
             "date_range": {"$ref": "#/$defs/upstreamRange"},
-            "chart_range": {"$ref": "#/$defs/upstreamRange"}
+        "chart_range": {"$ref": "#/$defs/nonEmptyUpstreamRange"}
           }
         },
         "history_window_days": {"enum": [7, 30, 90]},

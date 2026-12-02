@@ -27,6 +27,8 @@ func main() {
 	flag.StringVar(&opts.ConfigPath, "c", envAlias("HARDWARESTATUS_CONFIG_PATH", "CONFIG_PATH", defaultConfigPath()), "configuration file (shorthand)")
 	flag.StringVar(&opts.StatsPath, "stats", envAlias("HARDWARESTATUS_STATS_PATH", "STATS_PATH", ""), "persistent stats JSON file")
 	flag.StringVar(&opts.PersistencePath, "state", envAlias("HARDWARESTATUS_PERSISTENCE_PATH", "PERSISTENCE_PATH", ""), "multi-device state persistence file")
+	flag.StringVar(&opts.TokensConfigPath, "tokens-config", envAlias("HARDWARESTATUS_TOKENS_CONFIG_PATH", "TOKENS_CONFIG_PATH", ""), "optional global Tokens module configuration")
+	flag.StringVar(&opts.TokensStatePath, "tokens-state", envAlias("HARDWARESTATUS_TOKENS_STATE_PATH", "TOKENS_STATE_PATH", ""), "global Tokens module persistence file")
 	flag.StringVar(&opts.RegistryPath, "device-registry", envAlias("HARDWARESTATUS_DEVICE_REGISTRY_PATH", "DEVICE_REGISTRY_PATH", ""), "read-only device registry")
 	flag.StringVar(&opts.LegacyMappingPath, "legacy-device-mapping", envAlias("HARDWARESTATUS_LEGACY_DEVICE_MAPPING_PATH", "LEGACY_DEVICE_MAPPING_PATH", ""), "read-only legacy username mapping")
 	flag.StringVar(&opts.DeviceCredentialsDir, "device-credentials", envAlias("HARDWARESTATUS_DEVICE_CREDENTIALS_DIR", "HERMESSTATUS_DEVICE_CREDENTIALS_DIR", ""), "read-only device credential directory")

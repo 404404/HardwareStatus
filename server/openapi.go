@@ -16,6 +16,15 @@ func openAPISpec() map[string]any {
 		"/json/stats.json": map[string]any{
 			"get": publicOperation("stats", "实时状态快照", statsResponse()),
 		},
+		"/json/global/modules.json": map[string]any{
+			"get": publicOperation("globalModules", "已启用的全局模块", objectResponse("模块禁用时返回空列表")),
+		},
+		"/json/global/tokens.json": map[string]any{
+			"get": publicOperation("globalTokens", "Tokens.ci 缓存快照", map[string]any{
+				"200": jsonResponse("只读缓存投影；不触发上游请求", map[string]any{"type": "object"}),
+				"404": jsonResponse("Tokens 模块未启用", map[string]any{"type": "object", "maxProperties": 0}),
+			}),
+		},
 		"/api/config": map[string]any{
 			"get": protectedOperation("getConfig", "读取完整配置", nil, configResponse("200", "配置文档")),
 			"put": protectedOperation("replaceConfig", "整体校验并替换配置", requestBody("Config"), configResponse("200", "已保存并热重载的配置")),

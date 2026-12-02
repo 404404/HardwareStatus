@@ -71,6 +71,28 @@ func resolveOptionsPaths(opts Options) (Options, error) {
 			return Options{}, errUnsafeRuntimePath
 		}
 	}
+	if opts.TokensConfigPath == "" {
+		opts.TokensConfigPath = filepath.Join(configDirectory, "tokens-config.json")
+	} else {
+		if containsParentTraversal(opts.TokensConfigPath) {
+			return Options{}, errUnsafeRuntimePath
+		}
+		opts.TokensConfigPath, err = resolvePathFromDirectory(configDirectory, opts.TokensConfigPath)
+		if err != nil {
+			return Options{}, errUnsafeRuntimePath
+		}
+	}
+	if opts.TokensStatePath == "" {
+		opts.TokensStatePath = "/app/data/tokens-state-v1.json"
+	} else {
+		if containsParentTraversal(opts.TokensStatePath) {
+			return Options{}, errUnsafeRuntimePath
+		}
+		opts.TokensStatePath, err = resolvePathFromDirectory(configDirectory, opts.TokensStatePath)
+		if err != nil {
+			return Options{}, errUnsafeRuntimePath
+		}
+	}
 	return opts, nil
 }
 

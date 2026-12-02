@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
+  "account_key": "9727bf3de941a619cf4a22d99110d55f166f5d62f3847086503b5a0219f7ba3c",
   "collector": {
     "status": "partial",
     "last_attempt_at": "2026-12-01T10:00:00Z",
@@ -9,7 +10,9 @@
     "upstream_last_submission_at": null,
     "upstream_is_stale": null,
     "last_error": {"code": "partial_data", "occurred_at": "2026-12-01T10:00:00Z"},
-    "missing_fields": ["/stats/cacheWriteTokens"]
+    "missing_fields": ["/stats/cacheWriteTokens"],
+    "retry_streak": 0,
+    "rate_limit_streak": 0
   },
   "last_good_snapshot": {
     "source": "https://tokens.ci",

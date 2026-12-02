@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
+  "account_key": null,
   "collector": {
     "status": "initial",
     "last_attempt_at": null,
@@ -9,7 +10,9 @@
     "upstream_last_submission_at": null,
     "upstream_is_stale": null,
     "last_error": null,
-    "missing_fields": []
+    "missing_fields": [],
+    "retry_streak": 0,
+    "rate_limit_streak": 0
   },
   "last_good_snapshot": null
 }

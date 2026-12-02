@@ -55,3 +55,7 @@ Docker API 或 Docker CLI 配置字段。
   或静态能力；必须先升级兼容 Server，因为旧 Server 可能拒绝新提示或不可用的 null CPU 温度。
 
 示例和挂载规则见[统一 Client 配置](../UNIFIED_CLIENT_CONFIG.md)与[设备配置](DEVICE_CONFIGURATION.md)。
+
+可选的 Server 全局 Tokens.ci 模块使用独立的 `tokens-config.json`，默认禁用，
+仅在现有 Server 数据挂载中持久化归一化状态。启用会向 Dashboard 访问者公开所选
+公开账户的用量；启用前请阅读[Tokens.ci 全局模块](TOKENSCI_GLOBAL_MODULE.md)。

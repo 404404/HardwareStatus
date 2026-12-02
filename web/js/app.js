@@ -20,6 +20,11 @@ const dashboardState = {
   deviceDiagnosticsTrigger: null,
   aboutTrigger: null,
   activePage: 'home',
+  globalModulesLoaded: false,
+  globalTokensEnabled: false,
+  globalTokensState: null,
+  globalTokensError: null,
+  tokensRangeDays: 7,
   pagehideHandler: null,
   hashchangeHandler: null,
   resizeHandler: null,
@@ -176,7 +181,138 @@ function modelBreakdown(profile){
 }
 
 function normalizePageName(value){
-	return ['hardware', 'diagnostics', 'unifi', 'docker', 'lucky', 'easytier'].includes(value) ? value : 'home';
+	return ['hardware', 'diagnostics', 'unifi', 'docker', 'lucky', 'easytier', 'tokens'].includes(value) ? value : 'home';
+}
+
+function tokensInteger(value){
+  const number = finiteNumber(value);
+  return number === null || number < 0 ? '—' : formatInteger(number);
+}
+
+function tokensCost(value){
+  const number = finiteNumber(value);
+  return number === null || number < 0 ? '—' : `$${number.toFixed(2)}`;
+}
+
+function tokensRangeStart(end, days){
+  if(typeof end !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(end)) return null;
+  const date = new Date(`${end}T00:00:00Z`);
+  if(Number.isNaN(date.getTime())) return null;
+  date.setUTCDate(date.getUTCDate() - days + 1);
+  return date.toISOString().slice(0, 10);
+}
+
+function tokensRangeUsage(snapshot, days){
+  const empty = {start: null, end: null, records: [], expectedDays: days, observedDays: 0, complete: false, usage: null};
+  if(!snapshot || ![7, 30, 90].includes(days) || days > Number(snapshot.history_window_days)) return empty;
+  const range = safeObject(snapshot.upstream_ranges).chart_range;
+  const end = range?.end;
+  const start = tokensRangeStart(end, days);
+  if(!start) return empty;
+  const records = (Array.isArray(snapshot.daily_records) ? snapshot.daily_records : [])
+    .filter(record => typeof record?.date === 'string' && record.date >= start && record.date <= end);
+  const fields = ['total_tokens', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'reasoning_tokens', 'estimated_cost'];
+  const usage = {};
+  let complete = records.length === days;
+  for(const field of fields){
+    let total = 0;
+    let observed = records.length > 0;
+    for(const record of records){
+      const value = finiteNumber(record?.usage?.[field]);
+      if(value === null){ observed = false; break; }
+      total += value;
+    }
+    usage[field] = observed ? total : null;
+    if(!observed) complete = false;
+  }
+  return {start, end, records, expectedDays: days, observedDays: records.length, complete, usage};
+}
+
+function tokensDistribution(range, kind){
+  const totals = new Map();
+  let incomplete = range.observedDays !== range.expectedDays;
+  for(const day of range.records){
+    const clients = Array.isArray(day?.clients) ? day.clients : [];
+    if(kind === 'client'){
+      for(const client of clients){
+        if(typeof client?.client !== 'string') continue;
+        if(!totals.has(client.client)) totals.set(client.client, {value: 0, complete: true});
+        const item = totals.get(client.client);
+        const value = finiteNumber(client.tokens);
+        if(value === null){ item.complete = false; incomplete = true; }
+        else item.value += value;
+      }
+    }else{
+      for(const client of clients){
+        const models = Array.isArray(client?.models) ? client.models : [];
+        for(const model of models){
+          if(typeof model?.model !== 'string') continue;
+          if(!totals.has(model.model)) totals.set(model.model, {value: 0, complete: true});
+          const item = totals.get(model.model);
+          const value = finiteNumber(model.tokens);
+          if(value === null){ item.complete = false; incomplete = true; }
+          else item.value += value;
+        }
+      }
+    }
+  }
+  const entries = [...totals.entries()].map(([name, item]) => ({name, value: item.value, complete: item.complete && !incomplete}));
+  const denominator = entries.reduce((sum, item) => sum + item.value, 0);
+  return entries.sort((a, b) => b.value - a.value || a.name.localeCompare(b.name)).slice(0, 20)
+    .map(item => ({...item, share: item.complete && denominator > 0 ? item.value / denominator * 100 : null, denominator}));
+}
+
+function tokensStatusText(state){
+  const status = String(state?.collector?.status || 'initial');
+  return ({initial: '等待首次采集', available: '可用', partial: '部分数据', stale: '数据已过期', unavailable: '上游暂不可用', invalid_data: '上游数据无效'})[status] || '状态未知';
+}
+
+function tokensGlobalMarkup(state, selectedDays = 7, error = null){
+  const collector = safeObject(state?.collector);
+  const snapshot = safeObject(state?.last_good_snapshot);
+  const display = safeObject(state?.display_options);
+  const showCosts = display.show_cost_estimates !== false;
+  const showRank = display.show_rank !== false;
+  const showModels = display.show_model_distribution !== false;
+  const showClients = display.show_client_distribution !== false;
+  const showTrend = display.show_daily_trend !== false;
+  const hasSnapshot = Boolean(state?.last_good_snapshot && typeof state.last_good_snapshot === 'object');
+  const statusText = tokensStatusText(state);
+  const safeError = String(collector.last_error?.code || (error ? 'dashboard_read_failed' : ''));
+  const status = String(collector.status || 'initial');
+  if(!hasSnapshot){
+    const timestamp = value => typeof value === 'string' ? formatDateTime(value) : '未观测';
+    return `<div class="tokens-state-message" data-status="${escapeHtml(status)}"><strong>${escapeHtml(statusText)}</strong>${safeError ? `<span>原因代码：${escapeHtml(safeError)}</span>` : ''}<span>最近尝试：${escapeHtml(timestamp(collector.last_attempt_at))} · 最近成功：${escapeHtml(timestamp(collector.last_success_at))}</span><span>上游更新时间：${escapeHtml(timestamp(collector.upstream_updated_at))} · 最近提交：${escapeHtml(timestamp(collector.upstream_last_submission_at))}</span>${collector.retry_not_before_at ? `<span>不早于此时间重试：${escapeHtml(timestamp(collector.retry_not_before_at))}</span>` : ''}</div>`;
+  }
+  const daily = Array.isArray(snapshot.daily_records) ? snapshot.daily_records : [];
+  const rangeMax = Number(snapshot.history_window_days) || 0;
+  const availableRanges = [7, 30, 90].filter(days => days <= rangeMax);
+  const days = availableRanges.includes(selectedDays) ? selectedDays : (availableRanges[0] || 7);
+  const chartRange = safeObject(safeObject(snapshot.upstream_ranges).chart_range);
+  const today = daily.find(record => record?.date === chartRange.end);
+  const todayUsage = today?.usage;
+  const interval = tokensRangeUsage(snapshot, days);
+  const modelRows = tokensDistribution(interval, 'model');
+  const clientRows = tokensDistribution(interval, 'client');
+  const usageRows = [
+    ['输入', 'input_tokens'], ['输出', 'output_tokens'], ['Cache Read', 'cache_read_tokens'],
+    ['Cache Write', 'cache_write_tokens'], ['Reasoning', 'reasoning_tokens']
+  ].map(([label, key]) => `<div class="tokens-breakdown-item"><span>${label}</span><strong>${tokensInteger(interval.usage?.[key])}</strong></div>`).join('');
+  const rows = interval.records.map(record => `<tr><td>${escapeHtml(record.date)}</td><td>${tokensInteger(record.usage?.total_tokens)}</td>${showCosts ? `<td>${tokensCost(record.usage?.estimated_cost)}</td>` : ''}</tr>`).join('');
+  const distributionTable = (title, entries) => `<section class="tokens-subsection"><h3>${title}</h3><div class="table-wrap"><table class="data"><thead><tr><th>名称</th><th>Tokens</th><th>占已知分母</th></tr></thead><tbody>${entries.length ? entries.map(item => `<tr><td>${escapeHtml(item.name)}</td><td>${tokensInteger(item.value)}</td><td>${item.share === null ? '部分/不可计算' : `${item.share.toFixed(1)}%`}</td></tr>`).join('') : '<tr><td colspan="3" class="table-empty">没有区间明细</td></tr>'}</tbody></table></div></section>`;
+  const todayCost = showCosts ? `<em>预估费用 ${tokensCost(todayUsage?.estimated_cost)}</em>` : '';
+  const totalCost = showCosts ? `<em>预估费用 ${tokensCost(snapshot.totals?.estimated_cost)}</em>` : '';
+  return `<div class="tokens-summary-grid">
+    <article class="tokens-card"><span>今日 Tokens <small>${escapeHtml(chartRange.end || '日期未观测')}</small></span><strong>${tokensInteger(todayUsage?.total_tokens)}</strong>${todayCost}</article>
+    <article class="tokens-card"><span>累计 Tokens</span><strong>${tokensInteger(snapshot.totals?.total_tokens)}</strong>${totalCost}</article>
+    ${showRank ? `<article class="tokens-card"><span>All-time 排名</span><strong>${tokensInteger(snapshot.account?.rank)}</strong><em>${escapeHtml(snapshot.account?.username || '')}</em></article>` : ''}
+  </div>
+  <div class="tokens-range-row"><label for="tokensRange">趋势与分布区间</label><select id="tokensRange">${availableRanges.map(value => `<option value="${value}"${value === days ? ' selected' : ''}>最近 ${value} 天</option>`).join('')}</select><span>${escapeHtml(interval.start || '—')} 至 ${escapeHtml(interval.end || '—')} · 覆盖 ${interval.observedDays}/${interval.expectedDays} 天${interval.complete ? '' : ' · 部分数据'}</span></div>
+  <div class="tokens-breakdown-grid">${usageRows}</div>
+  <div class="tokens-range-total"><strong>区间合计 ${tokensInteger(interval.usage?.total_tokens)} Tokens${interval.complete ? '' : '（部分）'}</strong>${showCosts ? `<span>预估费用 ${tokensCost(interval.usage?.estimated_cost)}${interval.complete ? '' : '（部分）'}</span>` : ''}</div>
+  ${showTrend ? `<section class="tokens-subsection"><h3>每日趋势（保留源日期，不补造缺失日）</h3><div class="table-wrap"><table class="data"><thead><tr><th>UTC日期</th><th>Tokens</th>${showCosts ? '<th>预估费用</th>' : ''}</tr></thead><tbody>${rows || `<tr><td colspan="${showCosts ? 3 : 2}" class="table-empty">区间内无可观测日期</td></tr>`}</tbody></table></div></section>` : ''}
+  ${showModels ? distributionTable('模型分布', modelRows) : ''}${showClients ? distributionTable('客户端分布', clientRows) : ''}
+  <p class="tokens-meta">采集状态：${escapeHtml(statusText)} · 上游更新时间：${escapeHtml(snapshot.upstream_updated_at || '未观测')} · 最近提交：${escapeHtml(snapshot.upstream_last_submission_at || '未观测')} · 本地最近成功：${escapeHtml(collector.last_success_at || '未成功')} ${snapshot.upstream_is_stale === true ? '· 上游标记为陈旧' : ''}${safeError ? ` · 错误代码：${escapeHtml(safeError)}` : ''}</p>`;
 }
 
 function valueAt(objectValue, keys){
@@ -2081,7 +2217,7 @@ function renderDeviceSelector(view){
   buttons.replaceChildren();
   select.replaceChildren();
   const devices = view.devices || [];
-  selector.hidden = devices.length === 0;
+  selector.hidden = devices.length === 0 || dashboardState.activePage === 'tokens';
   for(const device of devices){
     const active = device.device_id === dashboardState.selectedDeviceId;
     const label = deviceDisplayName(device);
@@ -2116,6 +2252,14 @@ function renderDeviceSelector(view){
 function renderDashboard(view){
   dashboardState.view = view;
   renderDeviceSelector(view);
+  if(dashboardState.activePage === 'tokens' && dashboardState.globalTokensEnabled){
+    byId('dashboard').hidden = false;
+    byId('pageState').hidden = true;
+    applyPageVisibility();
+    renderTokensPage();
+    return;
+  }
+  byId('pageState').hidden = false;
   const hasHost = Boolean(view.host);
   byId('dashboard').hidden = !hasHost;
   if(!hasHost){
@@ -2168,13 +2312,18 @@ function selectDevice(deviceId, options = {}){
 }
 
 function applyPageVisibility(){
-  const activePage = normalizePageName(dashboardState.activePage);
-  dashboardState.activePage = activePage;
-	for(const page of ['home', 'hardware', 'unifi', 'docker', 'lucky', 'easytier', 'diagnostics']){
+	let activePage = normalizePageName(dashboardState.activePage);
+  const pages = ['home', 'hardware', 'unifi', 'docker', 'lucky', 'easytier', 'diagnostics', 'tokens'];
+  if(activePage === 'tokens' && dashboardState.globalModulesLoaded && !dashboardState.globalTokensEnabled){
+    activePage = 'home';
+  }
+	dashboardState.activePage = activePage;
+	for(const page of pages){
     const active = page === activePage;
     const tab = byId(`${page}Tab`);
     const panel = byId(`${page}Page`);
     if(tab){
+      if(page === 'tokens') tab.hidden = !dashboardState.globalTokensEnabled;
       tab.classList.toggle('active', active);
       tab.setAttribute('aria-selected', String(active));
       tab.setAttribute('tabindex', active ? '0' : '-1');
@@ -2186,15 +2335,38 @@ function applyPageVisibility(){
 }
 
 function setActivePage(page, options = {}){
-  const nextPage = normalizePageName(page);
+  const requestedPage = normalizePageName(page);
+  const nextPage = requestedPage === 'tokens' && dashboardState.globalModulesLoaded && !dashboardState.globalTokensEnabled ? 'home' : requestedPage;
   dashboardState.activePage = nextPage;
   if(nextPage !== 'home') closeProfileModal();
   applyPageVisibility();
+  if(nextPage === 'tokens'){
+    byId('deviceSelector').hidden = true;
+    if(dashboardState.currentStats){
+      dashboardState.view = buildViewModel(dashboardState.currentStats, dashboardState.selectedDeviceId);
+      byId('dashboard').hidden = false;
+      byId('pageState').hidden = true;
+      renderTokensPage();
+    }
+    void fetchGlobalTokens();
+  }else if(dashboardState.currentStats){
+    renderDashboard(buildViewModel(dashboardState.currentStats, dashboardState.selectedDeviceId));
+  }
   if(options.updateHash !== false && typeof window !== 'undefined'){
     replaceDashboardHash();
   }
   if(nextPage === 'home') requestAnimationFrame(fitOverviewSingleLineValues);
   return nextPage;
+}
+
+function renderTokensPage(){
+  const content = byId('tokensContent');
+  const status = byId('tokensStatus');
+  if(!content || !status || !dashboardState.globalTokensEnabled) return;
+  const collectorStatus = dashboardState.globalTokensState?.collector?.status || (dashboardState.globalTokensError ? 'unavailable' : 'initial');
+  status.textContent = tokensStatusText(dashboardState.globalTokensState);
+  status.dataset.status = collectorStatus;
+  content.innerHTML = tokensGlobalMarkup(dashboardState.globalTokensState, dashboardState.tokensRangeDays, dashboardState.globalTokensError);
 }
 
 function detailRow(label, value, extraClass = ''){
@@ -2471,6 +2643,49 @@ async function fetchStats(fetchImplementation = fetch){
   return response.json();
 }
 
+async function fetchGlobalTokens(fetchImplementation = fetch){
+  if(!dashboardState.globalTokensEnabled) return null;
+  try{
+    const response = await fetchImplementation(`/json/global/tokens.json?_=${Date.now()}`, {cache: 'no-store'});
+    if(!response.ok) throw new Error('global tokens cache unavailable');
+    dashboardState.globalTokensState = await response.json();
+    dashboardState.globalTokensError = null;
+  }catch(_error){
+    dashboardState.globalTokensError = 'dashboard_read_failed';
+  }
+  if(dashboardState.activePage === 'tokens') renderTokensPage();
+  return dashboardState.globalTokensState;
+}
+
+async function refreshGlobalModules(fetchImplementation = fetch){
+  try{
+    const response = await fetchImplementation(`/json/global/modules.json?_=${Date.now()}`, {cache: 'no-store'});
+    if(!response.ok) throw new Error('global module discovery unavailable');
+    const documentValue = await response.json();
+    dashboardState.globalTokensEnabled = Array.isArray(documentValue?.modules) &&
+      documentValue.modules.some(module => module?.id === 'tokens');
+  }catch(_error){
+    dashboardState.globalTokensEnabled = false;
+  }
+  dashboardState.globalModulesLoaded = true;
+  const tab = byId('tokensTab');
+  if(tab) tab.hidden = !dashboardState.globalTokensEnabled;
+  if(!dashboardState.globalTokensEnabled && dashboardState.activePage === 'tokens'){
+    dashboardState.activePage = 'home';
+    replaceDashboardHash();
+  }
+  applyPageVisibility();
+  if(dashboardState.globalTokensEnabled){
+    if(dashboardState.activePage === 'tokens'){
+      if(byId('dashboard')) byId('dashboard').hidden = false;
+      if(byId('deviceSelector')) byId('deviceSelector').hidden = true;
+      if(byId('pageState')) byId('pageState').hidden = true;
+    }
+    await fetchGlobalTokens(fetchImplementation);
+  }
+  return dashboardState.globalTokensEnabled;
+}
+
 function createRefreshController(options){
   const fetchStatsDocument = options.fetchStats;
   const onSuccess = options.onSuccess || (() => {});
@@ -2529,32 +2744,44 @@ function applySuccessfulDocument(documentValue){
     typeof window === 'undefined' ? '' : window.location.hash
   );
   const storedDeviceId = readStoredDeviceId(browserStorage());
-  const selection = resolveDeviceSelection(
-    currentStats,
-    route.deviceId,
-    dashboardState.selectedDeviceId || storedDeviceId
-  );
+  const globalRoute = route.page === 'tokens';
+  const devices = selectableDevices(currentStats);
+  const retainedSelection = route.deviceId || dashboardState.selectedDeviceId || storedDeviceId;
+  const selection = globalRoute
+    ? {selectedDeviceId: devices.some(device => device.device_id === retainedSelection) ? retainedSelection : dashboardState.selectedDeviceId, recovered: false}
+    : resolveDeviceSelection(currentStats, route.deviceId, dashboardState.selectedDeviceId || storedDeviceId);
   dashboardState.currentStats = currentStats;
   dashboardState.activePage = route.page;
   dashboardState.selectedDeviceId = selection.selectedDeviceId;
   dashboardState.deviceSelectionNotice = selection.recovered || route.needsRewrite
     ? '原设备选择已失效，已恢复到可用设备。'
     : '';
-  writeStoredDeviceId(browserStorage(), selection.selectedDeviceId);
+  if(!globalRoute) writeStoredDeviceId(browserStorage(), selection.selectedDeviceId);
   dashboardState.lastSuccessAt = new Date();
   const view = buildViewModel(currentStats, selection.selectedDeviceId);
   renderDashboard(view);
   replaceDashboardHash();
   byId('lastUpdate').textContent = `上次刷新 ${formatDateTime(dashboardState.lastSuccessAt)}`;
+  void refreshGlobalModules();
 }
 
 function applyRefreshError(error){
+  if(dashboardState.activePage === 'tokens' && dashboardState.globalTokensEnabled){
+    byId('dashboard').hidden = false;
+    byId('deviceSelector').hidden = true;
+    byId('pageState').hidden = true;
+    renderTokensPage();
+    return;
+  }
   if(!dashboardState.currentStats) byId('dashboard').hidden = true;
   setPageState(dashboardCondition(dashboardState.view || {host: null}, error));
 }
 
 function bindInteractions(){
-  byId('refreshButton').addEventListener('click', () => dashboardState.controller?.refresh('manual'));
+  byId('refreshButton').addEventListener('click', () => {
+    dashboardState.controller?.refresh('manual');
+    if(dashboardState.activePage === 'tokens') void fetchGlobalTokens();
+  });
   byId('deviceDiagnosticsButton').addEventListener('click', event => openDeviceDiagnostics(event.currentTarget));
   byId('aboutButton').addEventListener('click', event => openAbout(event.currentTarget));
   for(const tab of document.querySelectorAll('[data-page-target]')){
@@ -2562,13 +2789,19 @@ function bindInteractions(){
     tab.addEventListener('keydown', event => {
       if(!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
-			const pages = ['home', 'hardware', 'unifi', 'docker', 'lucky', 'easytier', 'diagnostics'];
+      const pages = [...document.querySelectorAll('[data-page-target]')].filter(item => !item.hidden).map(item => item.dataset.pageTarget);
 			const current = pages.indexOf(dashboardState.activePage);
 			const nextPage = event.key === 'Home' ? pages[0] : event.key === 'End' ? pages[pages.length - 1] : event.key === 'ArrowLeft' ? pages[(current - 1 + pages.length) % pages.length] : pages[(current + 1) % pages.length];
       setActivePage(nextPage);
       byId(`${nextPage}Tab`).focus();
     });
   }
+  byId('tokensContent').addEventListener('change', event => {
+    if(event.target?.id !== 'tokensRange') return;
+    const value = Number(event.target.value);
+    if([7, 30, 90].includes(value)) dashboardState.tokensRangeDays = value;
+    renderTokensPage();
+  });
   byId('deviceButtons').addEventListener('click', event => {
     const button = event.target.closest('.device-button');
     if(button) selectDevice(button.dataset.deviceId);
@@ -2639,6 +2872,7 @@ function initDashboard(){
   });
   dashboardState.controller.refresh('initial');
   dashboardState.controller.start();
+  void refreshGlobalModules();
   if(dashboardState.resizeHandler) window.removeEventListener('resize', dashboardState.resizeHandler);
   dashboardState.resizeHandler = () => {
     if(dashboardState.resizeFrame !== null) cancelAnimationFrame(dashboardState.resizeFrame);
@@ -2652,6 +2886,12 @@ function initDashboard(){
   dashboardState.hashchangeHandler = () => {
     const route = parseDashboardHash(window.location.hash);
     setActivePage(route.page, {updateHash: false});
+    if(route.page === 'tokens' && dashboardState.activePage === 'tokens'){
+      byId('dashboard').hidden = false;
+      byId('deviceSelector').hidden = true;
+      byId('pageState').hidden = true;
+      return;
+    }
     if(!dashboardState.currentStats) return;
     const selection = resolveDeviceSelection(
       dashboardState.currentStats,
@@ -2771,6 +3011,9 @@ const exported = {
 	smartHomeMarkup,
   tokenSourceText,
   tokenBreakdown,
+	tokensGlobalMarkup,
+	tokensRangeUsage,
+	tokensDistribution,
 	temperatureSensorEntries,
   usageBand,
   validDeviceId,

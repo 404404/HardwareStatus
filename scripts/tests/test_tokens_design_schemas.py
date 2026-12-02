@@ -5,9 +5,12 @@ HardwareStatus runtime dependency.
 """
 
 import json
+import hashlib
+from copy import deepcopy
 import unittest
 from pathlib import Path
 
+import jsonschema
 from jsonschema import Draft202012Validator, FormatChecker
 
 
@@ -15,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "schemas" / "examples"
 CONFIG_SCHEMA = json.loads((ROOT / "schemas" / "tokens-config.schema.json").read_text())
 STATE_SCHEMA = json.loads((ROOT / "schemas" / "global-tokens-v1.schema.json").read_text())
+API_SCHEMA = json.loads((ROOT / "schemas" / "global-tokens-api-v1.schema.json").read_text())
+MODULE_SCHEMA = json.loads((ROOT / "schemas" / "global-modules-v1.schema.json").read_text())
 FORMAT_CHECKER = FormatChecker()
 
 
@@ -80,6 +85,9 @@ class TokensDesignSchemasTest(unittest.TestCase):
     def setUp(self):
         self.config_validator = Draft202012Validator(CONFIG_SCHEMA, format_checker=FORMAT_CHECKER)
         self.state_validator = Draft202012Validator(STATE_SCHEMA, format_checker=FORMAT_CHECKER)
+        resolver = jsonschema.RefResolver.from_schema(API_SCHEMA, store={STATE_SCHEMA["$id"]: STATE_SCHEMA})
+        self.api_validator = Draft202012Validator(API_SCHEMA, resolver=resolver, format_checker=FORMAT_CHECKER)
+        self.modules_validator = Draft202012Validator(MODULE_SCHEMA, format_checker=FORMAT_CHECKER)
 
     def assert_schema_valid(self, validator, instance):
         errors = sorted(validator.iter_errors(instance), key=lambda error: list(error.path))
@@ -90,7 +98,7 @@ class TokensDesignSchemasTest(unittest.TestCase):
 
     def test_examples_are_valid_schema_instances_and_lifecycle_states(self):
         config_paths = sorted(EXAMPLES.glob("tokens-config-*.json"))
-        state_paths = sorted(EXAMPLES.glob("global-tokens-*.json"))
+        state_paths = sorted(path for path in EXAMPLES.glob("global-tokens-*.json") if "-api-" not in path.name)
         self.assertEqual(2, len(config_paths))
         self.assertEqual(7, len(state_paths))
 
@@ -102,6 +110,20 @@ class TokensDesignSchemasTest(unittest.TestCase):
                 state = load_json(path)
                 self.assert_schema_valid(self.state_validator, state)
                 require_state_semantics(state)
+                snapshot = state["last_good_snapshot"]
+                if snapshot is None:
+                    self.assertIn(state["account_key"], (None, hashlib.sha256(b"https://tokens.ci\0example-user").hexdigest()))
+                else:
+                    key = hashlib.sha256(("https://tokens.ci\0" + snapshot["account"]["username"].lower()).encode()).hexdigest()
+                    self.assertEqual(key, state["account_key"])
+
+        for filename, validator in (
+            ("global-tokens-api-initial.json", self.api_validator),
+            ("global-modules-empty.json", self.modules_validator),
+            ("global-modules-tokens.json", self.modules_validator),
+        ):
+            with self.subTest(example=filename):
+                self.assert_schema_valid(validator, load_json(EXAMPLES / filename))
 
     def test_missing_metrics_are_not_silently_zero_filled(self):
         state = load_json(EXAMPLES / "global-tokens-available-zero.json")
@@ -131,6 +153,40 @@ class TokensDesignSchemasTest(unittest.TestCase):
         invalid = load_json(EXAMPLES / "global-tokens-available-zero.json")
         invalid["last_good_snapshot"]["upstream_ranges"]["chart_range"]["start"] = "2026-02-30"
         self.assert_schema_invalid(self.state_validator, invalid)
+
+        empty_history = load_json(EXAMPLES / "global-tokens-available-zero.json")
+        empty_history["last_good_snapshot"]["upstream_ranges"]["date_range"] = {"start": None, "end": None}
+        empty_history["last_good_snapshot"]["daily_records"] = []
+        self.assert_schema_valid(self.state_validator, empty_history)
+
+        invalid_chart = load_json(EXAMPLES / "global-tokens-available-zero.json")
+        invalid_chart["last_good_snapshot"]["upstream_ranges"]["chart_range"] = {"start": None, "end": None}
+        self.assert_schema_invalid(self.state_validator, invalid_chart)
+
+    def test_account_binding_is_required_for_snapshots(self):
+        state = load_json(EXAMPLES / "global-tokens-available-zero.json")
+        del state["account_key"]
+        self.assert_schema_invalid(self.state_validator, state)
+        state = load_json(EXAMPLES / "global-tokens-available-zero.json")
+        state["account_key"] = "0" * 64
+        self.assert_schema_valid(self.state_validator, state)
+        expected = hashlib.sha256(b"https://tokens.ci\0example-user").hexdigest()
+        self.assertNotEqual(expected, state["account_key"])
+
+    def test_api_response_rejects_unexpected_or_stale_metric_payload(self):
+        response = load_json(EXAMPLES / "global-tokens-api-initial.json")
+        self.assert_schema_valid(self.api_validator, response)
+        response["admin_token"] = "must-not-be-public"
+        self.assert_schema_invalid(self.api_validator, response)
+
+        stale_without_snapshot = load_json(EXAMPLES / "global-tokens-api-initial.json")
+        stale_without_snapshot["collector"]["status"] = "stale"
+        stale_without_snapshot["last_good_snapshot"] = deepcopy(load_json(EXAMPLES / "global-tokens-available-zero.json")["last_good_snapshot"])
+        # Schema validation covers shape; lifecycle semantics below ensure the
+        # API does not contradict its state.
+        self.assert_schema_valid(self.api_validator, stale_without_snapshot)
+        with self.assertRaises(AssertionError):
+            require_api_semantics(stale_without_snapshot)
 
     def test_enabled_config_requires_safe_username(self):
         self.assert_schema_invalid(self.config_validator, {"enabled": True})
@@ -187,6 +243,20 @@ def validate_config_semantics(config):
     """Cross-field checks required from the future config loader."""
     if config.get("enabled"):
         assert config["stale_threshold_seconds"] >= config["collection_interval_seconds"]
+
+
+def require_api_semantics(response):
+    status = response["collector"]["status"]
+    snapshot = response["last_good_snapshot"]
+    if status == "initial":
+        assert snapshot is None
+    elif status in {"available", "partial"}:
+        assert snapshot is not None
+    elif status in {"stale", "unavailable", "invalid_data"}:
+        # A not-yet-stale last-good snapshot may remain visible after a recent
+        # transient error; stale responses must suppress it.
+        if status == "stale":
+            assert snapshot is None
 
 
 if __name__ == "__main__":

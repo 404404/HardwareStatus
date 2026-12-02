@@ -38,7 +38,7 @@ func TestHTTPAPIAndStaticUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := openapi["paths"].(map[string]any)
-	if openapi["openapi"] != "3.1.0" || paths["/api/servers/{username}"] == nil || paths["/api/sslcerts/{id}"] == nil {
+	if openapi["openapi"] != "3.1.0" || paths["/api/servers/{username}"] == nil || paths["/api/sslcerts/{id}"] == nil || paths["/json/global/modules.json"] == nil || paths["/json/global/tokens.json"] == nil {
 		t.Fatalf("OpenAPI document is incomplete: %#v", openapi)
 	}
 	if paths["/api/watchdog/{id}"] != nil || strings.Contains(response.Body.String(), "Watchdog") {
