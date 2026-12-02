@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "collector": {
+    "status": "disabled",
+    "last_attempt_at": null,
+    "last_success_at": null,
+    "retry_not_before_at": null,
+    "upstream_updated_at": null,
+    "upstream_last_submission_at": null,
+    "upstream_is_stale": null,
+    "last_error": null,
+    "missing_fields": []
+  },
+  "last_good_snapshot": null
+}

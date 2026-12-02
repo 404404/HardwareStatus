@@ -1,0 +1,48 @@
+{
+  "fixture_kind": "observed-response-schema-only; values redacted; not an API payload",
+  "request": "GET https://tokens.ci/api/users/404404",
+  "observed_http_status": 200,
+  "observed_content_type": "application/json",
+  "observed_body_bytes": 198464,
+  "fields": {
+    "user": {
+      "id": "string",
+      "username": "string",
+      "displayName": "string|null",
+      "avatarUrl": "string",
+      "createdAt": "string",
+      "isPrivate": "boolean",
+      "rank": "number",
+      "verified": "boolean"
+    },
+    "stats": {
+      "totalTokens": "number",
+      "totalCost": "number",
+      "inputTokens": "number",
+      "outputTokens": "number",
+      "cacheReadTokens": "number",
+      "cacheWriteTokens": "number",
+      "reasoningTokens": "number",
+      "submissionCount": "number",
+      "activeDays": "number",
+      "sessionCount": "number"
+    },
+    "dateRange": {"start": "string", "end": "string"},
+    "chartRange": {"start": "string", "end": "string"},
+    "period": "string",
+    "updatedAt": "string",
+    "submissionFreshness": {
+      "lastUpdated": "string",
+      "cliVersion": "string",
+      "schemaVersion": "number",
+      "isStale": "boolean"
+    },
+    "clients": "array<string>",
+    "models": "array<string>",
+    "mcpServers": "array<string>",
+    "hasBackfill": "boolean",
+    "modelUsage": "array<{model:string,tokens:number,cost:number,percentage:number}>",
+    "contributions": "array<{date:string,timestampMs:null,totals,tokenBreakdown, intensity:number, clients:Array<{client,modelId,models,tokens,cost,messages}>}>"
+  },
+  "privacy": "No observed usernames, model/client names, token counts, costs, ranks, dates, or per-day values are retained in this fixture."
+}
