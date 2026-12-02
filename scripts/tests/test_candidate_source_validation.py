@@ -23,7 +23,7 @@ PR = {
         "ref": "codex/runtime-compatibility-hotfix",
         "repo": {"full_name": MODULE.TRUSTED_REPOSITORY},
     },
-    "base": {"ref": "2.0"},
+    "base": {"ref": "3.0"},
 }
 
 
@@ -39,6 +39,7 @@ class CandidateSourceValidationTests(unittest.TestCase):
         with self.assertRaises(MODULE.SourceValidationError):
             MODULE.validate_ci_jobs(jobs_without_runtime)
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn('branches: ["3.0"]', workflow)
         self.assertIn("client-runtime:", workflow)
         self.assertIn('python-version: "3.14.10"', workflow)
         self.assertIn('go-version: "1.27.4"', workflow)
@@ -62,6 +63,11 @@ class CandidateSourceValidationTests(unittest.TestCase):
     def test_exact_same_repository_ready_pr_head_is_trusted(self):
         selected = MODULE.select_trusted_pull_request([PR], SHA)
         self.assertEqual(selected["number"], 40)
+
+    def test_previous_default_branch_is_rejected_after_mainline_migration(self):
+        old_base = {**PR, "base": {"ref": "2.0"}}
+        with self.assertRaises(MODULE.SourceValidationError):
+            MODULE.select_trusted_pull_request([old_base], SHA)
 
     def test_merged_trusted_pr_head_is_trusted(self):
         merged = {**PR, "state": "closed", "draft": False, "merged_at": "2026-11-24T00:00:00Z"}
