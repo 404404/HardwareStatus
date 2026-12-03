@@ -1,12 +1,20 @@
 import importlib.util
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts/tests"))
 from candidate_tag_contract import RELEASE_COMPONENTS, build_candidate_tag
+from component_release_source import (
+    PRE_TOKENS_3_0_BASE,
+    ReleaseSourceError,
+    changed_paths_since,
+    validate_changed_paths,
+)
 from test_candidate_publish_state import normalize_github_trigger_key, parse_workflow
 from validate_candidate_images import QualificationError, validate_component_scope
 
@@ -102,6 +110,109 @@ class ComponentCandidateReleaseContractTests(unittest.TestCase):
         self.assertEqual(legacy["name"], "Publish HardwareStatus 3.0 Candidate")
         self.assertEqual(legacy["on"]["workflow_dispatch"]["inputs"].keys(), {"source_sha"})
         self.assertIn("VERSION=3.0", LEGACY_WORKFLOW_PATH.read_text(encoding="utf-8"))
+
+    def test_3_0_1_source_is_bound_to_pre_tokens_baseline_and_narrow_allowlist(self):
+        validate_changed_paths(
+            "3.0.1",
+            PRE_TOKENS_3_0_BASE,
+            [
+                "scripts/tests/test_busybox_security_floor.py",
+                "CHANGELOG.md",
+                "docs/RELEASE_3_0_1_SECURITY.md",
+            ],
+        )
+        with self.assertRaisesRegex(ReleaseSourceError, "baseline"):
+            validate_changed_paths("3.0.1", "a" * 40, ["scripts/tests/test_busybox_security_floor.py"])
+        for changed in (
+            "server/tokens_collector.go",
+            "server/app.go",
+            "web/js/app.js",
+            "clients/client-linux.py",
+            "Dockerfile.server",
+            ".github/workflows/ci.yml",
+        ):
+            with self.subTest(changed=changed), self.assertRaisesRegex(ReleaseSourceError, "allowlist"):
+                validate_changed_paths(
+                    "3.0.1",
+                    PRE_TOKENS_3_0_BASE,
+                    ["scripts/tests/test_busybox_security_floor.py", changed],
+                )
+        with self.assertRaisesRegex(ReleaseSourceError, "regression"):
+            validate_changed_paths("3.0.1", PRE_TOKENS_3_0_BASE, ["CHANGELOG.md"])
+
+    def test_3_1_policy_allows_tokens_source_without_weakening_3_0_1(self):
+        validate_changed_paths("3.1", "", ["server/tokens_collector.go", "web/js/app.js"])
+        with self.assertRaises(ReleaseSourceError):
+            validate_changed_paths(
+                "3.0.1", PRE_TOKENS_3_0_BASE,
+                ["scripts/tests/test_busybox_security_floor.py", "server/tokens_collector.go"],
+            )
+
+    def test_release_source_path_inspection_requires_ancestry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = pathlib.Path(directory)
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", "-C", str(repo), *args],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+
+            git("init", "-q")
+            git("config", "user.name", "Contract Test")
+            git("config", "user.email", "contract@example.invalid")
+            (repo / "base.txt").write_text("base\n", encoding="utf-8")
+            git("add", "base.txt")
+            git("commit", "-m", "base")
+            baseline = git("rev-parse", "HEAD")
+            (repo / "allowed.txt").write_text("maintenance\n", encoding="utf-8")
+            git("add", "allowed.txt")
+            git("commit", "-m", "maintenance")
+            source = git("rev-parse", "HEAD")
+            self.assertEqual(changed_paths_since(repo, baseline, source), ["allowed.txt"])
+            git("checkout", "--orphan", "unrelated")
+            (repo / "unrelated.txt").write_text("unrelated\n", encoding="utf-8")
+            git("add", "unrelated.txt")
+            git("commit", "-m", "unrelated")
+            unrelated = git("rev-parse", "HEAD")
+            with self.assertRaisesRegex(ReleaseSourceError, "not descended"):
+                changed_paths_since(repo, baseline, unrelated)
+
+    def test_component_workflow_uses_workflow_revision_tools_not_candidate_copies(self):
+        workflow = parse_workflow(WORKFLOW_PATH)
+        jobs = workflow["jobs"]
+        for job_name in ("source", "catalog", "validate", "publish", "published-image-validation"):
+            with self.subTest(job=job_name):
+                checkout_steps = [
+                    step for step in jobs[job_name]["steps"]
+                    if step.get("uses", "").startswith("actions/checkout@")
+                ]
+                trusted_root = [
+                    step for step in checkout_steps
+                    if step.get("with", {}).get("ref") == "${{ github.sha }}"
+                    and "path" not in step.get("with", {})
+                ]
+                self.assertEqual(len(trusted_root), 1)
+        source_text = WORKFLOW_PATH.read_text(encoding="utf-8")
+        self.assertIn("python3 scripts/component_release_source.py", source_text)
+        self.assertIn("python3 scripts/acquire_unifi_catalog.py", source_text)
+        self.assertNotIn("python3 source/scripts/acquire_unifi_catalog.py", source_text)
+        self.assertIn('lock_path.is_symlink() or not lock_path.is_file()', source_text)
+        self.assertIn("python3 scripts/candidate_publish_state.py plan", source_text)
+        self.assertIn("python3 scripts/candidate_publish_state.py verify", source_text)
+        self.assertIn("python3 scripts/validate_candidate_images.py", source_text)
+        self.assertNotIn("python3 source/scripts/validate_candidate_images.py", source_text)
+
+    def test_validate_installs_fixed_jsonschema_before_candidate_script_tests(self):
+        workflow = parse_workflow(WORKFLOW_PATH)
+        steps = workflow["jobs"]["validate"]["steps"]
+        install = next(step for step in steps if step.get("name") == "Install the pinned JSON Schema test dependency")
+        tests = next(step for step in steps if step.get("name") == "Run Python Client and repository contracts")
+        self.assertIn('"jsonschema==4.25.1"', install["run"])
+        self.assertLess(steps.index(install), steps.index(tests))
+        self.assertIn("python3 -m unittest discover -s scripts/tests", tests["run"])
 
 
 if __name__ == "__main__":

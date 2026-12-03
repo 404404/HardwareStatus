@@ -40,7 +40,8 @@ jobs:
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
-          ref: "3.0"
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
         with:
@@ -67,6 +68,15 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           SOURCE_SHA: ${{ inputs.source_sha }}
         run: python3 scripts/validate_candidate_source.py --source-sha "$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+      - name: Fetch exact reviewed source commit
+        env:
+          SOURCE_SHA: ${{ steps.trust.outputs.SOURCE_SHA }}
+        run: git fetch --no-tags origin "$SOURCE_SHA"
+      - name: Enforce trusted release-line source scope
+        env:
+          RELEASE_LINE: ${{ steps.release.outputs.release_line }}
+          SOURCE_SHA: ${{ steps.trust.outputs.SOURCE_SHA }}
+        run: python3 scripts/component_release_source.py --repo . --release-line "$RELEASE_LINE" --source-sha "$SOURCE_SHA"
 
   catalog:
     needs: source
@@ -78,6 +88,10 @@ jobs:
       schema_version: ${{ steps.lock.outputs.schema_version }}
       sha256: ${{ steps.lock.outputs.sha256 }}
     steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           ref: ${{ needs.source.outputs.source_sha }}
@@ -94,7 +108,10 @@ jobs:
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json
           from pathlib import Path
-          lock = json.loads(Path("source/unifi-catalog.lock.json").read_text(encoding="utf-8"))
+          lock_path = Path("source/unifi-catalog.lock.json")
+          if lock_path.is_symlink() or not lock_path.is_file():
+              raise SystemExit("candidate Catalog lock is missing or unsafe")
+          lock = json.loads(lock_path.read_text(encoding="utf-8"))
           if lock.get("schema_version") != 2:
               raise SystemExit("candidate requires locked Catalog schema V2")
           print("revision=" + str(lock["revision"]))
@@ -132,9 +149,10 @@ jobs:
           PY
       - name: Verify and stage locked Catalog bundle
         run: |
-          python3 source/scripts/acquire_unifi_catalog.py \
+          python3 scripts/acquire_unifi_catalog.py \
             --source-dir external/UniFi_Catalog \
-            --output-dir source/clients/unifi_catalog
+            --output-dir source/clients/unifi_catalog \
+            --lock-file source/unifi-catalog.lock.json
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
         with:
           name: hardwarestatus-component-catalog-${{ needs.source.outputs.source_sha }}
@@ -152,6 +170,10 @@ jobs:
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
           ref: ${{ needs.source.outputs.source_sha }}
           path: source
           fetch-depth: 1
@@ -163,6 +185,8 @@ jobs:
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
         with:
           python-version: "3.14.10"
+      - name: Install the pinned JSON Schema test dependency
+        run: python3 -m pip install --disable-pip-version-check --no-input "jsonschema==4.25.1"
       - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0 (node24)
         with:
           node-version: "22"
@@ -206,8 +230,8 @@ jobs:
           set -euo pipefail
           find web -type f -name '*.js' -print0 | xargs -0 -n1 node --check
           node --test web/js/app.test.js
-          python3 scripts/check_release_boundaries.py
-          python3 scripts/check_unifi_static_authority.py
+          python3 ../scripts/check_release_boundaries.py
+          python3 ../scripts/check_unifi_static_authority.py
       - name: Validate Compose contracts
         working-directory: source
         env:
@@ -231,7 +255,7 @@ jobs:
           SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
         run: |
           set -euo pipefail
-          echo "candidate_tag=$(python3 source/scripts/candidate_tag_contract.py --version "$RELEASE_LINE" --revision "$SOURCE_SHA")" >> "$GITHUB_OUTPUT"
+          echo "candidate_tag=$(python3 scripts/candidate_tag_contract.py --version "$RELEASE_LINE" --revision "$SOURCE_SHA")" >> "$GITHUB_OUTPUT"
           echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7.0.0 (node24)
         with:
@@ -278,8 +302,7 @@ jobs:
           if [[ "$COMPONENTS" == "server" ]]; then
             docker pull ghcr.io/404404/hardwarestatus-client@sha256:1790ec04ae000cad6093199538956989057ffc1dbd4632d90d4284e8ee6358e2
           fi
-      - name: Run digest-independent candidate runtime and compatibility gates
-        working-directory: source
+      - name: Run trusted digest-independent candidate runtime and compatibility gates
         env:
           RELEASE_LINE: ${{ needs.source.outputs.release_line }}
           COMPONENTS: ${{ needs.source.outputs.components }}
@@ -343,7 +366,7 @@ jobs:
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
-          ref: "3.0"
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -477,6 +500,10 @@ jobs:
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
           ref: ${{ needs.source.outputs.source_sha }}
           path: source
           fetch-depth: 1
@@ -517,8 +544,7 @@ jobs:
           if [[ "$COMPONENTS" == "server,client" ]]; then docker pull "$CLIENT_IMAGE"; fi
           docker pull ghcr.io/404404/hardwarestatus-client@sha256:1790ec04ae000cad6093199538956989057ffc1dbd4632d90d4284e8ee6358e2
           docker pull ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd
-      - name: Run shared qualification against published digests
-        working-directory: source
+      - name: Run trusted shared qualification against published digests
         env:
           COMPONENTS: ${{ needs.publish.outputs.components }}
           SOURCE_SHA: ${{ needs.source.outputs.source_sha }}

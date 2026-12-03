@@ -35,6 +35,8 @@ LOCAL_REPOSITORIES = {"server": "hardwarestatus-server", "client": "hardwarestat
 
 
 OPENSSL_APK_MIN_VERSION = "3.5.9-r2"
+BUSYBOX_APK_MIN_VERSION = "1.37.0-r32"
+BUSYBOX_GATED_RELEASES = frozenset({"3.0.1", "3.1"})
 TRIVY_VERSION = "0.76.2"
 OPENSSL_APK_PROBE = r"""set -eu
 alpine_release="$(cat /etc/alpine-release)"
@@ -73,6 +75,46 @@ package_version() {
 printf 'ALPINE_RELEASE=%s\n' "$alpine_release"
 package_version libcrypto3
 package_version libssl3
+"""
+BUSYBOX_APK_PROBE = r"""set -eu
+alpine_release="$(cat /etc/alpine-release)"
+[ "$alpine_release" = "3.24.4" ] || exit 30
+package_version() {
+  package="$1"
+  minimum="$2"
+  version="$(awk -v wanted="$package" '
+    BEGIN { RS=""; FS="\n" }
+    {
+      name=""
+      installed=""
+      for (i=1; i<=NF; i++) {
+        if (substr($i, 1, 2) == "P:") name=substr($i, 3)
+        else if (substr($i, 1, 2) == "V:") installed=substr($i, 3)
+      }
+      if (name == wanted) {
+        matches++
+        found=installed
+      }
+    }
+    END {
+      if (matches == 1 && found != "") print found
+      else exit 1
+    }
+  ' /lib/apk/db/installed)"
+  case "$version" in
+    ""|*[!A-Za-z0-9._+~-]*) exit 41 ;;
+  esac
+  comparison="$(apk version -t "$version" "$minimum")"
+  case "$comparison" in
+    "="|">") ;;
+    *) echo "BusyBox security APK version is below the release floor" >&2; exit 42 ;;
+  esac
+  printf '%s\t%s\t%s\n' "$package" "$version" "$comparison"
+}
+printf 'ALPINE_RELEASE=%s\n' "$alpine_release"
+package_version busybox 1.37.0-r32
+package_version busybox-binsh 1.37.0-r32
+package_version ssl_client 1.37.0-r32
 """
 
 
@@ -133,6 +175,50 @@ def inspect_openssl_apk_runtime(image: str, component: str) -> dict:
     return parse_openssl_apk_probe(component, result.stdout)
 
 
+def parse_busybox_apk_probe(component: str, output: str) -> dict:
+    if component not in ("server", "client"):
+        raise QualificationError("unknown image component for BusyBox runtime validation")
+    lines = output.splitlines()
+    if not lines or lines[0] != "ALPINE_RELEASE=3.24.4":
+        raise QualificationError(component + " image is not the pinned Alpine 3.24.4 runtime")
+    packages = {}
+    for line in lines[1:]:
+        fields = line.split("\t")
+        if len(fields) != 3:
+            raise QualificationError(component + " BusyBox APK runtime report is malformed")
+        package, version, comparison = fields
+        if package not in ("busybox", "busybox-binsh", "ssl_client") or package in packages:
+            raise QualificationError(component + " BusyBox APK runtime package set is invalid")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+~-]*", version):
+            raise QualificationError(component + " BusyBox APK revision is invalid")
+        if comparison not in ("=", ">"):
+            raise QualificationError(component + " BusyBox APK revision is below the security floor")
+        packages[package] = {
+            "version": version,
+            "minimum_version": BUSYBOX_APK_MIN_VERSION,
+            "apk_version_comparison": comparison,
+        }
+    if set(packages) != {"busybox", "busybox-binsh", "ssl_client"}:
+        raise QualificationError(component + " BusyBox APK runtime report is incomplete")
+    return {"component": component, "alpine_release": "3.24.4", "packages": packages}
+
+
+def inspect_busybox_apk_runtime(image: str, component: str) -> dict:
+    if component not in ("server", "client"):
+        raise QualificationError("unknown image component for BusyBox runtime validation")
+    try:
+        result = subprocess.run(
+            ["docker", "run", "--rm", "--network", "none", "--entrypoint", "/bin/sh",
+             image, "-ec", BUSYBOX_APK_PROBE],
+            check=False, capture_output=True, text=True, timeout=30,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise QualificationError(component + " BusyBox APK runtime probe timed out") from exc
+    if result.returncode:
+        raise QualificationError(component + " BusyBox APK runtime version check failed")
+    return parse_busybox_apk_probe(component, result.stdout)
+
+
 def validate_trivy_database_metadata(output: str) -> dict:
     try:
         metadata = json.loads(output)
@@ -148,7 +234,7 @@ def validate_trivy_database_metadata(output: str) -> dict:
     return {"version": TRIVY_VERSION, "vulnerability_db": database}
 
 
-def update_runtime_report(path: Path, *, openssl_apk_runtime=None, trivy=None) -> None:
+def update_runtime_report(path: Path, *, openssl_apk_runtime=None, busybox_apk_runtime=None, trivy=None) -> None:
     if path.is_symlink() or not path.is_file():
         raise QualificationError("candidate runtime report is missing or unsafe")
     try:
@@ -159,6 +245,8 @@ def update_runtime_report(path: Path, *, openssl_apk_runtime=None, trivy=None) -
         raise QualificationError("candidate runtime report has an invalid shape")
     if openssl_apk_runtime is not None:
         report["openssl_apk_runtime"] = openssl_apk_runtime
+    if busybox_apk_runtime is not None:
+        report["busybox_apk_runtime"] = busybox_apk_runtime
     if trivy is not None:
         report["trivy"] = trivy
     temporary = path.with_name(path.name + ".tmp")
@@ -327,6 +415,8 @@ def main() -> int:
 
         apk_reports = {}
         apk_failures = []
+        busybox_reports = {}
+        busybox_failures = []
         candidate_images = {"server": args.server_image}
         if args.components == "server-client":
             candidate_images["client"] = args.client_image
@@ -337,8 +427,20 @@ def main() -> int:
                 apk_failures.append(component)
         if apk_failures:
             raise QualificationError("OpenSSL APK runtime validation failed for: " + ", ".join(apk_failures))
+        if args.version in BUSYBOX_GATED_RELEASES:
+            for component, image in candidate_images.items():
+                try:
+                    busybox_reports[component] = inspect_busybox_apk_runtime(image, component)
+                except QualificationError:
+                    busybox_failures.append(component)
+            if busybox_failures:
+                raise QualificationError("BusyBox security APK runtime validation failed for: " + ", ".join(busybox_failures))
         runtime_report = output_dir / "hardwarestatus-client-runtime.json"
-        update_runtime_report(runtime_report, openssl_apk_runtime=apk_reports)
+        update_runtime_report(
+            runtime_report,
+            openssl_apk_runtime=apk_reports,
+            busybox_apk_runtime=busybox_reports if busybox_reports else None,
+        )
 
         _run("install-checksum-verified-trivy", ["bash", str(scripts / "install_trivy.sh"), str(output_dir)])
         trivy = str(output_dir / "trivy")
