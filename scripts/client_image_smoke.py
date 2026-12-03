@@ -22,6 +22,13 @@ class SmokeFailure(RuntimeError):
 
 
 ROOT = Path(__file__).resolve().parents[1]
+BASELINE_3_0_CLIENT = (
+    "ghcr.io/404404/hardwarestatus-client@"
+    "sha256:1790ec04ae000cad6093199538956989057ffc1dbd4632d90d4284e8ee6358e2"
+)
+BASELINE_3_0_CLIENT_REVISION = "4a982011f4217aa26e2aabf0e3c3fabb790f8890"
+BASELINE_3_0_CATALOG_REVISION = "1387116c9daa723ef29c7dee6164ee27b696e147"
+BASELINE_3_0_CATALOG_SHA256 = "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6"
 
 
 def _run(
@@ -75,8 +82,12 @@ def _check_image(image, component, arguments):
     item = _inspect_image(image)
     labels = (item.get("Config") or {}).get("Labels") or {}
     expected_labels = {
-        "org.opencontainers.image.version": arguments.version,
-        "org.opencontainers.image.revision": arguments.source_sha,
+        "org.opencontainers.image.version": (
+            arguments.client_version if component == "client" else arguments.version
+        ),
+        "org.opencontainers.image.revision": (
+            arguments.client_source_sha if component == "client" else arguments.source_sha
+        ),
         "io.hardwarestatus.component": component,
         "io.hardwarestatus.unifi.catalog.revision": arguments.catalog_revision,
         "io.hardwarestatus.unifi.catalog.schema_version": str(arguments.catalog_schema_version),
@@ -367,8 +378,8 @@ def _wait_for_accepted_report(server_name, client_name, device_id, arguments):
                 if (
                     device.get("protocol_mode") != "device_v2"
                     or device.get("stale") is not False
-                    or build.get("version") != arguments.version
-                    or build.get("revision") != arguments.source_sha
+                    or build.get("version") != arguments.client_version
+                    or build.get("revision") != arguments.client_source_sha
                     or build.get("protocol") != "device_v2"
                     or not device.get("collected_at")
                     or not device.get("received_at")
@@ -396,7 +407,7 @@ def _wait_for_unifi_fixture_report(server_name, device_id, previous_received_at,
                     device.get("protocol_mode") != "device_v2"
                     or device.get("stale") is not False
                     or not isinstance(build, dict)
-                    or build.get("revision") != arguments.source_sha
+                    or build.get("revision") != arguments.client_source_sha
                     or not isinstance(unifi, dict)
                 ):
                     raise SmokeFailure("Server output did not retain the fixture Device v2 report")
@@ -1009,6 +1020,13 @@ def _preflight_client_runtime(image, secret_volume_name, client_env):
 
 def run_smoke(arguments):
     server_image = _check_image(arguments.server_image, "server", arguments)
+    if arguments.client_baseline_3_0:
+        if (arguments.client_image != BASELINE_3_0_CLIENT
+                or arguments.client_version != "3.0"
+                or arguments.client_source_sha != BASELINE_3_0_CLIENT_REVISION
+                or arguments.catalog_revision != BASELINE_3_0_CATALOG_REVISION
+                or arguments.catalog_sha256 != BASELINE_3_0_CATALOG_SHA256):
+            raise SmokeFailure("server-only compatibility smoke must use the pinned production 3.0 Client and Catalog")
     client_image = _check_image(arguments.client_image, "client", arguments)
     rc3_client_image = _check_rc3_client_image(arguments.rc3_client_image)
     if server_image.get("Id") == client_image.get("Id"):
@@ -1120,8 +1138,8 @@ def run_smoke(arguments):
                 "HARDWARESTATUS_COLLECTION_INTERVAL_SECONDS": "10",
                 "HARDWARESTATUS_CONNECT_TIMEOUT_SECONDS": "5",
                 "HARDWARESTATUS_READ_TIMEOUT_SECONDS": "10",
-                "HARDWARESTATUS_CLIENT_VERSION": arguments.version,
-                "HARDWARESTATUS_CLIENT_REVISION": arguments.source_sha,
+                "HARDWARESTATUS_CLIENT_VERSION": arguments.client_version,
+                "HARDWARESTATUS_CLIENT_REVISION": arguments.client_source_sha,
                 "HARDWARESTATUS_CLIENT_PROTOCOL": "device_v2",
                 "HERMES_EXPORT_ENABLED": "false",
             }
@@ -1232,6 +1250,9 @@ def parse_args(argv):
     parser.add_argument("--rc3-client-image", required=True)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--client-version")
+    parser.add_argument("--client-source-sha")
+    parser.add_argument("--client-baseline-3-0", action="store_true")
     parser.add_argument("--catalog-revision", required=True)
     parser.add_argument("--catalog-schema-version", required=True, type=int)
     parser.add_argument("--catalog-sha256", required=True)
@@ -1243,6 +1264,10 @@ def parse_args(argv):
         parser.error("--catalog-revision must be a full lowercase Git SHA")
     if not re.fullmatch(r"[0-9a-f]{64}", arguments.catalog_sha256):
         parser.error("--catalog-sha256 must be a full lowercase SHA-256")
+    arguments.client_version = arguments.client_version or arguments.version
+    arguments.client_source_sha = arguments.client_source_sha or arguments.source_sha
+    if not re.fullmatch(r"[0-9a-f]{40}", arguments.client_source_sha):
+        parser.error("--client-source-sha must be a full lowercase Git SHA")
     return arguments
 
 

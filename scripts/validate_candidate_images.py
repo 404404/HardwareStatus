@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from candidate_tag_contract import CandidateTagError, validate_candidate_tag
+from candidate_tag_contract import CandidateTagError, RELEASE_COMPONENTS, validate_candidate_tag
 
 
 SOURCE_URL = "https://github.com/404404/HardwareStatus"
@@ -18,6 +18,13 @@ RC3_CLIENT_IMAGE = (
     "ghcr.io/404404/hardwarestatus-client@"
     "sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd"
 )
+BASELINE_3_0_CLIENT_IMAGE = (
+    "ghcr.io/404404/hardwarestatus-client@"
+    "sha256:1790ec04ae000cad6093199538956989057ffc1dbd4632d90d4284e8ee6358e2"
+)
+BASELINE_3_0_CLIENT_REVISION = "4a982011f4217aa26e2aabf0e3c3fabb790f8890"
+BASELINE_3_0_CATALOG_REVISION = "1387116c9daa723ef29c7dee6164ee27b696e147"
+BASELINE_3_0_CATALOG_SHA256 = "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6"
 SHA256_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 REPOSITORIES = {
     "server": "ghcr.io/404404/hardwarestatus-server",
@@ -28,6 +35,8 @@ LOCAL_REPOSITORIES = {"server": "hardwarestatus-server", "client": "hardwarestat
 
 
 OPENSSL_APK_MIN_VERSION = "3.5.9-r2"
+BUSYBOX_APK_MIN_VERSION = "1.37.0-r32"
+BUSYBOX_GATED_RELEASES = frozenset({"3.0.1", "3.1"})
 TRIVY_VERSION = "0.76.2"
 OPENSSL_APK_PROBE = r"""set -eu
 alpine_release="$(cat /etc/alpine-release)"
@@ -67,10 +76,59 @@ printf 'ALPINE_RELEASE=%s\n' "$alpine_release"
 package_version libcrypto3
 package_version libssl3
 """
+BUSYBOX_APK_PROBE = r"""set -eu
+alpine_release="$(cat /etc/alpine-release)"
+[ "$alpine_release" = "3.24.4" ] || exit 30
+package_version() {
+  package="$1"
+  minimum="$2"
+  version="$(awk -v wanted="$package" '
+    BEGIN { RS=""; FS="\n" }
+    {
+      name=""
+      installed=""
+      for (i=1; i<=NF; i++) {
+        if (substr($i, 1, 2) == "P:") name=substr($i, 3)
+        else if (substr($i, 1, 2) == "V:") installed=substr($i, 3)
+      }
+      if (name == wanted) {
+        matches++
+        found=installed
+      }
+    }
+    END {
+      if (matches == 1 && found != "") print found
+      else exit 1
+    }
+  ' /lib/apk/db/installed)"
+  case "$version" in
+    ""|*[!A-Za-z0-9._+~-]*) exit 41 ;;
+  esac
+  comparison="$(apk version -t "$version" "$minimum")"
+  case "$comparison" in
+    "="|">") ;;
+    *) echo "BusyBox security APK version is below the release floor" >&2; exit 42 ;;
+  esac
+  printf '%s\t%s\t%s\n' "$package" "$version" "$comparison"
+}
+printf 'ALPINE_RELEASE=%s\n' "$alpine_release"
+package_version busybox 1.37.0-r32
+package_version busybox-binsh 1.37.0-r32
+package_version ssl_client 1.37.0-r32
+"""
 
 
 class QualificationError(ValueError):
     pass
+
+
+def validate_component_scope(version: str, components: str) -> tuple[str, ...]:
+    if version not in RELEASE_COMPONENTS:
+        raise QualificationError("candidate version is not authorized by the trusted component map")
+    requested = ("server", "client") if components == "server-client" else ("server",) if components == "server" else ()
+    if requested != RELEASE_COMPONENTS[version]:
+        raise QualificationError("requested image component set conflicts with the trusted release map")
+    return requested
 
 
 def parse_openssl_apk_probe(component: str, output: str) -> dict:
@@ -117,6 +175,50 @@ def inspect_openssl_apk_runtime(image: str, component: str) -> dict:
     return parse_openssl_apk_probe(component, result.stdout)
 
 
+def parse_busybox_apk_probe(component: str, output: str) -> dict:
+    if component not in ("server", "client"):
+        raise QualificationError("unknown image component for BusyBox runtime validation")
+    lines = output.splitlines()
+    if not lines or lines[0] != "ALPINE_RELEASE=3.24.4":
+        raise QualificationError(component + " image is not the pinned Alpine 3.24.4 runtime")
+    packages = {}
+    for line in lines[1:]:
+        fields = line.split("\t")
+        if len(fields) != 3:
+            raise QualificationError(component + " BusyBox APK runtime report is malformed")
+        package, version, comparison = fields
+        if package not in ("busybox", "busybox-binsh", "ssl_client") or package in packages:
+            raise QualificationError(component + " BusyBox APK runtime package set is invalid")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+~-]*", version):
+            raise QualificationError(component + " BusyBox APK revision is invalid")
+        if comparison not in ("=", ">"):
+            raise QualificationError(component + " BusyBox APK revision is below the security floor")
+        packages[package] = {
+            "version": version,
+            "minimum_version": BUSYBOX_APK_MIN_VERSION,
+            "apk_version_comparison": comparison,
+        }
+    if set(packages) != {"busybox", "busybox-binsh", "ssl_client"}:
+        raise QualificationError(component + " BusyBox APK runtime report is incomplete")
+    return {"component": component, "alpine_release": "3.24.4", "packages": packages}
+
+
+def inspect_busybox_apk_runtime(image: str, component: str) -> dict:
+    if component not in ("server", "client"):
+        raise QualificationError("unknown image component for BusyBox runtime validation")
+    try:
+        result = subprocess.run(
+            ["docker", "run", "--rm", "--network", "none", "--entrypoint", "/bin/sh",
+             image, "-ec", BUSYBOX_APK_PROBE],
+            check=False, capture_output=True, text=True, timeout=30,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise QualificationError(component + " BusyBox APK runtime probe timed out") from exc
+    if result.returncode:
+        raise QualificationError(component + " BusyBox APK runtime version check failed")
+    return parse_busybox_apk_probe(component, result.stdout)
+
+
 def validate_trivy_database_metadata(output: str) -> dict:
     try:
         metadata = json.loads(output)
@@ -132,7 +234,7 @@ def validate_trivy_database_metadata(output: str) -> dict:
     return {"version": TRIVY_VERSION, "vulnerability_db": database}
 
 
-def update_runtime_report(path: Path, *, openssl_apk_runtime=None, trivy=None) -> None:
+def update_runtime_report(path: Path, *, openssl_apk_runtime=None, busybox_apk_runtime=None, trivy=None) -> None:
     if path.is_symlink() or not path.is_file():
         raise QualificationError("candidate runtime report is missing or unsafe")
     try:
@@ -143,6 +245,8 @@ def update_runtime_report(path: Path, *, openssl_apk_runtime=None, trivy=None) -
         raise QualificationError("candidate runtime report has an invalid shape")
     if openssl_apk_runtime is not None:
         report["openssl_apk_runtime"] = openssl_apk_runtime
+    if busybox_apk_runtime is not None:
+        report["busybox_apk_runtime"] = busybox_apk_runtime
     if trivy is not None:
         report["trivy"] = trivy
     temporary = path.with_name(path.name + ".tmp")
@@ -165,8 +269,9 @@ def record_trivy_database(trivy_binary: str) -> dict:
 
 def run_image_security_gates(trivy_binary: str, output_dir: Path, images: dict, runtime_report: Path) -> None:
     failures = []
-    for component in ("server", "client"):
-        image = images[component]
+    if not images or set(images) - {"server", "client"}:
+        raise QualificationError("image security gate component set is empty or invalid")
+    for component, image in images.items():
         commands = (
             (component + "-spdx-sbom",
              [trivy_binary, "image", "--scanners", "vuln", "--format", "spdx-json",
@@ -210,8 +315,9 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--reference-mode", choices=("local", "registry-digest"), required=True)
     parser.add_argument("--server-image", required=True)
-    parser.add_argument("--client-image", required=True)
-    parser.add_argument("--rc3-client-image", required=True)
+    parser.add_argument("--client-image")
+    parser.add_argument("--rc3-client-image")
+    parser.add_argument("--components", choices=("server-client", "server"), default="server-client")
     parser.add_argument("--candidate-tag", required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--revision", required=True)
@@ -234,19 +340,33 @@ def main() -> int:
     scripts = Path(__file__).resolve().parent
     output_dir = Path(args.output_dir)
     try:
-        if args.version != "3.0":
-            raise QualificationError("shared candidate image entrypoint is restricted to HardwareStatus 3.0")
+        validate_component_scope(args.version, args.components)
         if args.source != SOURCE_URL:
             raise QualificationError("candidate source URL is not the canonical HardwareStatus repository")
-        if args.rc3_client_image != RC3_CLIENT_IMAGE:
-            raise QualificationError("RC3 compatibility image must use the approved immutable digest")
+        if args.components == "server-client":
+            if not args.client_image or not args.rc3_client_image:
+                raise QualificationError("paired image qualification requires candidate and RC3 Client images")
+            if args.rc3_client_image != RC3_CLIENT_IMAGE:
+                raise QualificationError("RC3 compatibility image must use the approved immutable digest")
+        else:
+            if args.client_image is not None or args.rc3_client_image is not None:
+                raise QualificationError("server-only candidate must not accept arbitrary Client references")
+            args.client_image = BASELINE_3_0_CLIENT_IMAGE
+            args.rc3_client_image = RC3_CLIENT_IMAGE
         validate_candidate_tag(args.candidate_tag, args.version, args.revision)
         validate_image_reference(args.server_image, "server", args.reference_mode, args.candidate_tag)
-        validate_image_reference(args.client_image, "client", args.reference_mode, args.candidate_tag)
+        if args.components == "server-client":
+            validate_image_reference(args.client_image, "client", args.reference_mode, args.candidate_tag)
+        else:
+            validate_image_reference(args.client_image, "client", "registry-digest", args.candidate_tag)
+            if (args.version != "3.1"
+                    or args.catalog_revision != BASELINE_3_0_CATALOG_REVISION
+                    or args.catalog_sha256 != BASELINE_3_0_CATALOG_SHA256):
+                raise QualificationError("server-only compatibility path requires the fixed validated 3.0 Client and Catalog")
         if not re.fullmatch(r"[0-9a-f]{40}", args.catalog_revision):
             raise QualificationError("Catalog revision must be a full lowercase Git SHA")
         if args.catalog_schema_version != 2:
-            raise QualificationError("HardwareStatus 3.0 requires Catalog schema version 2")
+            raise QualificationError("HardwareStatus 3.x candidate requires Catalog schema version 2")
         if not re.fullmatch(r"[0-9a-f]{64}", args.catalog_sha256):
             raise QualificationError("Catalog checksum must be a lowercase SHA-256")
         if output_dir.is_symlink():
@@ -258,7 +378,7 @@ def main() -> int:
         provenance = [
             sys.executable, str(scripts / "validate_image_provenance.py"),
             "--server-image", args.server_image,
-            "--client-image", args.client_image,
+            "--components", args.components,
             "--candidate-tag", args.candidate_tag,
             "--version", args.version,
             "--revision", args.revision,
@@ -269,6 +389,8 @@ def main() -> int:
             "--catalog-sha256", args.catalog_sha256,
             "--require-server-catalog-provenance",
         ]
+        if args.components == "server-client":
+            provenance.extend(["--client-image", args.client_image])
         _run("provenance", provenance)
 
         smoke = [
@@ -283,26 +405,49 @@ def main() -> int:
             "--catalog-sha256", args.catalog_sha256,
             "--runtime-report", str(output_dir / "hardwarestatus-client-runtime.json"),
         ]
+        if args.components == "server":
+            smoke.extend([
+                "--client-baseline-3-0",
+                "--client-version", "3.0",
+                "--client-source-sha", BASELINE_3_0_CLIENT_REVISION,
+            ])
         _run("authenticated-device-v2-and-rc3-smoke", smoke)
 
         apk_reports = {}
         apk_failures = []
-        for component, image in (("server", args.server_image), ("client", args.client_image)):
+        busybox_reports = {}
+        busybox_failures = []
+        candidate_images = {"server": args.server_image}
+        if args.components == "server-client":
+            candidate_images["client"] = args.client_image
+        for component, image in candidate_images.items():
             try:
                 apk_reports[component] = inspect_openssl_apk_runtime(image, component)
             except QualificationError:
                 apk_failures.append(component)
         if apk_failures:
             raise QualificationError("OpenSSL APK runtime validation failed for: " + ", ".join(apk_failures))
+        if args.version in BUSYBOX_GATED_RELEASES:
+            for component, image in candidate_images.items():
+                try:
+                    busybox_reports[component] = inspect_busybox_apk_runtime(image, component)
+                except QualificationError:
+                    busybox_failures.append(component)
+            if busybox_failures:
+                raise QualificationError("BusyBox security APK runtime validation failed for: " + ", ".join(busybox_failures))
         runtime_report = output_dir / "hardwarestatus-client-runtime.json"
-        update_runtime_report(runtime_report, openssl_apk_runtime=apk_reports)
+        update_runtime_report(
+            runtime_report,
+            openssl_apk_runtime=apk_reports,
+            busybox_apk_runtime=busybox_reports if busybox_reports else None,
+        )
 
         _run("install-checksum-verified-trivy", ["bash", str(scripts / "install_trivy.sh"), str(output_dir)])
         trivy = str(output_dir / "trivy")
         run_image_security_gates(
             trivy,
             output_dir,
-            {"server": args.server_image, "client": args.client_image},
+            candidate_images,
             runtime_report,
         )
     except (CandidateTagError, QualificationError, subprocess.CalledProcessError) as exc:

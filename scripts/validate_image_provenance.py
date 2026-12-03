@@ -22,7 +22,7 @@ REQUIRED_LABELS = (
 )
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 CATALOG_SHA_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-PRODUCT_VERSION_PATTERN = re.compile(r"^(?:2|3)\.[0-9]+$")
+PRODUCT_VERSION_PATTERN = re.compile(r"^(?:2|3)\.[0-9]+(?:\.[0-9]+)?$")
 COMPONENT_LABEL = "io.hardwarestatus.component"
 LEGACY_COMPONENT_LABEL = "io.hermesstatus.component"
 LEGACY_IDENTITY_LABEL_PREFIX = "io.hermesstatus."
@@ -91,9 +91,12 @@ def environment_values(config: dict) -> dict:
 
 def _requires_hardwarestatus_only(version: str) -> bool:
     try:
-        major, minor = (int(part) for part in version.split(".", 1))
+        parts = tuple(int(part) for part in version.split("."))
     except (AttributeError, TypeError, ValueError):
         return False
+    if len(parts) not in (2, 3):
+        return False
+    major, minor = parts[:2]
     return major > 2 or (major == 2 and minor >= 8)
 
 
@@ -200,7 +203,7 @@ def validate_component(config: dict, expected_component: str) -> None:
 
 
 def validate_runtime_labels(config: dict, *, component: str, version: str) -> None:
-    if version != "3.0":
+    if not version.startswith("3."):
         return
     expected = SERVER_RUNTIME_LABELS if component == "server" else CLIENT_RUNTIME_LABELS
     labels = config.get("Labels") or {}
@@ -301,7 +304,7 @@ def validate_inspect(
         "entrypoint": expected_entrypoint,
         "runtime_labels": {
             key: labels.get(key) for key in runtime_labels
-        } if version == "3.0" else {},
+        } if version.startswith("3.") else {},
     }
 
 
@@ -318,7 +321,8 @@ def assert_no_git_directory(image: str) -> None:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--server-image", required=True)
-    parser.add_argument("--client-image", required=True)
+    parser.add_argument("--client-image")
+    parser.add_argument("--components", choices=("server-client", "server"), default="server-client")
     parser.add_argument("--candidate-tag", required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--revision", required=True)
@@ -334,9 +338,13 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     try:
+        if args.components == "server-client" and not args.client_image:
+            raise ValidationError("paired image validation requires a Client image")
+        if args.components == "server" and args.client_image is not None:
+            raise ValidationError("Server-only validation must not accept a candidate Client image")
         validate_candidate_tag(args.candidate_tag, args.version, args.revision)
         server_inspect = inspect_image(args.server_image)
-        client_inspect = inspect_image(args.client_image)
+        client_inspect = inspect_image(args.client_image) if args.components == "server-client" else None
         server = validate_inspect(
             server_inspect,
             expected_title="HardwareStatus Server",
@@ -346,23 +354,25 @@ def main() -> int:
             created=args.created,
             source=args.source,
         )
-        client = validate_inspect(
-            client_inspect,
-            expected_title="HardwareStatus Client",
-            expected_entrypoint=["/app/entrypoint.sh"],
-            version=args.version,
-            revision=args.revision,
-            created=args.created,
-            source=args.source,
-        )
         validate_component(server_inspect.get("Config") or {}, "server")
-        validate_component(client_inspect.get("Config") or {}, "client")
-        validate_client_runtime(
-            client_inspect.get("Config") or {},
-            version=args.version,
-            revision=args.revision,
-            created=args.created,
-        )
+        client = None
+        if client_inspect is not None:
+            client = validate_inspect(
+                client_inspect,
+                expected_title="HardwareStatus Client",
+                expected_entrypoint=["/app/entrypoint.sh"],
+                version=args.version,
+                revision=args.revision,
+                created=args.created,
+                source=args.source,
+            )
+            validate_component(client_inspect.get("Config") or {}, "client")
+            validate_client_runtime(
+                client_inspect.get("Config") or {},
+                version=args.version,
+                revision=args.revision,
+                created=args.created,
+            )
         catalog_arguments = (
             args.catalog_revision,
             args.catalog_schema_version,
@@ -371,15 +381,15 @@ def main() -> int:
         if any(value is not None for value in catalog_arguments):
             if not all(value is not None for value in catalog_arguments):
                 raise ValidationError("Catalog provenance arguments must be supplied together")
-            validate_catalog_provenance(
-                client_inspect.get("Config") or {},
+            validate_catalog_labels(
+                server_inspect.get("Config") or {},
                 revision=args.catalog_revision,
                 schema_version=args.catalog_schema_version,
                 sha256=args.catalog_sha256,
             )
-            if args.require_server_catalog_provenance:
-                validate_catalog_labels(
-                    server_inspect.get("Config") or {},
+            if client_inspect is not None:
+                validate_catalog_provenance(
+                    client_inspect.get("Config") or {},
                     revision=args.catalog_revision,
                     schema_version=args.catalog_schema_version,
                     sha256=args.catalog_sha256,
@@ -393,12 +403,16 @@ def main() -> int:
             created=args.created,
         )
         assert_no_git_directory(args.server_image)
-        assert_no_git_directory(args.client_image)
+        if args.client_image:
+            assert_no_git_directory(args.client_image)
     except (ValidationError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
         print("image provenance validation failed: %s" % exc, file=sys.stderr)
         return 1
 
-    print(json.dumps({"server": server, "client": client}, sort_keys=True))
+    report = {"server": server}
+    if client is not None:
+        report["client"] = client
+    print(json.dumps(report, sort_keys=True))
     return 0
 
 
