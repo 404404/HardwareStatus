@@ -180,6 +180,38 @@ class ComponentCandidateReleaseContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ReleaseSourceError, "not descended"):
                 changed_paths_since(repo, baseline, unrelated)
 
+    def test_release_source_path_inspection_rejects_symlinks_and_deleted_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = pathlib.Path(directory)
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", "-C", str(repo), *args],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+
+            git("init", "-q")
+            git("config", "user.name", "Contract Test")
+            git("config", "user.email", "contract@example.invalid")
+            (repo / "allowed.txt").write_text("base\n", encoding="utf-8")
+            git("add", "allowed.txt")
+            git("commit", "-m", "base")
+            baseline = git("rev-parse", "HEAD")
+            (repo / "allowed.txt").unlink()
+            (repo / "allowed.txt").symlink_to("/etc/passwd")
+            git("add", "--all")
+            git("commit", "-m", "replace allowed file with symlink")
+            symlink_source = git("rev-parse", "HEAD")
+            with self.assertRaisesRegex(ReleaseSourceError, "regular files"):
+                changed_paths_since(repo, baseline, symlink_source)
+            git("rm", "allowed.txt")
+            git("commit", "-m", "delete allowed path")
+            deleted_source = git("rev-parse", "HEAD")
+            with self.assertRaisesRegex(ReleaseSourceError, "exist as regular files"):
+                changed_paths_since(repo, baseline, deleted_source)
+
     def test_component_workflow_uses_workflow_revision_tools_not_candidate_copies(self):
         workflow = parse_workflow(WORKFLOW_PATH)
         jobs = workflow["jobs"]

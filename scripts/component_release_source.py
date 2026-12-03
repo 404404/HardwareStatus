@@ -82,7 +82,22 @@ def changed_paths_since(repo: Path, baseline: str, source_sha: str) -> list[str]
     except (OSError, subprocess.CalledProcessError) as exc:
         raise ReleaseSourceError("candidate source is not descended from its required baseline") from exc
     output = _git(repo, "diff", "--name-only", "--no-renames", baseline, source_sha)
-    return [line for line in output.splitlines() if line]
+    paths = [line for line in output.splitlines() if line]
+    if paths:
+        tree = _git(repo, "ls-tree", "-r", "--full-tree", source_sha, "--", *paths)
+        entries = {}
+        for line in tree.splitlines():
+            metadata, separator, path = line.partition("\t")
+            fields = metadata.split()
+            if not separator or len(fields) != 3:
+                raise ReleaseSourceError("candidate source tree entry is malformed")
+            mode, object_type, _object_sha = fields
+            if object_type != "blob" or mode not in {"100644", "100755"}:
+                raise ReleaseSourceError("candidate changed paths must remain regular files")
+            entries[path] = mode
+        if set(entries) != set(paths):
+            raise ReleaseSourceError("candidate changed paths must exist as regular files in the source tree")
+    return paths
 
 
 def validate_release_source(repo: Path, release_line: str, source_sha: str) -> list[str]:
