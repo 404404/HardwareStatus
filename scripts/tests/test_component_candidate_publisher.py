@@ -7,7 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts/tests"))
 from candidate_tag_contract import RELEASE_COMPONENTS, build_candidate_tag
-from test_candidate_publish_state import parse_workflow
+from test_candidate_publish_state import normalize_github_trigger_key, parse_workflow
 from validate_candidate_images import QualificationError, validate_component_scope
 
 
@@ -17,6 +17,16 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 class ComponentCandidateReleaseContractTests(unittest.TestCase):
+    def test_yaml_11_trigger_key_is_normalized_across_parser_implementations(self):
+        self.assertEqual(
+            normalize_github_trigger_key({True: {"workflow_dispatch": {}}}),
+            {"on": {"workflow_dispatch": {}}},
+        )
+        self.assertEqual(
+            normalize_github_trigger_key({"true": {"workflow_dispatch": {}}}),
+            {"on": {"workflow_dispatch": {}}},
+        )
+
     def test_release_lines_have_fixed_authorized_components(self):
         self.assertEqual(RELEASE_COMPONENTS["3.0.1"], ("server", "client"))
         self.assertEqual(RELEASE_COMPONENTS["3.1"], ("server",))

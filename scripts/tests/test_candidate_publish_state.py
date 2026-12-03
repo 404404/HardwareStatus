@@ -28,6 +28,18 @@ CREATED = "2026-11-24T00:00:00Z"
 DIGEST = "sha256:" + "d" * 64
 
 
+def normalize_github_trigger_key(value):
+    # YAML 1.1 parsers (including Ruby Psych and PyYAML SafeLoader) treat
+    # the GitHub Actions key `on` as a boolean. Normalize that parser
+    # artifact so contracts inspect the same workflow shape everywhere.
+    if isinstance(value, dict) and "on" not in value:
+        for key in (True, "true"):
+            if key in value:
+                value["on"] = value.pop(key)
+                break
+    return value
+
+
 def parse_workflow(path):
     """Parse workflow structure with PyYAML or Ruby's standard YAML parser."""
     text = pathlib.Path(path).read_text(encoding="utf-8")
@@ -44,8 +56,8 @@ def parse_workflow(path):
             capture_output=True,
             text=True,
         )
-        return json.loads(result.stdout)
-    return yaml.load(text, Loader=yaml.BaseLoader)
+        return normalize_github_trigger_key(json.loads(result.stdout))
+    return normalize_github_trigger_key(yaml.load(text, Loader=yaml.BaseLoader))
 
 
 def assert_three_zero_go_validation_contract(publisher, source_ci, source_root):
