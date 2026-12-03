@@ -123,6 +123,8 @@ jobs:
         with:
           python-version: "3.14.10"
       - run: python3 -m unittest discover -s clients -p 'test_*.py'
+      - name: Install schema test dependency
+        run: python3 -m pip install --disable-pip-version-check --no-input "jsonschema==4.25.1"
       - run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
       - run: python3 -m py_compile clients/client-linux.py clients/client-psutil.py clients/host_collector.py scripts/export-hermes-status.py scripts/hermes_config_summary.py
       - run: sh -n clients/entrypoint.sh && bash -n status.sh && bash -n scripts/install_trivy.sh
