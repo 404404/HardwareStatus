@@ -1,14 +1,16 @@
 # GitHub Actions Node.js 24 迁移
 
-本文区分 GitHub Actions JavaScript 执行时与 HardwareStatus 应用自身运行时。活跃 CI 和 HardwareStatus 3.0 候选发布路径使用 Node 24 Actions；前端测试进程仍为 Node 22，Client 镜像仍为 Alpine 3.13 / Python 3.8.15。
+本文区分 GitHub Actions JavaScript 执行时与 HardwareStatus 应用自身运行时。活跃 CI 和 HardwareStatus 3.0 候选发布路径使用 Node 24 Actions；前端测试进程仍为 Node 22，Client 镜像运行时以 3.0 镜像资格报告为准。
 
 ## 活跃 Workflow
 
 | Workflow | 触发/用途 | 处理 |
 | --- | --- | --- |
-| `ci.yml` | 对 `2.0` 的 PR 与推送 | 已迁移；第三方 Actions 均固定到不可变提交。 |
-| `publish-2.7-candidate-images.yml` | 包含面向 `2.0` 的 PR 事件 | 已迁移，因为它仍处于活跃 PR 触发路径；Artifact 名称和解压路径不变。 |
-| `publish-hardwarestatus-3.0-candidate.yml` | 仅从可信 `2.0` 手动触发 | 已迁移；保留精确源码、同 PR CI、Catalog 可达性、不可变标签、隔离的 packages 写权限、按 SHA 并发、受保护 Environment 和 Registry 验证门禁。 |
+| `ci.yml` | 对 `3.0` 的 PR 与推送 | 已迁移；第三方 Actions 均固定到不可变提交。 |
+| `publish-2.7-candidate-images.yml` | 历史配置仍引用 `2.0` | 冻结的历史工作流，不属于 3.0 默认分支 PR 路径。 |
+| `publish-hardwarestatus-3.0-candidate.yml` | 仅从可信 `3.0` 手动触发 | 已迁移；保留精确源码、同 PR CI、Catalog 可达性、不可变标签、隔离的 packages 写权限、按 SHA 并发、受保护 Environment 和 Registry 验证门禁。 |
+
+默认分支改名后，仓库规则和 Environment 部署分支策略仍是独立设置，不能仅凭 Workflow 文件证明。下次发布前，管理员必须确认 `3.0` 要求完整 CI 检查，且候选 Environment 对 `3.0` 仍要求审核人批准；不得扩大或绕过这些规则。
 
 `publish-2.5-candidate-images.yml`、`publish-2.6-candidate-images.yml` 和 `publish-hardwarestatus-candidate.yml`（2.8）是冻结的历史手动发布工作流。为保留历史发布定义，本次不改写其旧 Action 引用；它们不参与 3.0 候选路径，本次迁移不得手动触发。只有另行授权历史重发时才应单独迁移。
 
@@ -38,4 +40,4 @@ Docker Action 升级保留原 Buildx context、Dockerfile、build args、缓存 
 
 ## 验证边界
 
-Action 合同测试检查不可变提交、前端 Node 22、自动缓存关闭和 Artifact 名称/路径。本地测试不能证明 GitHub hosted runner 已实际执行这些 Action；基础设施 PR 必须通过自己的 GitHub CI。之后功能 PR 同步可信 `2.0` 时，必须保留 Catalog、Python 3.8、authenticated image smoke 及其他完整 CI jobs，并为新 SHA 取得新的 CI 结果。
+Action 合同测试检查不可变提交、前端 Node 22、自动缓存关闭和 Artifact 名称/路径。本地测试不能证明 GitHub hosted runner 已实际执行这些 Action；基础设施 PR 必须通过自己的 GitHub CI。之后功能 PR 合入可信 `3.0` 时，必须保留 Catalog、Python runtime、authenticated image smoke 及其他完整 CI jobs，并为新 SHA 取得新的 CI 结果。
