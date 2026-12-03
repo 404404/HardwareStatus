@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -126,6 +127,123 @@ func TestTokensFetcherUsesFixedAllPeriodAndRejectsRedirects(t *testing.T) {
 	_, failure = collector.fetchOnce(context.Background(), tokensTestConfig(true), time.Now().UTC())
 	if failure == nil || failure.code != "invalid_response" {
 		t.Fatalf("redirect was followed or accepted: %#v", failure)
+	}
+}
+
+func TestTokensReloadCancelsOldWorkerBeforeAccountSwitchAndDisable(t *testing.T) {
+	directory := t.TempDir()
+	configPath := filepath.Join(directory, "tokens-config.json")
+	statePath := filepath.Join(directory, "tokens-state.json")
+	writeConfig := func(t *testing.T, config TokensConfig) {
+		t.Helper()
+		data, err := json.Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(configPath, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	oldConfig := tokensTestConfig(true)
+	oldConfig.Username = "old-user"
+	writeConfig(t, oldConfig)
+	oldStarted := make(chan struct{}, 2)
+	oldCancelled := make(chan struct{}, 2)
+	newObserved := make(chan struct{}, 2)
+	var oldRequests atomic.Int32
+	var newRequests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/users/old-user":
+			oldRequests.Add(1)
+			oldStarted <- struct{}{}
+			<-r.Context().Done()
+			oldCancelled <- struct{}{}
+		case "/api/users/new-user":
+			newRequests.Add(1)
+			newObserved <- struct{}{}
+			w.Header().Set("Content-Type", "application/json")
+			body := strings.Replace(tokensProfileFixture, `"username":"public-user"`, `"username":"new-user"`, 1)
+			_, _ = io.WriteString(w, body)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	collector := newTokensCollector(configPath, statePath, nil)
+	collector.endpoint = upstream.URL + "/api/users/"
+	collector.client = upstream.Client()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer collector.Stop()
+	collector.Start(ctx)
+	select {
+	case <-oldStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("initial account request did not start")
+	}
+	collector.mu.RLock()
+	initialWorkerDone := collector.workerDone
+	collector.mu.RUnlock()
+	collector.Start(ctx)
+	collector.Start(ctx)
+	collector.mu.RLock()
+	workerDoneAfterRepeatedStart := collector.workerDone
+	collector.mu.RUnlock()
+	if initialWorkerDone == nil || workerDoneAfterRepeatedStart != initialWorkerDone || oldRequests.Load() != 1 {
+		t.Fatalf("repeated Start created another collector worker: done_same=%t requests=%d", workerDoneAfterRepeatedStart == initialWorkerDone, oldRequests.Load())
+	}
+
+	newConfig := oldConfig
+	newConfig.Username = "new-user"
+	writeConfig(t, newConfig)
+	collector.Reload(ctx)
+	select {
+	case <-oldCancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reload did not cancel and join the old account request")
+	}
+	select {
+	case <-newObserved:
+	case <-time.After(2 * time.Second):
+		t.Fatal("new account request did not start after reload")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		state, ok := collector.Snapshot(time.Now().UTC())
+		if ok && state.LastGoodSnapshot != nil {
+			if state.LastGoodSnapshot.Account.Username != "new-user" {
+				t.Fatalf("old account snapshot crossed the account boundary: %#v", state.LastGoodSnapshot.Account)
+			}
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	state, ok := collector.Snapshot(time.Now().UTC())
+	if !ok || state.LastGoodSnapshot == nil || state.LastGoodSnapshot.Account.Username != "new-user" {
+		t.Fatalf("new account snapshot was not committed: ok=%t state=%#v", ok, state)
+	}
+	if got := newRequests.Load(); got != 1 {
+		t.Fatalf("collector performed unexpected duplicate new-account requests: %d", got)
+	}
+
+	disabled := defaultTokensConfig()
+	writeConfig(t, disabled)
+	collector.Reload(ctx)
+	requestsAtDisable := newRequests.Load()
+	if collector.Enabled() {
+		t.Fatal("disabled configuration left the collector enabled")
+	}
+	if _, visible := collector.Snapshot(time.Now().UTC()); visible {
+		t.Fatal("disabled collector exposed its cached snapshot")
+	}
+	collector.mu.RLock()
+	workerStopped := collector.workerDone == nil && collector.workerCancel == nil
+	collector.mu.RUnlock()
+	if !workerStopped || newRequests.Load() != requestsAtDisable {
+		t.Fatalf("disabled collector still had a worker or made another request: stopped=%t before=%d after=%d", workerStopped, requestsAtDisable, newRequests.Load())
 	}
 }
 
