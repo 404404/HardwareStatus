@@ -2,16 +2,22 @@
 
 This document distinguishes the JavaScript runtime used by GitHub Actions from
 the runtimes shipped by HardwareStatus. The active CI and HardwareStatus 3.0
-candidate path use Node 24 actions; the frontend test process remains Node 22,
-and the Client image remains Alpine 3.13 with Python 3.8.15.
+candidate path use Node 24 actions; the frontend test process remains Node 22.
+The Client runtime is pinned and qualified separately by the 3.0 image gates.
 
 ## Active workflow inventory
 
 | Workflow | Trigger/use | Treatment |
 | --- | --- | --- |
-| `ci.yml` | Pull requests and pushes to `2.0` | Migrated; all third-party actions are pinned to immutable commits. |
-| `publish-2.7-candidate-images.yml` | Includes pull requests targeting `2.0` | Migrated because it participates in the active PR event path. Artifact name and extraction path are unchanged. |
-| `publish-hardwarestatus-3.0-candidate.yml` | Manual dispatch from trusted `2.0` only | Migrated; remains dispatch-only and retains its exact-source, same-PR CI, Catalog reachability, immutable tag, isolated package-write, per-SHA concurrency, protected Environment, and registry verification gates. |
+| `ci.yml` | Pull requests and pushes to `3.0` | Migrated; all third-party actions are pinned to immutable commits. |
+| `publish-2.7-candidate-images.yml` | Historical workflow still names `2.0` | Frozen historical configuration; it is not part of the 3.0 default-branch PR path. |
+| `publish-hardwarestatus-3.0-candidate.yml` | Manual dispatch from trusted `3.0` only | Migrated; remains dispatch-only and retains its exact-source, same-PR CI, Catalog reachability, immutable tag, isolated package-write, per-SHA concurrency, protected Environment, and registry verification gates. |
+
+After the default-branch rename, repository rules and Environment deployment
+branch policies are separate settings and are not proven by these workflow
+files. Before the next publication, an administrator must verify that branch
+`3.0` requires the full CI checks and that the candidate Environment still
+requires its reviewer approval for `3.0`; do not broaden or bypass either rule.
 
 The manual-only `publish-2.5-candidate-images.yml`,
 `publish-2.6-candidate-images.yml`, and `publish-hardwarestatus-candidate.yml`
@@ -68,6 +74,6 @@ variables by this migration.
 The action contract test checks immutable revisions, frontend Node 22,
 disabled automatic Node caching, and artifact names/paths. Local tests cannot
 prove GitHub's hosted runner executed these revisions; the infrastructure PR
-must receive its own GitHub CI. The feature PR must then merge the trusted
-`2.0` changes without dropping its Catalog, Python 3.8, authenticated image
-smoke, or other full-CI jobs, and must obtain fresh CI for its resulting SHA.
+must receive its own GitHub CI. The feature PR must merge to trusted `3.0`
+without dropping its Catalog, Python runtime, authenticated image smoke, or
+other full-CI jobs, and must obtain fresh CI for its resulting SHA.

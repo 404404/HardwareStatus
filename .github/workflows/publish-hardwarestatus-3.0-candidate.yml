@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   source:
-    if: ${{ github.ref == 'refs/heads/2.0' }}
+    if: ${{ github.ref == 'refs/heads/3.0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
-          ref: "2.0"
+          ref: "3.0"
           persist-credentials: false
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
         with:
@@ -49,7 +49,7 @@ jobs:
 
   catalog:
     needs: source
-    if: ${{ needs.source.result == 'success' && github.ref == 'refs/heads/2.0' }}
+    if: ${{ needs.source.result == 'success' && github.ref == 'refs/heads/3.0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     outputs:
@@ -127,13 +127,13 @@ jobs:
 
   validate:
     needs: [source, catalog]
-    if: ${{ needs.source.result == 'success' && needs.catalog.result == 'success' && github.ref == 'refs/heads/2.0' }}
+    if: ${{ needs.source.result == 'success' && needs.catalog.result == 'success' && github.ref == 'refs/heads/3.0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
-          ref: "2.0"
+          ref: "3.0"
           persist-credentials: false
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -214,7 +214,7 @@ jobs:
 
   publish:
     needs: [source, catalog, validate]
-    if: ${{ needs.source.result == 'success' && needs.catalog.result == 'success' && needs.validate.result == 'success' && github.ref == 'refs/heads/2.0' }}
+    if: ${{ needs.source.result == 'success' && needs.catalog.result == 'success' && needs.validate.result == 'success' && github.ref == 'refs/heads/3.0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment:
@@ -230,7 +230,7 @@ jobs:
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
-          ref: "2.0"
+          ref: "3.0"
           persist-credentials: false
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -369,7 +369,7 @@ jobs:
 
   published-image-validation:
     needs: [source, catalog, publish]
-    if: ${{ needs.source.result == 'success' && needs.catalog.result == 'success' && needs.publish.result == 'success' && github.ref == 'refs/heads/2.0' }}
+    if: ${{ needs.source.result == 'success' && needs.catalog.result == 'success' && needs.publish.result == 'success' && github.ref == 'refs/heads/3.0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:

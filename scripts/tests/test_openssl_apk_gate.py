@@ -83,9 +83,18 @@ class OpenSSLAPKGateTests(unittest.TestCase):
                 next(i for i, line in enumerate(lines) if "apk add --no-cache " in line),
                 upgrade_index,
             )
-            self.assertEqual(lines[upgrade_index + 1].strip(), "'libcrypto3>=3.5.9-r2' \\")
-            self.assertEqual(lines[upgrade_index + 2].strip(), "'libssl3>=3.5.9-r2' \\")
-            self.assertIn("&& mkdir", lines[upgrade_index + 3])
+            expected_security_floors = [
+                "'libcrypto3>=3.5.9-r2' \\",
+                "'libssl3>=3.5.9-r2' \\",
+                "'busybox>=1.37.0-r32' \\",
+                "'busybox-binsh>=1.37.0-r32' \\",
+                "'ssl_client>=1.37.0-r32' \\",
+            ]
+            self.assertEqual(
+                [line.strip() for line in lines[upgrade_index + 1:upgrade_index + 6]],
+                expected_security_floors,
+            )
+            self.assertIn("&& mkdir", lines[upgrade_index + 6])
             self.assertNotIn("/edge/", content)
             self.assertNotIn("3.13", content)
 
