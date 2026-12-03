@@ -9,10 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const tokensProfileFixture = `{
@@ -98,6 +101,187 @@ func TestParseTokensProfileRequiresVerifiedPublicIdentity(t *testing.T) {
 	} {
 		if _, err := parseTokensProfile([]byte(invalid), "public-user", 90, time.Now()); err == nil {
 			t.Fatal("invalid identity, visibility, or date was accepted")
+		}
+	}
+}
+
+func TestMinimalPrivacyRevocationIsIdentityBoundBeforePublicStatistics(t *testing.T) {
+	private := `{"user":{"username":"public-user","isPrivate":true}}`
+	result, err := parseTokensProfile([]byte(private), "public-user", 90, time.Now().UTC())
+	if err != nil || !result.Private || result.Snapshot.Account.Username != "" {
+		t.Fatalf("minimal matching private response must revoke before public fields are required: %#v err=%v", result, err)
+	}
+
+	wrongIdentity := `{"user":{"username":"someone-else","isPrivate":true}}`
+	if result, err := parseTokensProfile([]byte(wrongIdentity), "public-user", 90, time.Now().UTC()); err == nil || result.Private {
+		t.Fatalf("a private response for another identity must not revoke this account: %#v err=%v", result, err)
+	}
+
+	unknownVisibility := `{"user":{"username":"public-user"}}`
+	if result, err := parseTokensProfile([]byte(unknownVisibility), "public-user", 90, time.Now().UTC()); err == nil || result.Private {
+		t.Fatalf("missing visibility must not be treated as a verified private or public response: %#v err=%v", result, err)
+	}
+}
+
+func TestEveryAllowedMissingFieldSurvivesAPIProjectionAndRestart(t *testing.T) {
+	type omission struct {
+		name string
+		path []string
+		want string
+	}
+	omissions := []omission{
+		{"updatedAt", []string{"updatedAt"}, "/updatedAt"},
+		{"submission lastUpdated", []string{"submissionFreshness", "lastUpdated"}, "/submissionFreshness/lastUpdated"},
+		{"submission isStale", []string{"submissionFreshness", "isStale"}, "/submissionFreshness/isStale"},
+		{"user rank", []string{"user", "rank"}, "/user/rank"},
+		{"stats totalTokens", []string{"stats", "totalTokens"}, "/stats/totalTokens"},
+		{"stats totalCost", []string{"stats", "totalCost"}, "/stats/totalCost"},
+		{"stats inputTokens", []string{"stats", "inputTokens"}, "/stats/inputTokens"},
+		{"stats outputTokens", []string{"stats", "outputTokens"}, "/stats/outputTokens"},
+		{"stats cacheReadTokens", []string{"stats", "cacheReadTokens"}, "/stats/cacheReadTokens"},
+		{"stats cacheWriteTokens", []string{"stats", "cacheWriteTokens"}, "/stats/cacheWriteTokens"},
+		{"stats reasoningTokens", []string{"stats", "reasoningTokens"}, "/stats/reasoningTokens"},
+		{"daily totals tokens", []string{"contributions", "1", "totals", "tokens"}, "/contributions/1/totals/tokens"},
+		{"daily totals cost", []string{"contributions", "1", "totals", "cost"}, "/contributions/1/totals/cost"},
+		{"daily input", []string{"contributions", "1", "tokenBreakdown", "input"}, "/contributions/1/tokenBreakdown/input"},
+		{"daily output", []string{"contributions", "1", "tokenBreakdown", "output"}, "/contributions/1/tokenBreakdown/output"},
+		{"daily cacheRead", []string{"contributions", "1", "tokenBreakdown", "cacheRead"}, "/contributions/1/tokenBreakdown/cacheRead"},
+		{"daily cacheWrite", []string{"contributions", "1", "tokenBreakdown", "cacheWrite"}, "/contributions/1/tokenBreakdown/cacheWrite"},
+		{"daily reasoning", []string{"contributions", "1", "tokenBreakdown", "reasoning"}, "/contributions/1/tokenBreakdown/reasoning"},
+		{"daily clients", []string{"contributions", "1", "clients"}, "/contributions/1/clients"},
+		{"model tokens", []string{"contributions", "1", "clients", "0", "models", "sample-model", "tokens"}, "/contributions/1/clients/0/models/0/tokens"},
+		{"model cost", []string{"contributions", "1", "clients", "0", "models", "sample-model", "cost"}, "/contributions/1/clients/0/models/0/cost"},
+	}
+
+	configPath := filepath.Join(t.TempDir(), "tokens-config.json")
+	configData, err := json.Marshal(tokensTestConfig(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := newTestApp(t, minimalTestConfig())
+	router := app.router()
+	now := time.Date(2026, 12, 3, 3, 0, 0, 0, time.UTC)
+	for _, test := range omissions {
+		t.Run(test.name, func(t *testing.T) {
+			var upstream map[string]any
+			if err := json.Unmarshal([]byte(tokensProfileFixture), &upstream); err != nil {
+				t.Fatal(err)
+			}
+			var parent any = upstream
+			for _, part := range test.path[:len(test.path)-1] {
+				switch value := parent.(type) {
+				case map[string]any:
+					parent = value[part]
+				case []any:
+					index, parseErr := strconv.Atoi(part)
+					if parseErr != nil || index < 0 || index >= len(value) {
+						t.Fatalf("bad fixture path %v", test.path)
+					}
+					parent = value[index]
+				default:
+					t.Fatalf("bad fixture path %v", test.path)
+				}
+			}
+			last := test.path[len(test.path)-1]
+			switch value := parent.(type) {
+			case map[string]any:
+				delete(value, last)
+			case []any:
+				index, parseErr := strconv.Atoi(last)
+				if parseErr != nil || index < 0 || index >= len(value) {
+					t.Fatalf("bad fixture path %v", test.path)
+				}
+				value[index] = nil
+			default:
+				t.Fatalf("bad fixture path %v", test.path)
+			}
+			body, err := json.Marshal(upstream)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := parseTokensProfile(body, "public-user", 90, now)
+			if err != nil || len(parsed.MissingFields) != 1 || parsed.MissingFields[0] != test.want {
+				t.Fatalf("upstream omission did not produce its exact partial path: got=%v err=%v want=%s", parsed.MissingFields, err, test.want)
+			}
+			state := TokensStateDocument{
+				SchemaVersion: tokensStateSchemaVersion, AccountKey: tokensAccountKeyPointer("public-user"),
+				Collector:        TokensCollectorState{Status: "partial", LastAttemptAt: timePointer(now), LastSuccessAt: timePointer(now), LastError: &TokensError{Code: "partial_data", OccurredAt: now}, MissingFields: parsed.MissingFields},
+				LastGoodSnapshot: &parsed.Snapshot,
+			}
+			if err := validateTokensState(&state); err != nil {
+				t.Fatalf("partial state rejected before persistence: %v", err)
+			}
+
+			statePath := filepath.Join(t.TempDir(), "tokens-state.json")
+			collector := newTokensCollector(configPath, statePath, nil)
+			collector.mu.Lock()
+			collector.state = state
+			collector.mu.Unlock()
+			app.tokens = collector
+			response := performRequest(router, http.MethodGet, "/json/global/tokens.json", "", "")
+			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), test.want) || !strings.Contains(response.Body.String(), `"status":"partial"`) {
+				t.Fatalf("API projection lost partial evidence: status=%d body=%s", response.Code, response.Body.String())
+			}
+			if err := writeTokensState(statePath, mustJSON(t, state), false); err != nil {
+				t.Fatalf("partial state persistence rejected: %v", err)
+			}
+			restarted := newTokensCollector(configPath, statePath, nil)
+			restored, enabled := restarted.Snapshot(now.Add(time.Minute))
+			if !enabled || restored.Collector.Status != "partial" || len(restored.Collector.MissingFields) != 1 || restored.Collector.MissingFields[0] != test.want || restored.LastGoodSnapshot == nil {
+				t.Fatalf("partial evidence did not survive restart: enabled=%t state=%#v", enabled, restored)
+			}
+		})
+	}
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestClientAggregateKeepsKnownTokenAndCostMetricsIndependent(t *testing.T) {
+	withoutCost := strings.Replace(tokensProfileFixture, `"sample-model":{"tokens":12,"cost":0.25}`, `"sample-model":{"tokens":12}`, 1)
+	parsed, err := parseTokensProfile([]byte(withoutCost), "public-user", 90, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := parsed.Snapshot.DailyRecords[1].Clients[0]
+	if client.Tokens == nil || *client.Tokens != 12 || client.EstimatedCost != nil {
+		t.Fatalf("missing model cost must not erase known client tokens: %#v", client)
+	}
+
+	withoutTokens := strings.Replace(tokensProfileFixture, `"sample-model":{"tokens":12,"cost":0.25}`, `"sample-model":{"cost":0.25}`, 1)
+	parsed, err = parseTokensProfile([]byte(withoutTokens), "public-user", 90, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client = parsed.Snapshot.DailyRecords[1].Clients[0]
+	if client.Tokens != nil || client.EstimatedCost == nil || *client.EstimatedCost != 0.25 {
+		t.Fatalf("missing model tokens must not erase known client cost: %#v", client)
+	}
+}
+
+func TestTokensRejectDuplicateClientIdentityAndUnsafeMetricTotals(t *testing.T) {
+	duplicate := strings.Replace(tokensProfileFixture, `{"client":"sample-client","models":{"sample-model":{"tokens":12,"cost":0.25}}}`, `{"client":"sample-client","models":{"sample-model":{"tokens":12,"cost":0.25}}},{"client":"sample-client","models":{"sample-model":{"tokens":1,"cost":0.01}}}`, 1)
+	if _, err := parseTokensProfile([]byte(duplicate), "public-user", 90, time.Now().UTC()); err == nil {
+		t.Fatal("duplicate client identities in a contribution must be rejected")
+	}
+	for _, modelValues := range []string{
+		`{"sample-model":{"tokens":-1,"cost":0.25}}`,
+		`{"sample-model":{"tokens":9007199254740992,"cost":0.25}}`,
+		`{"alpha":{"tokens":9007199254740991,"cost":0},"beta":{"tokens":1,"cost":0}}`,
+		`{"alpha":{"tokens":1,"cost":900000000},"beta":{"tokens":1,"cost":200000000}}`,
+	} {
+		invalid := strings.Replace(tokensProfileFixture, `{"sample-model":{"tokens":12,"cost":0.25}}`, modelValues, 1)
+		if _, err := parseTokensProfile([]byte(invalid), "public-user", 90, time.Now().UTC()); err == nil {
+			t.Errorf("unsafe model/client metric accepted: %s", modelValues)
 		}
 	}
 }
@@ -418,6 +602,17 @@ func TestFirstRateLimitRetryAfterSurvivesRestart(t *testing.T) {
 	if state.Collector.RateLimitStreak != 1 || state.Collector.RetryStreak != 0 {
 		t.Fatalf("rate-limit and generic retry streaks were conflated: %#v", state.Collector)
 	}
+
+	// An unrelated configuration reload must retain the persisted upstream
+	// backoff rather than treating reload as permission to retry early.
+	reloadCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	restarted.Reload(reloadCtx)
+	restarted.Stop()
+	reloaded, enabled := restarted.Snapshot(now.Add(time.Minute))
+	if !enabled || reloaded.Collector.RetryNotBeforeAt == nil || !reloaded.Collector.RetryNotBeforeAt.Equal(wantRetry) {
+		t.Fatalf("configuration reload discarded Retry-After: enabled=%t retry=%v want=%v", enabled, reloaded.Collector.RetryNotBeforeAt, wantRetry)
+	}
 }
 
 func TestAccessRevocationPurgesSnapshotAndBackup(t *testing.T) {
@@ -464,9 +659,85 @@ func TestAccessRevocationPurgesSnapshotAndBackup(t *testing.T) {
 	if _, err := os.Stat(statePath + "~"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("revoked profile backup was not removed: %v", err)
 	}
-	restored, err, recovered := readTokensState(statePath)
+	restored, err, recovered := readTokensState(statePath, tokensAccountKey("public-user"))
 	if err != nil || recovered || restored.LastGoodSnapshot != nil {
 		t.Fatalf("purged state still contains last-good data: state=%#v err=%v recovered=%t", restored, err, recovered)
+	}
+}
+
+func TestRevocationMarkerPreventsSnapshotResurrectionAfterPurgeErrors(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		unlinkFail bool
+		fsyncFail  bool
+	}{
+		{name: "unlink failure", unlinkFail: true},
+		{name: "directory fsync failure", fsyncFail: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			directory := t.TempDir()
+			configPath := filepath.Join(directory, "tokens-config.json")
+			statePath := filepath.Join(directory, "tokens-state.json")
+			configData, _ := json.Marshal(tokensTestConfig(true))
+			if err := os.WriteFile(configPath, configData, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			parsed, err := parseTokensProfile([]byte(tokensProfileFixture), "public-user", 90, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := TokensStateDocument{
+				SchemaVersion: tokensStateSchemaVersion, AccountKey: tokensAccountKeyPointer("public-user"),
+				Collector:        TokensCollectorState{Status: "available", LastAttemptAt: timePointer(now), LastSuccessAt: timePointer(now), MissingFields: []string{}},
+				LastGoodSnapshot: &parsed.Snapshot,
+			}
+			oldData := mustJSON(t, old)
+			if err := writeTokensState(statePath, oldData, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeTokensState(statePath, oldData, true); err != nil {
+				t.Fatal(err)
+			}
+			revoked := TokensStateDocument{
+				SchemaVersion: tokensStateSchemaVersion, AccountKey: tokensAccountKeyPointer("public-user"),
+				Collector: TokensCollectorState{
+					Status: "unavailable", LastAttemptAt: timePointer(now),
+					LastError: &TokensError{Code: "profile_not_public", OccurredAt: now}, MissingFields: []string{},
+				},
+			}
+			paths, err := openPersistencePaths(statePath, statePath+"~", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unlink := unix.Unlinkat
+			if test.unlinkFail {
+				unlink = func(int, string, int) error { return unix.EPERM }
+			}
+			fsync := unix.Fsync
+			if test.fsyncFail {
+				fsync = func(int) error { return unix.EIO }
+			}
+			purgeErr := purgeTokensSnapshotFiles(paths, mustJSON(t, revoked), unlink, fsync)
+			paths.close()
+			if purgeErr == nil {
+				t.Fatal("injected purge failure was not surfaced")
+			}
+			markerPath := statePath + ".revoked-" + tokensAccountKey("public-user")
+			if _, err := os.Stat(markerPath); err != nil {
+				t.Fatalf("durable revocation marker missing after purge failure: %v", err)
+			}
+			// Corrupt the primary to force the normal recovery path to consider
+			// the backup that could not be removed.
+			if err := os.WriteFile(statePath, []byte("corrupt after revocation"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			restarted := newTokensCollector(configPath, statePath, nil)
+			state, enabled := restarted.Snapshot(now.Add(time.Second))
+			if !enabled || state.LastGoodSnapshot != nil || state.Collector.Status != "unavailable" || state.Collector.LastError == nil || state.Collector.LastError.Code != "profile_not_public" {
+				t.Fatalf("revoked account snapshot resurfaced after restart: enabled=%t state=%#v", enabled, state)
+			}
+		})
 	}
 }
 

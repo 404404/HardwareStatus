@@ -26,6 +26,8 @@ import (
 
 const maxTokensStateBytes = 1 << 20
 
+var errInvalidTokensRevocationMarker = errors.New("invalid tokens revocation marker")
+
 type TokensCollector struct {
 	mu           sync.RWMutex
 	configPath   string
@@ -267,7 +269,9 @@ func (collector *TokensCollector) poll(ctx context.Context) {
 			collector.state.Collector.Status = "unavailable"
 			collector.state.Collector.LastError = &TokensError{Code: failure.code, OccurredAt: collector.now().UTC()}
 			collector.state.Collector.MissingFields = []string{}
-			collector.purgeSnapshotFilesLocked()
+			if err := collector.purgeSnapshotFilesLocked(); err != nil {
+				collector.logger.Printf("tokens snapshot purge incomplete: revocation_marker_retained_or_write_failed")
+			}
 			collector.persistLocked(false)
 			collector.mu.Unlock()
 			return
@@ -330,7 +334,11 @@ func (collector *TokensCollector) poll(ctx context.Context) {
 		collector.state.Collector.Status = "available"
 		collector.state.Collector.LastError = nil
 	}
-	collector.persistLocked(true)
+	if collector.persistLocked(true) {
+		if err := clearTokensRevocationMarker(collector.statePath, collector.state.AccountKey, collector.persistedStateBytesLocked()); err != nil {
+			collector.logger.Printf("tokens revocation marker cleanup deferred: write_error")
+		}
+	}
 	collector.mu.Unlock()
 }
 
@@ -473,7 +481,7 @@ func (collector *TokensCollector) loadStateForAccount(username string) {
 }
 
 func (collector *TokensCollector) loadStateForAccountLocked(username string) {
-	state, err, recovered := readTokensState(collector.statePath)
+	state, err, recovered := readTokensState(collector.statePath, tokensAccountKey(username))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		errorCode := "snapshot_corrupt"
 		if errors.Is(err, errUnsupportedTokensSchema) {
@@ -506,12 +514,27 @@ func (collector *TokensCollector) loadStateForAccountLocked(username string) {
 	collector.state = TokensStateDocument{SchemaVersion: tokensStateSchemaVersion, AccountKey: accountKey, Collector: TokensCollectorState{Status: "initial", MissingFields: []string{}}}
 }
 
-func readTokensState(path string) (TokensStateDocument, error, bool) {
+func readTokensState(path, accountKey string) (TokensStateDocument, error, bool) {
 	paths, err := openPersistencePaths(path, path+"~", false)
 	if err != nil {
 		return TokensStateDocument{}, err, false
 	}
 	defer paths.close()
+	if !tokensAccountKeyPattern.MatchString(accountKey) {
+		return TokensStateDocument{}, errInvalidTokensRevocationMarker, false
+	}
+	markerName := tokensRevocationMarkerName(paths.primaryName, accountKey)
+	marker, markerErr := paths.readBounded(markerName, maxTokensStateBytes)
+	if markerErr == nil {
+		state, decodeErr := decodeTokensState(marker)
+		if decodeErr != nil || state.AccountKey == nil || *state.AccountKey != accountKey || !isTokensRevokedState(state) {
+			return TokensStateDocument{}, errInvalidTokensRevocationMarker, false
+		}
+		return state, nil, false
+	}
+	if !errors.Is(markerErr, os.ErrNotExist) {
+		return TokensStateDocument{}, errInvalidTokensRevocationMarker, false
+	}
 	primary, primaryErr := paths.readBounded(paths.primaryName, maxTokensStateBytes)
 	if primaryErr == nil {
 		state, decodeErr := decodeTokensState(primary)
@@ -592,23 +615,36 @@ func quarantineTokensFile(paths *openedPersistencePaths, name string) {
 	}
 }
 
-func (collector *TokensCollector) persistLocked(keepBackup bool) {
+func (collector *TokensCollector) persistLocked(keepBackup bool) bool {
 	collector.state.SchemaVersion = tokensStateSchemaVersion
 	if collector.state.Collector.MissingFields == nil {
 		collector.state.Collector.MissingFields = []string{}
 	}
 	if validateTokensState(&collector.state) != nil {
 		collector.logger.Printf("tokens state persistence skipped: invalid_state")
-		return
+		return false
 	}
 	data, err := json.MarshalIndent(collector.state, "", "\t")
 	if err != nil || len(data) > maxTokensStateBytes {
 		collector.logger.Printf("tokens state persistence skipped: serialization_error")
-		return
+		return false
 	}
 	if err := writeTokensState(collector.statePath, data, keepBackup); err != nil {
 		collector.logger.Printf("tokens state persistence failed: write_error")
+		return false
 	}
+	return true
+}
+
+func (collector *TokensCollector) persistedStateBytesLocked() []byte {
+	if validateTokensState(&collector.state) != nil {
+		return nil
+	}
+	data, err := json.MarshalIndent(collector.state, "", "\t")
+	if err != nil || len(data) > maxTokensStateBytes {
+		return nil
+	}
+	return data
 }
 
 func writeTokensState(path string, data []byte, keepBackup bool) error {
@@ -629,18 +665,104 @@ func writeTokensState(path string, data []byte, keepBackup bool) error {
 	return paths.atomicWrite(paths.primaryName, data, 0o600)
 }
 
-func (collector *TokensCollector) purgeSnapshotFilesLocked() {
+func tokensRevocationMarkerName(primaryName, accountKey string) string {
+	return primaryName + ".revoked-" + accountKey
+}
+
+func (collector *TokensCollector) purgeSnapshotFilesLocked() error {
+	if collector.state.AccountKey == nil || !tokensAccountKeyPattern.MatchString(*collector.state.AccountKey) {
+		return errInvalidTokensRevocationMarker
+	}
+	data := collector.persistedStateBytesLocked()
+	if len(data) == 0 {
+		return errors.New("tokens revocation state is invalid")
+	}
 	paths, err := openPersistencePaths(collector.statePath, collector.statePath+"~", false)
 	if err != nil {
-		return
+		return err
 	}
 	defer paths.close()
+	return purgeTokensSnapshotFiles(paths, data, unix.Unlinkat, unix.Fsync)
+}
+
+func purgeTokensSnapshotFiles(
+	paths *openedPersistencePaths,
+	stateData []byte,
+	unlink func(int, string, int) error,
+	fsync func(int) error,
+) error {
+	state, err := decodeTokensState(stateData)
+	if err != nil || state.AccountKey == nil || !isTokensRevokedState(state) {
+		return errInvalidTokensRevocationMarker
+	}
+	markerName := tokensRevocationMarkerName(paths.primaryName, *state.AccountKey)
+	if _, err := paths.validateEntry(markerName); err != nil {
+		return err
+	}
+	if err := paths.atomicWrite(markerName, stateData, 0o600); err != nil {
+		return err
+	}
 	for _, name := range []string{paths.primaryName, paths.backupName, paths.primaryName + ".corrupt"} {
-		if _, err := paths.validateEntry(name); err == nil {
-			_ = unix.Unlinkat(paths.directoryFD, name, 0)
+		info, err := paths.validateEntry(name)
+		if err != nil {
+			return err
+		}
+		if info != nil {
+			if err := unlink(paths.directoryFD, name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+				return err
+			}
 		}
 	}
-	_ = unix.Fsync(paths.directoryFD)
+	return fsync(paths.directoryFD)
+}
+
+func clearTokensRevocationMarker(path string, accountKey *string, stateData []byte) error {
+	if accountKey == nil || !tokensAccountKeyPattern.MatchString(*accountKey) || len(stateData) == 0 {
+		return nil
+	}
+	paths, err := openPersistencePaths(path, path+"~", true)
+	if err != nil {
+		return err
+	}
+	defer paths.close()
+	markerName := tokensRevocationMarkerName(paths.primaryName, *accountKey)
+	marker, err := paths.readBounded(markerName, maxTokensStateBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return errInvalidTokensRevocationMarker
+	}
+	state, err := decodeTokensState(marker)
+	if err != nil || state.AccountKey == nil || *state.AccountKey != *accountKey || !isTokensRevokedState(state) {
+		return errInvalidTokensRevocationMarker
+	}
+	fresh, err := decodeTokensState(stateData)
+	if err != nil || fresh.AccountKey == nil || *fresh.AccountKey != *accountKey || fresh.LastGoodSnapshot == nil {
+		return errors.New("new tokens state is invalid")
+	}
+	// Replace the backup with the fresh post-revocation state before removing
+	// the marker. A crash at any point therefore cannot resurrect the revoked
+	// snapshot from the prior backup.
+	if err := paths.atomicWrite(paths.backupName, stateData, 0o600); err != nil {
+		return err
+	}
+	if err := unix.Unlinkat(paths.directoryFD, markerName, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		return err
+	}
+	return unix.Fsync(paths.directoryFD)
+}
+
+func isTokensRevokedState(state TokensStateDocument) bool {
+	if state.LastGoodSnapshot != nil || state.Collector.Status != "unavailable" || state.Collector.LastError == nil {
+		return false
+	}
+	switch state.Collector.LastError.Code {
+	case "access_denied", "profile_not_public", "user_not_found":
+		return true
+	default:
+		return false
+	}
 }
 
 func (collector *TokensCollector) String() string {

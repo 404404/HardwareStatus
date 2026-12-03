@@ -33,7 +33,7 @@
             }
           ]
         },
-        "missing_fields": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^/(stats|contributions|user)(/[A-Za-z0-9_.-]+){1,4}$"}},
+        "missing_fields": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^/(updatedAt|submissionFreshness/(lastUpdated|isStale)|stats/(totalTokens|totalCost|inputTokens|outputTokens|cacheReadTokens|cacheWriteTokens|reasoningTokens)|user/rank|contributions/[0-9]+/(totals/(tokens|cost)|tokenBreakdown/(input|output|cacheRead|cacheWrite|reasoning)|clients|clients/[0-9]+/models/[0-9]+/(tokens|cost)))$"}},
         "retry_streak": {"type": "integer", "minimum": 0, "maximum": 32},
         "rate_limit_streak": {"type": "integer", "minimum": 0, "maximum": 32}
       }

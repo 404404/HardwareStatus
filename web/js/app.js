@@ -189,6 +189,27 @@ function tokensInteger(value){
   return number === null || number < 0 ? '—' : formatInteger(number);
 }
 
+function tokensCompactCount(value){
+  const number = finiteNumber(value);
+  if(number === null || !Number.isSafeInteger(number) || number < 0) return '—';
+  if(number < 10000) return `${formatInteger(number)} Tokens`;
+  const units = [
+    {label: '万亿', divisor: 1_000_000_000_000},
+    {label: '亿', divisor: 100_000_000},
+    {label: '万', divisor: 10_000}
+  ];
+  let {label, divisor} = units.find(unit => number >= unit.divisor);
+  let rounded = Number((number / divisor).toFixed(2));
+  const nextUnit = units[units.findIndex(unit => unit.label === label) - 1];
+  if(nextUnit && rounded >= 10000){
+    label = nextUnit.label;
+    divisor = nextUnit.divisor;
+    rounded = Number((number / divisor).toFixed(2));
+  }
+  const compact = rounded.toLocaleString('zh-CN', {maximumFractionDigits: 2});
+  return `${compact} ${label} Tokens`;
+}
+
 function tokensCost(value){
   const number = finiteNumber(value);
   return number === null || number < 0 ? '—' : `$${number.toFixed(2)}`;
@@ -299,19 +320,19 @@ function tokensGlobalMarkup(state, selectedDays = 7, error = null){
     ['Cache Write', 'cache_write_tokens'], ['Reasoning', 'reasoning_tokens']
   ].map(([label, key]) => `<div class="tokens-breakdown-item"><span>${label}</span><strong>${tokensInteger(interval.usage?.[key])}</strong></div>`).join('');
   const rows = interval.records.map(record => `<tr><td>${escapeHtml(record.date)}</td><td>${tokensInteger(record.usage?.total_tokens)}</td>${showCosts ? `<td>${tokensCost(record.usage?.estimated_cost)}</td>` : ''}</tr>`).join('');
-  const distributionTable = (title, entries) => `<section class="tokens-subsection"><h3>${title}</h3><div class="table-wrap"><table class="data"><thead><tr><th>名称</th><th>Tokens</th><th>占已知分母</th></tr></thead><tbody>${entries.length ? entries.map(item => `<tr><td>${escapeHtml(item.name)}</td><td>${tokensInteger(item.value)}</td><td>${item.share === null ? '部分/不可计算' : `${item.share.toFixed(1)}%`}</td></tr>`).join('') : '<tr><td colspan="3" class="table-empty">没有区间明细</td></tr>'}</tbody></table></div></section>`;
+  const distributionTable = (title, entries, note = '') => `<section class="tokens-subsection"><h3>${title}</h3>${note ? `<p class="tokens-meta">${note}</p>` : ''}<div class="table-wrap"><table class="data"><thead><tr><th>名称</th><th>Tokens</th><th>占已知分母</th></tr></thead><tbody>${entries.length ? entries.map(item => `<tr><td>${escapeHtml(item.name)}</td><td>${tokensInteger(item.value)}</td><td>${item.share === null ? '部分/不可计算' : `${item.share.toFixed(1)}%`}</td></tr>`).join('') : '<tr><td colspan="3" class="table-empty">没有区间明细</td></tr>'}</tbody></table></div></section>`;
   const todayCost = showCosts ? `<em>预估费用 ${tokensCost(todayUsage?.estimated_cost)}</em>` : '';
   const totalCost = showCosts ? `<em>预估费用 ${tokensCost(snapshot.totals?.estimated_cost)}</em>` : '';
   return `<div class="tokens-summary-grid">
-    <article class="tokens-card"><span>今日 Tokens <small>${escapeHtml(chartRange.end || '日期未观测')}</small></span><strong>${tokensInteger(todayUsage?.total_tokens)}</strong>${todayCost}</article>
-    <article class="tokens-card"><span>累计 Tokens</span><strong>${tokensInteger(snapshot.totals?.total_tokens)}</strong>${totalCost}</article>
+    <article class="tokens-card"><span>今日 Tokens <small>${escapeHtml(chartRange.end || '日期未观测')}</small></span><strong title="${escapeHtml(tokensInteger(todayUsage?.total_tokens))} Tokens">${escapeHtml(tokensCompactCount(todayUsage?.total_tokens))}</strong>${todayCost}</article>
+    <article class="tokens-card"><span>累计 Tokens</span><strong title="${escapeHtml(tokensInteger(snapshot.totals?.total_tokens))} Tokens">${escapeHtml(tokensCompactCount(snapshot.totals?.total_tokens))}</strong>${totalCost}</article>
     ${showRank ? `<article class="tokens-card"><span>All-time 排名</span><strong>${tokensInteger(snapshot.account?.rank)}</strong><em>${escapeHtml(snapshot.account?.username || '')}</em></article>` : ''}
   </div>
   <div class="tokens-range-row"><label for="tokensRange">趋势与分布区间</label><select id="tokensRange">${availableRanges.map(value => `<option value="${value}"${value === days ? ' selected' : ''}>最近 ${value} 天</option>`).join('')}</select><span>${escapeHtml(interval.start || '—')} 至 ${escapeHtml(interval.end || '—')} · 覆盖 ${interval.observedDays}/${interval.expectedDays} 天${interval.complete ? '' : ' · 部分数据'}</span></div>
   <div class="tokens-breakdown-grid">${usageRows}</div>
   <div class="tokens-range-total"><strong>区间合计 ${tokensInteger(interval.usage?.total_tokens)} Tokens${interval.complete ? '' : '（部分）'}</strong>${showCosts ? `<span>预估费用 ${tokensCost(interval.usage?.estimated_cost)}${interval.complete ? '' : '（部分）'}</span>` : ''}</div>
   ${showTrend ? `<section class="tokens-subsection"><h3>每日趋势（保留源日期，不补造缺失日）</h3><div class="table-wrap"><table class="data"><thead><tr><th>UTC日期</th><th>Tokens</th>${showCosts ? '<th>预估费用</th>' : ''}</tr></thead><tbody>${rows || `<tr><td colspan="${showCosts ? 3 : 2}" class="table-empty">区间内无可观测日期</td></tr>`}</tbody></table></div></section>` : ''}
-  ${showModels ? distributionTable('模型分布', modelRows) : ''}${showClients ? distributionTable('客户端分布', clientRows) : ''}
+  ${showModels ? distributionTable('模型分布', modelRows) : ''}${showClients ? distributionTable('客户端分布', clientRows, '上游公开数据不含提交设备标识，当前按客户端汇总。') : ''}
   <p class="tokens-meta">采集状态：${escapeHtml(statusText)} · 上游更新时间：${escapeHtml(snapshot.upstream_updated_at || '未观测')} · 最近提交：${escapeHtml(snapshot.upstream_last_submission_at || '未观测')} · 本地最近成功：${escapeHtml(collector.last_success_at || '未成功')} ${snapshot.upstream_is_stale === true ? '· 上游标记为陈旧' : ''}${safeError ? ` · 错误代码：${escapeHtml(safeError)}` : ''}</p>`;
 }
 
@@ -3011,6 +3032,7 @@ const exported = {
 	smartHomeMarkup,
   tokenSourceText,
   tokenBreakdown,
+	tokensCompactCount,
 	tokensGlobalMarkup,
 	tokensRangeUsage,
 	tokensDistribution,

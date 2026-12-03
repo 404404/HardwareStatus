@@ -140,6 +140,62 @@ class TokensDesignSchemasTest(unittest.TestCase):
         self.assertIsNone(partial["last_good_snapshot"]["totals"]["cache_write_tokens"])
         self.assertEqual(["/stats/cacheWriteTokens"], partial["collector"]["missing_fields"])
 
+    def test_all_parser_missing_field_paths_are_valid_in_state_and_api_schemas(self):
+        # This path inventory is intentionally finite and mirrors the parser's
+        # emitted JSON pointers. Go tests drive each omission through parsing,
+        # API projection, persistence, and restart restore.
+        missing_paths = [
+            "/updatedAt",
+            "/submissionFreshness/lastUpdated",
+            "/submissionFreshness/isStale",
+            "/user/rank",
+            "/stats/totalTokens",
+            "/stats/totalCost",
+            "/stats/inputTokens",
+            "/stats/outputTokens",
+            "/stats/cacheReadTokens",
+            "/stats/cacheWriteTokens",
+            "/stats/reasoningTokens",
+            "/contributions/1/totals/tokens",
+            "/contributions/1/totals/cost",
+            "/contributions/1/tokenBreakdown/input",
+            "/contributions/1/tokenBreakdown/output",
+            "/contributions/1/tokenBreakdown/cacheRead",
+            "/contributions/1/tokenBreakdown/cacheWrite",
+            "/contributions/1/tokenBreakdown/reasoning",
+            "/contributions/1/clients",
+            "/contributions/1/clients/0/models/0/tokens",
+            "/contributions/1/clients/0/models/0/cost",
+        ]
+        available = load_json(EXAMPLES / "global-tokens-available-zero.json")
+        api_template = load_json(EXAMPLES / "global-tokens-api-initial.json")
+        for path in missing_paths:
+            with self.subTest(missing_field=path):
+                state = deepcopy(available)
+                state["collector"]["status"] = "partial"
+                state["collector"]["last_error"] = {"code": "partial_data", "occurred_at": state["collector"]["last_attempt_at"]}
+                state["collector"]["missing_fields"] = [path]
+                self.assert_schema_valid(self.state_validator, state)
+                require_state_semantics(state)
+
+                api = deepcopy(api_template)
+                api["collector"] = deepcopy(state["collector"])
+                api["last_good_snapshot"] = deepcopy(state["last_good_snapshot"])
+                self.assert_schema_valid(self.api_validator, api)
+
+        for rejected in (
+            "/unknown/field",
+            "/contributions/1/clients/0/models/0/secret",
+            "/stats/password",
+            "/submissionFreshness/token",
+        ):
+            with self.subTest(rejected_field=rejected):
+                state = deepcopy(available)
+                state["collector"]["status"] = "partial"
+                state["collector"]["last_error"] = {"code": "partial_data", "occurred_at": state["collector"]["last_attempt_at"]}
+                state["collector"]["missing_fields"] = [rejected]
+                self.assert_schema_invalid(self.state_validator, state)
+
     def test_negative_metrics_and_unknown_fields_are_rejected(self):
         negative = load_json(EXAMPLES / "global-tokens-available-zero.json")
         negative["last_good_snapshot"]["totals"]["total_tokens"] = -1

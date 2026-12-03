@@ -594,7 +594,7 @@ async function run(){
     identity: {model: 'UniFi Dream Machine PRO SE'}
   }}});
   assert.match(modelFallbackCards, /title="设备名称未观测">设备名称未观测<\/div>[\s\S]*<div class="card-subvalue" title="UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261202-1/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261203-1/);
   assert.match(systemCards, /<h2>内存<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>CPU 使用率<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>内存使用率<\/h2>/);
@@ -1183,7 +1183,7 @@ async function run(){
   assert.match(hardwareMarkup, /id="hardwareFilesystemsBody"/);
   assert.match(hardwareMarkup, /卷 \/ 文件系统/);
   assert.match(indexMarkup, /css\/app\.css\?v=20261202-1/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261202-1/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261203-1/);
   assert.match(indexMarkup, /id="tokensTab"[^>]*data-page-target="tokens"[^>]*hidden/);
   assert.match(indexMarkup, /id="tokensPage"[^>]*data-page="tokens"[^>]*hidden/);
   assert.match(hardwareMarkup, /id="hardwareDisksBody"/);
@@ -1320,8 +1320,22 @@ async function run(){
   assert.equal(tokenRange.usage.total_tokens, 0);
   assert.equal(tokenRange.complete, false);
   assert.equal(app.tokensDistribution(tokenRange, 'model')[0].share, null);
+  assert.equal(app.tokensCompactCount(0), '0 Tokens');
+  assert.equal(app.tokensCompactCount(12345), '1.23 万 Tokens');
+  assert.equal(app.tokensCompactCount(123456789), '1.23 亿 Tokens');
+  assert.equal(app.tokensCompactCount(99999999), '1 亿 Tokens');
+  assert.equal(app.tokensCompactCount(999999999999), '1 万亿 Tokens');
+  assert.equal(app.tokensCompactCount(9007199254740992), '—');
   const tokenMarkup = app.tokensGlobalMarkup({collector: {status: 'partial', last_success_at: '2026-12-02T00:00:00Z', last_error: {code: 'partial_data'}}, last_good_snapshot: tokenSnapshot});
   assert.match(tokenMarkup, /0 Tokens/);
+  assert.match(tokenMarkup, /上游公开数据不含提交设备标识，当前按客户端汇总。/);
+  const compactTokenMarkup = app.tokensGlobalMarkup({collector: {status: 'available', last_success_at: '2026-12-02T00:00:00Z'}, last_good_snapshot: {
+    ...tokenSnapshot,
+    totals: {total_tokens: 123456789, estimated_cost: 0},
+    daily_records: [{date: '2026-12-02', usage: {total_tokens: 12345, estimated_cost: 0}, clients: []}]
+  }});
+  assert.match(compactTokenMarkup, /title="12,345 Tokens">1\.23 万 Tokens/);
+  assert.match(compactTokenMarkup, /title="123,456,789 Tokens">1\.23 亿 Tokens/);
   assert.match(tokenMarkup, /部分数据/);
   assert.doesNotMatch(tokenMarkup, /<script>|<img>/);
   assert.match(tokenMarkup, /&lt;script&gt;/);

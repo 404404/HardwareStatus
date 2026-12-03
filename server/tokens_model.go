@@ -25,13 +25,14 @@ const (
 	tokensMaxDailyClients    = 64
 	tokensMaxModelsPerClient = 128
 	tokensMaxMissingFields   = 32
+	tokensMaxSafeInteger     = int64(9007199254740991)
 )
 
 var errUnsupportedTokensSchema = errors.New("unsupported tokens state schema")
 
 var tokensUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$`)
 var tokensAccountKeyPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
-var tokensMissingFieldPattern = regexp.MustCompile(`^/(stats|contributions|user)(/[A-Za-z0-9_.-]+){1,4}$`)
+var tokensMissingFieldPattern = regexp.MustCompile(`^/(updatedAt|submissionFreshness/(lastUpdated|isStale)|stats/(totalTokens|totalCost|inputTokens|outputTokens|cacheReadTokens|cacheWriteTokens|reasoningTokens)|user/rank|contributions/[0-9]+/(totals/(tokens|cost)|tokenBreakdown/(input|output|cacheRead|cacheWrite|reasoning)|clients|clients/[0-9]+/models/[0-9]+/(tokens|cost)))$`)
 
 type TokensConfig struct {
 	Enabled                   bool                `json:"enabled"`
@@ -217,10 +218,7 @@ func parseTokensProfile(body []byte, expectedUsername string, historyDays int, c
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return tokensParseResult{}, errors.New("invalid tokens profile")
 	}
-	if raw.Banned {
-		return tokensParseResult{Private: true}, nil
-	}
-	if raw.User == nil || raw.Stats == nil || raw.DateRange == nil || raw.ChartRange == nil || raw.Contributions == nil {
+	if raw.User == nil {
 		return tokensParseResult{}, errors.New("invalid tokens profile")
 	}
 	username, ok := rawString(raw.User, "username")
@@ -231,8 +229,11 @@ func parseTokensProfile(body []byte, expectedUsername string, historyDays int, c
 	if err != nil || !present {
 		return tokensParseResult{}, errors.New("invalid tokens profile")
 	}
-	if present && private {
+	if private || raw.Banned {
 		return tokensParseResult{Private: true}, nil
+	}
+	if raw.Stats == nil || raw.DateRange == nil || raw.ChartRange == nil || raw.Contributions == nil {
+		return tokensParseResult{}, errors.New("invalid tokens profile")
 	}
 
 	missing := make([]string, 0)
@@ -339,11 +340,16 @@ func parseTokensProfile(body []byte, expectedUsername string, historyDays int, c
 			return tokensParseResult{}, errors.New("tokens client breakdown exceeds limit")
 		}
 		dailyClients := make([]TokensDailyClient, 0, len(clients))
+		seenClients := make(map[string]struct{}, len(clients))
 		for clientIndex, clientRaw := range clients {
 			clientName, ok := rawString(clientRaw, "client")
 			if !ok || !validTokensLabel(clientName) {
 				return tokensParseResult{}, errors.New("invalid tokens client identity")
 			}
+			if _, exists := seenClients[clientName]; exists {
+				return tokensParseResult{}, errors.New("duplicate tokens client identity")
+			}
+			seenClients[clientName] = struct{}{}
 			modelsMap, modelsPresent := rawObject(clientRaw, "models")
 			if !modelsPresent {
 				return tokensParseResult{}, errors.New("invalid tokens model breakdown")
@@ -359,8 +365,8 @@ func parseTokensProfile(body []byte, expectedUsername string, historyDays int, c
 			models := make([]TokensModelUsage, 0, len(modelsMap))
 			var clientTokens int64
 			var clientCost float64
-			clientTotalsComplete := true
-			for _, modelName := range modelNames {
+			tokensComplete, costComplete := true, true
+			for modelIndex, modelName := range modelNames {
 				modelValues, ok := decodeRawObject(modelsMap[modelName])
 				if !ok || !validTokensLabel(modelName) {
 					return tokensParseResult{}, errors.New("invalid tokens model breakdown")
@@ -375,22 +381,30 @@ func parseTokensProfile(body []byte, expectedUsername string, historyDays int, c
 				}
 				models = append(models, TokensModelUsage{Model: modelName, Tokens: intPointerIf(modelTokens, tokenPresent), EstimatedCost: floatPointerIf(modelCost, costPresent)})
 				if tokenPresent {
+					if modelTokens > tokensMaxSafeInteger-clientTokens {
+						return tokensParseResult{}, errors.New("invalid tokens client total")
+					}
 					clientTokens += modelTokens
 				} else {
-					clientTotalsComplete = false
-					missing = appendMissing(missing, fmt.Sprintf("/contributions/%d/clients/%d/models/%d/tokens", index, clientIndex, len(models)))
+					tokensComplete = false
+					missing = appendMissing(missing, fmt.Sprintf("/contributions/%d/clients/%d/models/%d/tokens", index, clientIndex, modelIndex))
 				}
 				if costPresent {
+					if modelCost > 1_000_000_000-clientCost {
+						return tokensParseResult{}, errors.New("invalid tokens client cost total")
+					}
 					clientCost += modelCost
 				} else {
-					clientTotalsComplete = false
-					missing = appendMissing(missing, fmt.Sprintf("/contributions/%d/clients/%d/models/%d/cost", index, clientIndex, len(models)))
+					costComplete = false
+					missing = appendMissing(missing, fmt.Sprintf("/contributions/%d/clients/%d/models/%d/cost", index, clientIndex, modelIndex))
 				}
 			}
 			var tokensPtr *int64
 			var costPtr *float64
-			if clientTotalsComplete {
+			if tokensComplete {
 				tokensPtr = &clientTokens
+			}
+			if costComplete {
 				costPtr = &clientCost
 			}
 			dailyClients = append(dailyClients, TokensDailyClient{Client: clientName, Tokens: tokensPtr, EstimatedCost: costPtr, Models: models})
@@ -622,7 +636,7 @@ func parseIntegerRaw(raw json.RawMessage) (int64, bool, error) {
 		return 0, false, err
 	}
 	parsed, err := number.Int64()
-	if err != nil || parsed < 0 || parsed > 9007199254740991 {
+	if err != nil || parsed < 0 || parsed > tokensMaxSafeInteger {
 		return 0, false, errors.New("invalid integer")
 	}
 	return parsed, true, nil
@@ -776,14 +790,14 @@ func validateTokensState(state *TokensStateDocument) error {
 				if !validTokensLabel(client.Client) || len(client.Models) > tokensMaxModelsPerClient {
 					return errors.New("invalid tokens state")
 				}
-				if client.Tokens != nil && *client.Tokens > 9007199254740991 || client.EstimatedCost != nil && (*client.EstimatedCost < 0 || *client.EstimatedCost > 1_000_000_000 || math.IsNaN(*client.EstimatedCost) || math.IsInf(*client.EstimatedCost, 0)) {
+				if client.Tokens != nil && *client.Tokens > tokensMaxSafeInteger || client.EstimatedCost != nil && (*client.EstimatedCost < 0 || *client.EstimatedCost > 1_000_000_000 || math.IsNaN(*client.EstimatedCost) || math.IsInf(*client.EstimatedCost, 0)) {
 					return errors.New("invalid tokens state metric")
 				}
 				for _, model := range client.Models {
 					if !validTokensLabel(model.Model) {
 						return errors.New("invalid tokens state")
 					}
-					if model.Tokens != nil && *model.Tokens > 9007199254740991 || model.EstimatedCost != nil && (*model.EstimatedCost < 0 || *model.EstimatedCost > 1_000_000_000 || math.IsNaN(*model.EstimatedCost) || math.IsInf(*model.EstimatedCost, 0)) {
+					if model.Tokens != nil && *model.Tokens > tokensMaxSafeInteger || model.EstimatedCost != nil && (*model.EstimatedCost < 0 || *model.EstimatedCost > 1_000_000_000 || math.IsNaN(*model.EstimatedCost) || math.IsInf(*model.EstimatedCost, 0)) {
 						return errors.New("invalid tokens state metric")
 					}
 				}
@@ -798,7 +812,7 @@ func validateTokensState(state *TokensStateDocument) error {
 
 func validTokensUsage(usage TokensUsage) bool {
 	for _, value := range []*int64{usage.TotalTokens, usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens, usage.CacheWriteTokens, usage.ReasoningTokens} {
-		if value != nil && (*value < 0 || *value > 9007199254740991) {
+		if value != nil && (*value < 0 || *value > tokensMaxSafeInteger) {
 			return false
 		}
 	}

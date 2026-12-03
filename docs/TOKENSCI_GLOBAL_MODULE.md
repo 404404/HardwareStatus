@@ -62,7 +62,11 @@ does not alter that selection. Existing device pages remain device-scoped.
 Daily source dates are retained as supplied; missing days are not synthesized.
 The public profile's untracked `messages` value is not displayed. Model and
 client distributions are chart-window statistics, not asserted all-time
-totals.
+totals. Today and all-time token cards use compact Chinese units (`万`, `亿`,
+`万亿`) for readability and retain the exact integer in the value tooltip.
+The observed public contribution contract identifies clients and models but
+does not provide a verified submitting-device ID; client distribution is
+therefore grouped by client only, without inferred device attribution.
 
 ## Validation
 
