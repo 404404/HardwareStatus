@@ -8,11 +8,21 @@ import re
 import sys
 
 
-VERSION_PATTERN = re.compile(r"^(?P<major>2|3)\.[0-9]+$")
+VERSION_PATTERN = re.compile(r"^(?P<major>2|3)\.[0-9]+(?:\.[0-9]+)?$")
 FULL_SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 CANDIDATE_PATTERN = re.compile(
-    r"^(?P<version>(?:2|3)\.[0-9]+)-(?P<revision>(?:[0-9a-f]{12}|[0-9a-f]{40}))$"
+    r"^(?P<version>(?:2|3)\.[0-9]+(?:\.[0-9]+)?)-(?P<revision>(?:[0-9a-f]{12}|[0-9a-f]{40}))$"
 )
+
+# This is the trusted release-line to image-component authorization map. A
+# dispatch may select only one of these lines; callers cannot request an
+# arbitrary component set. Historical 2.8 and 3.0 remain paired releases.
+RELEASE_COMPONENTS = {
+    "2.8": ("server", "client"),
+    "3.0": ("server", "client"),
+    "3.0.1": ("server", "client"),
+    "3.1": ("server",),
+}
 
 
 class CandidateTagError(ValueError):

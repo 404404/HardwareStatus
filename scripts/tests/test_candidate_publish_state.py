@@ -1,5 +1,7 @@
 import copy
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -176,7 +178,7 @@ def metadata(
     labels[prefix + ".unifi.catalog.revision"] = catalog_revision
     labels[prefix + ".unifi.catalog.schema_version"] = "2"
     labels[prefix + ".unifi.catalog.sha256"] = catalog_sha
-    if version == "3.0":
+    if version.startswith("3."):
         labels.update(MODULE.RUNTIME_LABELS[component])
     env = []
     if component == "client":
@@ -247,7 +249,85 @@ class CandidatePublishStateTests(unittest.TestCase):
         with self.assertRaisesRegex(MODULE.CandidateStateError, "provenance mismatch"):
             classify(present("server"), MODULE.Observation("ABSENT"), "3.0")
         with self.assertRaisesRegex(MODULE.CandidateStateError, "unsupported"):
-            MODULE.candidate_tag(SOURCE_SHA, "3.1")
+            MODULE.candidate_tag(SOURCE_SHA, "3.2")
+
+    def test_three_zero_one_remains_a_complete_server_client_release(self):
+        server = present("server", metadata("server", version="3.0.1"))
+        client = present("client", metadata("client", version="3.0.1"))
+        plan = MODULE.classify_release(
+            {"server": server, "client": client}, source_sha=SOURCE_SHA,
+            catalog_revision=CATALOG_REVISION, catalog_schema_version=2,
+            catalog_sha256=CATALOG_SHA, version="3.0.1",
+        )
+        self.assertEqual(plan["candidate_tag"], "3.0.1-" + SOURCE_SHA)
+        self.assertEqual(plan["components"], "server,client")
+        self.assertEqual(plan["action"], "ALREADY_PUBLISHED")
+        self.assertTrue(plan["publish_server"] is False)
+        self.assertTrue(plan["publish_client"] is False)
+
+    def test_three_one_authorizes_only_server_and_never_probes_client(self):
+        absent = MODULE.Observation("ABSENT")
+        plan = MODULE.classify_release(
+            {"server": absent}, source_sha=SOURCE_SHA,
+            catalog_revision=CATALOG_REVISION, catalog_schema_version=2,
+            catalog_sha256=CATALOG_SHA, version="3.1",
+        )
+        self.assertEqual(plan["candidate_tag"], "3.1-" + SOURCE_SHA)
+        self.assertEqual(plan["components"], "server")
+        self.assertEqual(plan["action"], "PUBLISH_SERVER")
+        self.assertTrue(plan["publish_server"])
+        self.assertFalse(plan["publish_client"])
+        self.assertEqual(plan["client_digest"], "")
+        with self.assertRaisesRegex(MODULE.CandidateStateError, "component set"):
+            MODULE.classify_release(
+                {"server": absent, "client": MODULE.Observation("UNKNOWN")},
+                source_sha=SOURCE_SHA, catalog_revision=CATALOG_REVISION,
+                catalog_schema_version=2, catalog_sha256=CATALOG_SHA, version="3.1",
+            )
+
+    def test_three_one_verify_emits_only_server_digest(self):
+        server = present("server", metadata("server", version="3.1"))
+        calls = []
+
+        def probe(component, **kwargs):
+            calls.append(component)
+            return server
+
+        output = io.StringIO()
+        argv = [
+            "candidate_publish_state.py", "verify", "--version", "3.1",
+            "--source-sha", SOURCE_SHA, "--catalog-revision", CATALOG_REVISION,
+            "--catalog-schema-version", "2", "--catalog-sha256", CATALOG_SHA,
+            "--created", CREATED,
+        ]
+        with patch.object(MODULE, "probe_component", side_effect=probe), patch.object(sys, "argv", argv), contextlib.redirect_stdout(output):
+            self.assertEqual(MODULE.main(), 0)
+        self.assertEqual(calls, ["server"])
+        self.assertIn("SERVER_DIGEST=" + DIGEST, output.getvalue())
+        self.assertNotIn("CLIENT_DIGEST=", output.getvalue())
+
+    def test_three_zero_one_partial_publication_fails_closed_on_mismatch(self):
+        server = present("server", metadata("server", version="3.0.1"))
+        client = metadata("client", version="3.0.1")
+        client["labels"]["org.opencontainers.image.revision"] = "f" * 40
+        with self.assertRaisesRegex(MODULE.CandidateStateError, "provenance mismatch"):
+            MODULE.classify_release(
+                {"server": server, "client": present("client", client)},
+                source_sha=SOURCE_SHA, catalog_revision=CATALOG_REVISION,
+                catalog_schema_version=2, catalog_sha256=CATALOG_SHA, version="3.0.1",
+            )
+
+    def test_three_zero_one_partial_pair_is_not_a_complete_publication(self):
+        server = present("server", metadata("server", version="3.0.1"))
+        plan = MODULE.classify_release(
+            {"server": server, "client": MODULE.Observation("ABSENT")},
+            source_sha=SOURCE_SHA, catalog_revision=CATALOG_REVISION,
+            catalog_schema_version=2, catalog_sha256=CATALOG_SHA, version="3.0.1",
+        )
+        self.assertEqual(plan["action"], "PUBLISH_CLIENT")
+        self.assertFalse(plan["publish_server"])
+        self.assertTrue(plan["publish_client"])
+        self.assertNotEqual(plan["action"], "ALREADY_PUBLISHED")
 
     def test_first_publish_builds_both_images(self):
         plan = classify(MODULE.Observation("ABSENT"), MODULE.Observation("ABSENT"))

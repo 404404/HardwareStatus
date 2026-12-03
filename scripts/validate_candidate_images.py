@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from candidate_tag_contract import CandidateTagError, validate_candidate_tag
+from candidate_tag_contract import CandidateTagError, RELEASE_COMPONENTS, validate_candidate_tag
 
 
 SOURCE_URL = "https://github.com/404404/HardwareStatus"
@@ -18,6 +18,13 @@ RC3_CLIENT_IMAGE = (
     "ghcr.io/404404/hardwarestatus-client@"
     "sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd"
 )
+BASELINE_3_0_CLIENT_IMAGE = (
+    "ghcr.io/404404/hardwarestatus-client@"
+    "sha256:1790ec04ae000cad6093199538956989057ffc1dbd4632d90d4284e8ee6358e2"
+)
+BASELINE_3_0_CLIENT_REVISION = "4a982011f4217aa26e2aabf0e3c3fabb790f8890"
+BASELINE_3_0_CATALOG_REVISION = "1387116c9daa723ef29c7dee6164ee27b696e147"
+BASELINE_3_0_CATALOG_SHA256 = "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6"
 SHA256_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 REPOSITORIES = {
     "server": "ghcr.io/404404/hardwarestatus-server",
@@ -71,6 +78,15 @@ package_version libssl3
 
 class QualificationError(ValueError):
     pass
+
+
+def validate_component_scope(version: str, components: str) -> tuple[str, ...]:
+    if version not in RELEASE_COMPONENTS:
+        raise QualificationError("candidate version is not authorized by the trusted component map")
+    requested = ("server", "client") if components == "server-client" else ("server",) if components == "server" else ()
+    if requested != RELEASE_COMPONENTS[version]:
+        raise QualificationError("requested image component set conflicts with the trusted release map")
+    return requested
 
 
 def parse_openssl_apk_probe(component: str, output: str) -> dict:
@@ -165,8 +181,9 @@ def record_trivy_database(trivy_binary: str) -> dict:
 
 def run_image_security_gates(trivy_binary: str, output_dir: Path, images: dict, runtime_report: Path) -> None:
     failures = []
-    for component in ("server", "client"):
-        image = images[component]
+    if not images or set(images) - {"server", "client"}:
+        raise QualificationError("image security gate component set is empty or invalid")
+    for component, image in images.items():
         commands = (
             (component + "-spdx-sbom",
              [trivy_binary, "image", "--scanners", "vuln", "--format", "spdx-json",
@@ -210,8 +227,9 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--reference-mode", choices=("local", "registry-digest"), required=True)
     parser.add_argument("--server-image", required=True)
-    parser.add_argument("--client-image", required=True)
-    parser.add_argument("--rc3-client-image", required=True)
+    parser.add_argument("--client-image")
+    parser.add_argument("--rc3-client-image")
+    parser.add_argument("--components", choices=("server-client", "server"), default="server-client")
     parser.add_argument("--candidate-tag", required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--revision", required=True)
@@ -234,19 +252,33 @@ def main() -> int:
     scripts = Path(__file__).resolve().parent
     output_dir = Path(args.output_dir)
     try:
-        if args.version != "3.0":
-            raise QualificationError("shared candidate image entrypoint is restricted to HardwareStatus 3.0")
+        validate_component_scope(args.version, args.components)
         if args.source != SOURCE_URL:
             raise QualificationError("candidate source URL is not the canonical HardwareStatus repository")
-        if args.rc3_client_image != RC3_CLIENT_IMAGE:
-            raise QualificationError("RC3 compatibility image must use the approved immutable digest")
+        if args.components == "server-client":
+            if not args.client_image or not args.rc3_client_image:
+                raise QualificationError("paired image qualification requires candidate and RC3 Client images")
+            if args.rc3_client_image != RC3_CLIENT_IMAGE:
+                raise QualificationError("RC3 compatibility image must use the approved immutable digest")
+        else:
+            if args.client_image is not None or args.rc3_client_image is not None:
+                raise QualificationError("server-only candidate must not accept arbitrary Client references")
+            args.client_image = BASELINE_3_0_CLIENT_IMAGE
+            args.rc3_client_image = RC3_CLIENT_IMAGE
         validate_candidate_tag(args.candidate_tag, args.version, args.revision)
         validate_image_reference(args.server_image, "server", args.reference_mode, args.candidate_tag)
-        validate_image_reference(args.client_image, "client", args.reference_mode, args.candidate_tag)
+        if args.components == "server-client":
+            validate_image_reference(args.client_image, "client", args.reference_mode, args.candidate_tag)
+        else:
+            validate_image_reference(args.client_image, "client", "registry-digest", args.candidate_tag)
+            if (args.version != "3.1"
+                    or args.catalog_revision != BASELINE_3_0_CATALOG_REVISION
+                    or args.catalog_sha256 != BASELINE_3_0_CATALOG_SHA256):
+                raise QualificationError("server-only compatibility path requires the fixed validated 3.0 Client and Catalog")
         if not re.fullmatch(r"[0-9a-f]{40}", args.catalog_revision):
             raise QualificationError("Catalog revision must be a full lowercase Git SHA")
         if args.catalog_schema_version != 2:
-            raise QualificationError("HardwareStatus 3.0 requires Catalog schema version 2")
+            raise QualificationError("HardwareStatus 3.x candidate requires Catalog schema version 2")
         if not re.fullmatch(r"[0-9a-f]{64}", args.catalog_sha256):
             raise QualificationError("Catalog checksum must be a lowercase SHA-256")
         if output_dir.is_symlink():
@@ -258,7 +290,7 @@ def main() -> int:
         provenance = [
             sys.executable, str(scripts / "validate_image_provenance.py"),
             "--server-image", args.server_image,
-            "--client-image", args.client_image,
+            "--components", args.components,
             "--candidate-tag", args.candidate_tag,
             "--version", args.version,
             "--revision", args.revision,
@@ -269,6 +301,8 @@ def main() -> int:
             "--catalog-sha256", args.catalog_sha256,
             "--require-server-catalog-provenance",
         ]
+        if args.components == "server-client":
+            provenance.extend(["--client-image", args.client_image])
         _run("provenance", provenance)
 
         smoke = [
@@ -283,11 +317,20 @@ def main() -> int:
             "--catalog-sha256", args.catalog_sha256,
             "--runtime-report", str(output_dir / "hardwarestatus-client-runtime.json"),
         ]
+        if args.components == "server":
+            smoke.extend([
+                "--client-baseline-3-0",
+                "--client-version", "3.0",
+                "--client-source-sha", BASELINE_3_0_CLIENT_REVISION,
+            ])
         _run("authenticated-device-v2-and-rc3-smoke", smoke)
 
         apk_reports = {}
         apk_failures = []
-        for component, image in (("server", args.server_image), ("client", args.client_image)):
+        candidate_images = {"server": args.server_image}
+        if args.components == "server-client":
+            candidate_images["client"] = args.client_image
+        for component, image in candidate_images.items():
             try:
                 apk_reports[component] = inspect_openssl_apk_runtime(image, component)
             except QualificationError:
@@ -302,7 +345,7 @@ def main() -> int:
         run_image_security_gates(
             trivy,
             output_dir,
-            {"server": args.server_image, "client": args.client_image},
+            candidate_images,
             runtime_report,
         )
     except (CandidateTagError, QualificationError, subprocess.CalledProcessError) as exc:
