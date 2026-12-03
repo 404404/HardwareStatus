@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 
 
 TRUSTED_REPOSITORY = "404404/HardwareStatus"
-BASE_BRANCH = "2.0"
+BASE_BRANCH = "3.0"
 REQUIRED_CI_JOBS = frozenset(
     {
         "catalog",
@@ -57,7 +57,7 @@ def select_trusted_pull_request(pulls: list[dict], source_sha: str) -> dict:
             matches.append(pull)
     if len(matches) != 1:
         raise SourceValidationError(
-            "source must be the current, non-draft head of one same-repository PR to 2.0, or its merged head"
+            "source must be the current, non-draft head of one same-repository PR to 3.0, or its merged head"
         )
     return matches[0]
 
