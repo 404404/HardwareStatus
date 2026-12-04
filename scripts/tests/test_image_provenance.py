@@ -77,6 +77,17 @@ class ImageProvenanceTests(unittest.TestCase):
         # Historical image contracts retain their original runtime metadata.
         MODULE.validate_runtime_labels({"Labels": {}}, component="server", version="2.8")
 
+    def test_3_0_1_and_3_1_keep_the_same_pinned_server_runtime_contract(self):
+        for version in ("3.0.1", "3.1"):
+            with self.subTest(version=version):
+                MODULE.validate_runtime_labels(
+                    {"Labels": dict(MODULE.SERVER_RUNTIME_LABELS)},
+                    component="server", version=version,
+                )
+        self.assertTrue(MODULE.PRODUCT_VERSION_PATTERN.fullmatch("3.0.1"))
+        self.assertTrue(MODULE.PRODUCT_VERSION_PATTERN.fullmatch("3.1"))
+        self.assertFalse(MODULE.PRODUCT_VERSION_PATTERN.fullmatch("3.1.2.3"))
+
     def test_3_0_client_runtime_provenance_requires_pinned_python_and_alpine(self):
         MODULE.validate_runtime_labels(
             {"Labels": dict(MODULE.CLIENT_RUNTIME_LABELS)},
