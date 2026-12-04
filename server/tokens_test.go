@@ -163,7 +163,7 @@ func TestEveryAllowedMissingFieldSurvivesAPIProjectionAndRestart(t *testing.T) {
 	}
 	app := newTestApp(t, minimalTestConfig())
 	router := app.router()
-	now := time.Date(2026, 12, 3, 3, 0, 0, 0, time.UTC)
+	now := time.Now().UTC()
 	for _, test := range omissions {
 		t.Run(test.name, func(t *testing.T) {
 			var upstream map[string]any
