@@ -594,7 +594,7 @@ async function run(){
     identity: {model: 'UniFi Dream Machine PRO SE'}
   }}});
   assert.match(modelFallbackCards, /title="设备名称未观测">设备名称未观测<\/div>[\s\S]*<div class="card-subvalue" title="UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261203-1/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261204-1/);
   assert.match(systemCards, /<h2>内存<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>CPU 使用率<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>内存使用率<\/h2>/);
@@ -1183,7 +1183,7 @@ async function run(){
   assert.match(hardwareMarkup, /id="hardwareFilesystemsBody"/);
   assert.match(hardwareMarkup, /卷 \/ 文件系统/);
   assert.match(indexMarkup, /css\/app\.css\?v=20261202-1/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261203-1/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261204-1/);
   assert.match(indexMarkup, /id="tokensTab"[^>]*data-page-target="tokens"[^>]*hidden/);
   assert.match(indexMarkup, /id="tokensPage"[^>]*data-page="tokens"[^>]*hidden/);
   assert.match(hardwareMarkup, /id="hardwareDisksBody"/);
@@ -1276,7 +1276,10 @@ async function run(){
   assert.equal((appSource.match(/setIntervalImplementation\(/g) || []).length, 1);
   assert.equal((appSource.match(/fetchStats\(\)/g) || []).length, 1);
   assert.equal((appSource.match(/currentStats:/g) || []).length, 1);
-  assert.match(appSource, /配置提示：/);
+  assert.match(appSource, /\['配置状态\/配置文件'/);
+  assert.doesNotMatch(appSource, /\['配置状态\/配置提示'/);
+  assert.match(appSource, /配置文件：/);
+  assert.doesNotMatch(appSource, /配置提示：/);
   assert.doesNotMatch(appSource, /Profile：\$\{textOrDash\(unifi\.profile\)\}/);
   assert.doesNotMatch(appSource, /lastDocument/);
   const selectorSource = appSource.slice(

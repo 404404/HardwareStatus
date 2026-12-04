@@ -24,6 +24,15 @@ def valid_probe():
     )
 
 
+def valid_busybox_probe():
+    return (
+        "ALPINE_RELEASE=3.24.4\n"
+        "busybox\t1.37.0-r32\t=\n"
+        "busybox-binsh\t1.37.0-r33\t>\n"
+        "ssl_client\t1.37.0-r32\t=\n"
+    )
+
+
 class OpenSSLAPKGateTests(unittest.TestCase):
     def test_probe_requires_both_fixed_or_newer_apk_revisions(self):
         report = MODULE.parse_openssl_apk_probe("server", valid_probe())
@@ -72,6 +81,41 @@ class OpenSSLAPKGateTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(MODULE.QualificationError, "version check failed"):
                 MODULE.inspect_openssl_apk_runtime("image", "client")
+
+    def test_busybox_probe_requires_all_three_security_packages_at_or_above_r32(self):
+        report = MODULE.parse_busybox_apk_probe("server", valid_busybox_probe())
+        self.assertEqual(
+            set(report["packages"]),
+            {"busybox", "busybox-binsh", "ssl_client"},
+        )
+        self.assertEqual(report["packages"]["busybox-binsh"]["version"], "1.37.0-r33")
+        for output in (
+            valid_busybox_probe().replace("1.37.0-r32\t=", "1.37.0-r31\t<", 1),
+            valid_busybox_probe().replace("ssl_client\t1.37.0-r32\t=", "ssl_client\t1.37.0-r31\t<"),
+            valid_busybox_probe().replace("busybox-binsh\t1.37.0-r33\t>", "busybox-binsh\t1.37.0-r33\t?"),
+            valid_busybox_probe().replace("ssl_client\t1.37.0-r32\t=\n", ""),
+        ):
+            with self.subTest(output=output), self.assertRaises(MODULE.QualificationError):
+                MODULE.parse_busybox_apk_probe("client", output)
+
+    def test_busybox_runtime_probe_is_networkless_and_uses_apk_version_comparison(self):
+        result = SimpleNamespace(returncode=0, stdout=valid_busybox_probe(), stderr="")
+        with patch.object(MODULE.subprocess, "run", return_value=result) as run:
+            report = MODULE.inspect_busybox_apk_runtime("image@sha256:" + "a" * 64, "server")
+        command = run.call_args.args[0]
+        self.assertIn("--network", command)
+        self.assertEqual(command[command.index("--network") + 1], "none")
+        self.assertIn('/lib/apk/db/installed', command[-1])
+        self.assertIn('apk version -t "$version" "$minimum"', command[-1])
+        self.assertEqual(report["component"], "server")
+
+    def test_busybox_floor_is_limited_to_new_maintenance_and_server_only_lines(self):
+        self.assertEqual(MODULE.BUSYBOX_APK_MIN_VERSION, "1.37.0-r32")
+        self.assertEqual(MODULE.BUSYBOX_GATED_RELEASES, {"3.0.1", "3.1"})
+        self.assertNotIn("3.0", MODULE.BUSYBOX_GATED_RELEASES)
+        main_source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("if args.version in BUSYBOX_GATED_RELEASES:", main_source)
+        self.assertIn("inspect_busybox_apk_runtime(image, component)", main_source)
 
     def test_both_dockerfiles_require_fixed_libs_and_upgrade_instruction(self):
         root = pathlib.Path(__file__).parents[2]

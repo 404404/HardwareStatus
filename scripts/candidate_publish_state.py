@@ -21,11 +21,11 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from candidate_tag_contract import CandidateTagError, build_candidate_tag
+from candidate_tag_contract import CandidateTagError, RELEASE_COMPONENTS, build_candidate_tag
 
 
 VERSION = "2.8"
-SUPPORTED_VERSIONS = frozenset({"2.8", "3.0"})
+SUPPORTED_VERSIONS = frozenset(RELEASE_COMPONENTS)
 SOURCE_URL = "https://github.com/404404/HardwareStatus"
 IMAGE_REPOSITORIES = {
     "server": "ghcr.io/404404/hardwarestatus-server",
@@ -212,7 +212,7 @@ def validate_image_metadata(
     for key, expected in expected_labels.items():
         if labels.get(key) != expected:
             return False, "label"
-    if version == "3.0" and any(
+    if version.startswith("3.") and any(
         labels.get(key) != expected
         for key, expected in RUNTIME_LABELS[component].items()
     ):
@@ -252,9 +252,32 @@ def classify_pair(
     catalog_sha256: str,
     version: str = VERSION,
 ) -> dict[str, Any]:
+    return classify_release(
+        {"server": server, "client": client},
+        source_sha=source_sha,
+        catalog_revision=catalog_revision,
+        catalog_schema_version=catalog_schema_version,
+        catalog_sha256=catalog_sha256,
+        version=version,
+    )
+
+
+def classify_release(
+    observations: dict[str, Observation],
+    *,
+    source_sha: str,
+    catalog_revision: str,
+    catalog_schema_version: int,
+    catalog_sha256: str,
+    version: str,
+) -> dict[str, Any]:
+    """Classify only the immutable components authorized for this release line."""
     validate_inputs(source_sha, catalog_revision, catalog_schema_version, catalog_sha256, version)
-    observations = {"server": server, "client": client}
-    for component, observation in observations.items():
+    required = RELEASE_COMPONENTS[version]
+    if set(observations) != set(required):
+        raise CandidateStateError("registry observations do not match the trusted release component set")
+    for component in required:
+        observation = observations[component]
         if observation.state == "UNKNOWN":
             raise CandidateStateError(f"registry state is unknown for {component}")
         if observation.state not in {"ABSENT", "PRESENT"}:
@@ -274,33 +297,39 @@ def classify_pair(
             if not valid:
                 raise CandidateStateError(f"existing {component} image provenance mismatch: {reason}")
 
-    server_present = server.state == "PRESENT"
-    client_present = client.state == "PRESENT"
-    if server_present and client_present:
-        if server.created != client.created:
-            raise CandidateStateError("existing image pair has inconsistent creation timestamps")
+    present = {component: observations[component] for component in required
+               if observations[component].state == "PRESENT"}
+    present_times = {item.created for item in present.values()}
+    if len(present_times) > 1:
+        raise CandidateStateError("existing release images have inconsistent creation timestamps")
+    paired_release = required == ("server", "client")
+    if len(present) == len(required):
         action = "ALREADY_PUBLISHED"
-        created = server.created
-    elif server_present:
-        action = "PUBLISH_CLIENT"
-        created = server.created
-    elif client_present:
-        action = "PUBLISH_SERVER"
-        created = client.created
+        created = next(iter(present_times))
+    elif present:
+        missing = [component for component in required if component not in present]
+        action = (
+            "PUBLISH_" + missing[0].upper()
+            if paired_release and len(missing) == 1
+            else "PUBLISH_" + "_AND_".join(component.upper() for component in missing)
+        )
+        created = next(iter(present_times))
     else:
-        action = "PUBLISH_BOTH"
+        action = "PUBLISH_BOTH" if paired_release else "PUBLISH_" + required[0].upper()
         created = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
     if not isinstance(created, str) or not UTC_PATTERN.fullmatch(created):
         raise CandidateStateError("existing image pair has no valid shared creation timestamp")
-    return {
+    result = {
         "action": action,
-        "publish_server": action in {"PUBLISH_SERVER", "PUBLISH_BOTH"},
-        "publish_client": action in {"PUBLISH_CLIENT", "PUBLISH_BOTH"},
+        "components": ",".join(required),
+        "publish_server": "server" in required and "server" not in present,
+        "publish_client": "client" in required and "client" not in present,
         "created": created,
-        "server_digest": server.digest if server_present else "",
-        "client_digest": client.digest if client_present else "",
+        "server_digest": observations["server"].digest if "server" in present else "",
+        "client_digest": observations["client"].digest if "client" in present else "",
         "candidate_tag": candidate_tag(source_sha, version),
     }
+    return result
 
 
 def interpret_manifest_response(status: int, headers: dict[str, str], body: bytes) -> tuple[str, str | None]:
@@ -471,18 +500,16 @@ def main() -> int:
     try:
         validate_inputs(args.source_sha, args.catalog_revision, args.catalog_schema_version, args.catalog_sha256, args.version)
         if args.mode == "plan":
-            server = probe_component(
-                "server", source_sha=args.source_sha, catalog_revision=args.catalog_revision,
-                catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
-                version=args.version,
-            )
-            client = probe_component(
-                "client", source_sha=args.source_sha, catalog_revision=args.catalog_revision,
-                catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
-                version=args.version,
-            )
-            _emit_plan(classify_pair(
-                server, client, source_sha=args.source_sha, catalog_revision=args.catalog_revision,
+            observations = {
+                component: probe_component(
+                    component, source_sha=args.source_sha, catalog_revision=args.catalog_revision,
+                    catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
+                    version=args.version,
+                )
+                for component in RELEASE_COMPONENTS[args.version]
+            }
+            _emit_plan(classify_release(
+                observations, source_sha=args.source_sha, catalog_revision=args.catalog_revision,
                 catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
                 version=args.version,
             ))
@@ -490,28 +517,28 @@ def main() -> int:
 
         if not args.created or not UTC_PATTERN.fullmatch(args.created):
             raise CandidateStateError("verify mode requires the exact publication timestamp")
-        server = probe_component(
-            "server", source_sha=args.source_sha, catalog_revision=args.catalog_revision,
-            catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
-            expected_created=args.created,
-            version=args.version,
-        )
-        client = probe_component(
-            "client", source_sha=args.source_sha, catalog_revision=args.catalog_revision,
-            catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
-            expected_created=args.created,
-            version=args.version,
-        )
-        plan = classify_pair(
-            server, client, source_sha=args.source_sha, catalog_revision=args.catalog_revision,
+        observations = {
+            component: probe_component(
+                component, source_sha=args.source_sha, catalog_revision=args.catalog_revision,
+                catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
+                expected_created=args.created,
+                version=args.version,
+            )
+            for component in RELEASE_COMPONENTS[args.version]
+        }
+        plan = classify_release(
+            observations, source_sha=args.source_sha, catalog_revision=args.catalog_revision,
             catalog_schema_version=args.catalog_schema_version, catalog_sha256=args.catalog_sha256,
             version=args.version,
         )
-        if plan["action"] != "ALREADY_PUBLISHED" or not server.digest or not client.digest:
-            raise CandidateStateError("both images were not verified after publication")
+        if plan["action"] != "ALREADY_PUBLISHED" or any(not item.digest for item in observations.values()):
+            raise CandidateStateError("all trusted release images were not verified after publication")
         print(f"CANDIDATE_TAG={plan['candidate_tag']}")
+        server = observations["server"]
         print(f"SERVER_DIGEST={server.digest}")
-        print(f"CLIENT_DIGEST={client.digest}")
+        if "client" in observations:
+            client = observations["client"]
+            print(f"CLIENT_DIGEST={client.digest}")
         print(f"CREATED={args.created}")
         print("PUBLICATION_STATE=VERIFIED")
         return 0

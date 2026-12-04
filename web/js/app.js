@@ -2148,7 +2148,7 @@ function renderUniFi(view){
   const rpsSection = document.querySelector('#unifiPage section[aria-labelledby="unifiRPSTitle"]');
   if(rpsSection) rpsSection.hidden = pageUnavailable || !unifiRPSSectionVisible(unifi);
   const summaryRows = [
-    ['配置状态/配置提示', configured ? `已配置 / ${textOrDash(unifi.profile)}` : '未配置 / -', '传输状态', `<span class="badge ${statusTone(summary.status)}">${escapeHtml(summary.text)}</span>`, '数据状态', unifi.stale ? '<span class="badge warn">已陈旧</span>' : configured && summary.status === 'available' ? '<span class="badge ok">最新</span>' : '-'],
+    ['配置状态/配置文件', configured ? `已配置 / ${textOrDash(unifi.profile)}` : '未配置 / -', '传输状态', `<span class="badge ${statusTone(summary.status)}">${escapeHtml(summary.text)}</span>`, '数据状态', unifi.stale ? '<span class="badge warn">已陈旧</span>' : configured && summary.status === 'available' ? '<span class="badge ok">最新</span>' : '-'],
     ['上次尝试', formatDateTime(transport.last_attempt), '最近成功', formatDateTime(transport.last_success), '数据更新时间', formatDateTime(unifi.updated_at)],
     ['SSH采集状态', unifiCollectionStatusMarkup(unifi, 'ssh'), 'API采集状态', unifiCollectionStatusMarkup(unifi, 'api'), '采集错误', escapeHtml(unifiErrorDisplay(unifi))]
   ];
@@ -2156,7 +2156,7 @@ function renderUniFi(view){
     ? unifiSystemCards(unifi)
     : `<div class="table-empty">${escapeHtml(summary.text === '尚未采集' ? '等待首次 UniFi 采集。' : summary.text === '未配置' ? '未配置 UniFi 目标。' : '暂无可显示的通用遥测。')}</div>`;
   byId('unifiSummary').innerHTML = summaryRows.flatMap(row => [0, 2, 4].map(index => detailRow(row[index], row[index + 1], 'wrap-value'))).join('');
-  byId('unifiMeta').textContent = configured ? `配置提示：${textOrDash(unifi.profile)} · ${summary.text}` : '未配置 UniFi 目标';
+  byId('unifiMeta').textContent = configured ? `配置文件：${textOrDash(unifi.profile)} · ${summary.text}` : '未配置 UniFi 目标';
   const apiTelemetry = byId('unifiApiTelemetry');
   if(apiTelemetry) apiTelemetry.innerHTML = '';
   byId('unifiPorts').innerHTML = configured ? unifiPortTelemetryMarkup(unifi) : '<div class="unifi-api-unavailable">未配置 UniFi 目标。</div>';

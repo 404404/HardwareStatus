@@ -16,12 +16,21 @@ import sys
 import tempfile
 import time
 
+from client_compatibility_contract import CLIENT_3_0_1
+
 
 class SmokeFailure(RuntimeError):
     pass
 
 
 ROOT = Path(__file__).resolve().parents[1]
+BASELINE_3_0_CLIENT = (
+    "ghcr.io/404404/hardwarestatus-client@"
+    "sha256:1790ec04ae000cad6093199538956989057ffc1dbd4632d90d4284e8ee6358e2"
+)
+BASELINE_3_0_CLIENT_REVISION = "4a982011f4217aa26e2aabf0e3c3fabb790f8890"
+BASELINE_3_0_CATALOG_REVISION = "1387116c9daa723ef29c7dee6164ee27b696e147"
+BASELINE_3_0_CATALOG_SHA256 = "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6"
 
 
 def _run(
@@ -75,8 +84,12 @@ def _check_image(image, component, arguments):
     item = _inspect_image(image)
     labels = (item.get("Config") or {}).get("Labels") or {}
     expected_labels = {
-        "org.opencontainers.image.version": arguments.version,
-        "org.opencontainers.image.revision": arguments.source_sha,
+        "org.opencontainers.image.version": (
+            arguments.client_version if component == "client" else arguments.version
+        ),
+        "org.opencontainers.image.revision": (
+            arguments.client_source_sha if component == "client" else arguments.source_sha
+        ),
         "io.hardwarestatus.component": component,
         "io.hardwarestatus.unifi.catalog.revision": arguments.catalog_revision,
         "io.hardwarestatus.unifi.catalog.schema_version": str(arguments.catalog_schema_version),
@@ -116,6 +129,45 @@ def _check_rc3_client_image(image):
     if ((item.get("Config") or {}).get("Entrypoint") or []) != ["/app/entrypoint.sh"]:
         raise SmokeFailure("RC3 Client image entrypoint does not match the deployed runtime")
     return item
+
+
+def _verify_fixed_3_0_1_registry_identity(image):
+    """Verify the pinned index -> amd64 manifest -> config digest chain."""
+    expected = CLIENT_3_0_1
+    if image != expected["image"]:
+        raise SmokeFailure("3.0.1 compatibility smoke must use the trusted immutable Client index")
+    result = _run(
+        ["docker", "manifest", "inspect", "--verbose", image],
+        timeout=60,
+        operation="verify fixed 3.0.1 Client OCI manifest/config identity",
+    )
+    try:
+        descriptors = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise SmokeFailure("3.0.1 Client manifest response was invalid JSON") from exc
+    if not isinstance(descriptors, list):
+        raise SmokeFailure("3.0.1 Client manifest response was not a descriptor list")
+    amd64 = [
+        entry for entry in descriptors
+        if isinstance(entry, dict)
+        and (entry.get("Descriptor") or {}).get("platform") == {"architecture": "amd64", "os": "linux"}
+    ]
+    if len(amd64) != 1:
+        raise SmokeFailure("3.0.1 Client index must contain exactly one linux/amd64 image descriptor")
+    entry = amd64[0]
+    config = (entry.get("OCIManifest") or {}).get("config") or {}
+    if ((entry.get("Descriptor") or {}).get("digest") != expected["amd64_manifest_digest"]
+            or config.get("digest") != expected["config_id"]):
+        raise SmokeFailure("3.0.1 Client platform manifest/config identity differs from the trusted contract")
+
+
+def _verify_fixed_3_0_1_local_config_identity(image, inspected_image):
+    """Bind the locally pulled platform image to the trusted config digest."""
+    expected = CLIENT_3_0_1
+    if image != expected["image"]:
+        raise SmokeFailure("3.0.1 local identity check requires the trusted immutable Client index")
+    if not isinstance(inspected_image, dict) or inspected_image.get("Id") != expected["config_id"]:
+        raise SmokeFailure("locally pulled 3.0.1 Client config ID differs from the trusted contract")
 
 
 def _network_addresses(network):
@@ -367,8 +419,8 @@ def _wait_for_accepted_report(server_name, client_name, device_id, arguments):
                 if (
                     device.get("protocol_mode") != "device_v2"
                     or device.get("stale") is not False
-                    or build.get("version") != arguments.version
-                    or build.get("revision") != arguments.source_sha
+                    or build.get("version") != arguments.client_version
+                    or build.get("revision") != arguments.client_source_sha
                     or build.get("protocol") != "device_v2"
                     or not device.get("collected_at")
                     or not device.get("received_at")
@@ -396,7 +448,7 @@ def _wait_for_unifi_fixture_report(server_name, device_id, previous_received_at,
                     device.get("protocol_mode") != "device_v2"
                     or device.get("stale") is not False
                     or not isinstance(build, dict)
-                    or build.get("revision") != arguments.source_sha
+                    or build.get("revision") != arguments.client_source_sha
                     or not isinstance(unifi, dict)
                 ):
                     raise SmokeFailure("Server output did not retain the fixture Device v2 report")
@@ -1009,7 +1061,28 @@ def _preflight_client_runtime(image, secret_volume_name, client_env):
 
 def run_smoke(arguments):
     server_image = _check_image(arguments.server_image, "server", arguments)
+    if arguments.client_baseline_3_0 and arguments.client_baseline_3_0_1:
+        raise SmokeFailure("only one fixed server-only Client baseline may be selected")
+    if arguments.client_baseline_3_0:
+        if (arguments.client_image != BASELINE_3_0_CLIENT
+                or arguments.client_version != "3.0"
+                or arguments.client_source_sha != BASELINE_3_0_CLIENT_REVISION
+                or arguments.catalog_revision != BASELINE_3_0_CATALOG_REVISION
+                or arguments.catalog_sha256 != BASELINE_3_0_CATALOG_SHA256):
+            raise SmokeFailure("server-only compatibility smoke must use the pinned production 3.0 Client and Catalog")
+    if arguments.client_baseline_3_0_1:
+        if (arguments.client_image != CLIENT_3_0_1["image"]
+                or arguments.client_version != CLIENT_3_0_1["version"]
+                or arguments.client_source_sha != CLIENT_3_0_1["revision"]
+                or arguments.catalog_revision != CLIENT_3_0_1["catalog_revision"]
+                or arguments.catalog_schema_version != CLIENT_3_0_1["catalog_schema_version"]
+                or arguments.catalog_sha256 != CLIENT_3_0_1["catalog_sha256"]):
+            raise SmokeFailure("3.1 compatibility smoke must use the trusted production 3.0.1 Client and Catalog")
     client_image = _check_image(arguments.client_image, "client", arguments)
+    if arguments.client_baseline_3_0_1:
+        _verify_fixed_3_0_1_local_config_identity(arguments.client_image, client_image)
+        _verify_fixed_3_0_1_registry_identity(arguments.client_image)
+        print("CLIENT_IMAGE_LOCAL_CONFIG_ID=" + client_image["Id"])
     rc3_client_image = _check_rc3_client_image(arguments.rc3_client_image)
     if server_image.get("Id") == client_image.get("Id"):
         raise SmokeFailure("Server and Client images unexpectedly share one image identity")
@@ -1120,8 +1193,8 @@ def run_smoke(arguments):
                 "HARDWARESTATUS_COLLECTION_INTERVAL_SECONDS": "10",
                 "HARDWARESTATUS_CONNECT_TIMEOUT_SECONDS": "5",
                 "HARDWARESTATUS_READ_TIMEOUT_SECONDS": "10",
-                "HARDWARESTATUS_CLIENT_VERSION": arguments.version,
-                "HARDWARESTATUS_CLIENT_REVISION": arguments.source_sha,
+                "HARDWARESTATUS_CLIENT_VERSION": arguments.client_version,
+                "HARDWARESTATUS_CLIENT_REVISION": arguments.client_source_sha,
                 "HARDWARESTATUS_CLIENT_PROTOCOL": "device_v2",
                 "HERMES_EXPORT_ENABLED": "false",
             }
@@ -1232,6 +1305,11 @@ def parse_args(argv):
     parser.add_argument("--rc3-client-image", required=True)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--client-version")
+    parser.add_argument("--client-source-sha")
+    baseline_group = parser.add_mutually_exclusive_group()
+    baseline_group.add_argument("--client-baseline-3-0", action="store_true")
+    baseline_group.add_argument("--client-baseline-3-0-1", action="store_true")
     parser.add_argument("--catalog-revision", required=True)
     parser.add_argument("--catalog-schema-version", required=True, type=int)
     parser.add_argument("--catalog-sha256", required=True)
@@ -1243,6 +1321,10 @@ def parse_args(argv):
         parser.error("--catalog-revision must be a full lowercase Git SHA")
     if not re.fullmatch(r"[0-9a-f]{64}", arguments.catalog_sha256):
         parser.error("--catalog-sha256 must be a full lowercase SHA-256")
+    arguments.client_version = arguments.client_version or arguments.version
+    arguments.client_source_sha = arguments.client_source_sha or arguments.source_sha
+    if not re.fullmatch(r"[0-9a-f]{40}", arguments.client_source_sha):
+        parser.error("--client-source-sha must be a full lowercase Git SHA")
     return arguments
 
 
