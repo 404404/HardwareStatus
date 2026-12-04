@@ -16,6 +16,18 @@
 These changes remain subject to PR review, full CI, protected candidate
 publication, and field qualification. They do not announce a 3.0 release.
 
+### Proposed for 3.0.1 security maintenance (not released)
+
+- Rebuild the paired Server and Client from the reviewed 3.0 baseline with the
+  BusyBox security package floor already pinned by the Dockerfiles:
+  `busybox`, `busybox-binsh`, and `ssl_client` at `1.37.0-r32` or newer.
+- Require runtime package-database verification, SPDX SBOMs, HIGH/CRITICAL
+  vulnerability scans, and the existing Device v2 and compatibility gates for
+  both images before any candidate is eligible for field qualification.
+
+This is a proposed maintenance candidate only. It is not a published 3.0.1
+release, does not move stable/latest, and does not authorize deployment.
+
 ### Changed
 
 - Rename the public GitHub repository, source URLs, OCI title metadata, and
