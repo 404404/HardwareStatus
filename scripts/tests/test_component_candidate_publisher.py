@@ -121,16 +121,31 @@ class ComponentCandidateReleaseContractTests(unittest.TestCase):
         self.assertEqual(CLIENT_3_0_1["catalog_schema_version"], 2)
         self.assertEqual(CLIENT_3_0_1["catalog_sha256"], "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6")
 
+    def test_required_pr_images_job_runs_real_fixed_3_0_1_store_identity_gate(self):
+        workflow = parse_workflow(ROOT / ".github/workflows/ci.yml")
+        steps = workflow["jobs"]["images"]["steps"]
+        names = {step.get("name"): step for step in steps}
+        pull = names["Pull the fixed 3.0.1 Client for Docker image-store identity qualification"]
+        verify = names["Verify fixed Client index, platform manifest, and config in the active image store"]
+        self.assertIn(CLIENT_3_0_1["image"], pull.get("env", {}).get("CLIENT_3_0_1_IMAGE", ""))
+        self.assertEqual(verify["run"], "python3 scripts/verify_fixed_3_0_1_client_identity.py")
+        self.assertLess(steps.index(pull), steps.index(verify))
+
     def test_3_1_manifest_to_config_chain_is_verified_and_fails_closed(self):
         payload = [{
             "Descriptor": {
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
                 "digest": CLIENT_3_0_1["amd64_manifest_digest"],
                 "platform": {"architecture": "amd64", "os": "linux"},
             },
-            "OCIManifest": {"config": {"digest": CLIENT_3_0_1["config_id"]}},
+            "OCIManifest": {"config": {
+                "mediaType": "application/vnd.oci.image.config.v1+json",
+                "digest": CLIENT_3_0_1["config_id"],
+            }},
         }]
         with patch.object(client_image_smoke, "_run", return_value=SimpleNamespace(stdout=json.dumps(payload))) as run:
-            client_image_smoke._verify_fixed_3_0_1_registry_identity(CLIENT_3_0_1["image"])
+            identity = client_image_smoke._verify_fixed_3_0_1_registry_identity(CLIENT_3_0_1["image"])
+            self.assertEqual(identity["config_id"], CLIENT_3_0_1["config_id"])
             self.assertEqual(run.call_args.args[0][:4], ["docker", "manifest", "inspect", "--verbose"])
         payload[0]["OCIManifest"]["config"]["digest"] = "sha256:" + "0" * 64
         with patch.object(client_image_smoke, "_run", return_value=SimpleNamespace(stdout=json.dumps(payload))):
@@ -141,25 +156,135 @@ class ComponentCandidateReleaseContractTests(unittest.TestCase):
                 client_image_smoke._verify_fixed_3_0_1_registry_identity(CLIENT_3_0_1["image"].replace("b56ed25", "0000000"))
             run.assert_not_called()
 
-    def test_3_1_local_client_config_id_must_match_registry_chain(self):
-        client_image_smoke._verify_fixed_3_0_1_local_config_identity(
-            CLIENT_3_0_1["image"], {"Id": CLIENT_3_0_1["config_id"]},
-        )
-        for inspected in (
-            {"Id": "sha256:" + "0" * 64},
-            {},
-            None,
-        ):
-            with self.subTest(inspected=inspected), self.assertRaisesRegex(
-                    client_image_smoke.SmokeFailure, "locally pulled 3.0.1 Client config ID"):
-                client_image_smoke._verify_fixed_3_0_1_local_config_identity(
-                    CLIENT_3_0_1["image"], inspected,
+    def _local_identity_fixture(self, store_type):
+        expected = CLIENT_3_0_1
+        if store_type == "classic":
+            image_id = expected["config_id"]
+            descriptor = None
+            default_descriptor = None
+        else:
+            image_id = expected["amd64_manifest_digest"]
+            descriptor = {
+                "digest": expected["amd64_manifest_digest"],
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "platform": {"os": "linux", "architecture": "amd64"},
+            }
+            default_descriptor = {
+                "digest": expected["index_digest"],
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+            }
+        common = {
+            "Id": image_id,
+            "RepoDigests": [expected["image"]],
+            "Os": "linux",
+            "Architecture": "amd64",
+        }
+        default_inspected = dict(common)
+        platform_inspected = dict(common)
+        if default_descriptor is not None:
+            default_inspected["Descriptor"] = default_descriptor
+            default_inspected["Id"] = expected["index_digest"]
+        if descriptor is not None:
+            platform_inspected["Descriptor"] = descriptor
+        store = {"store_type": store_type}
+        registry = {
+            "index_digest": expected["index_digest"],
+            "amd64_manifest_digest": expected["amd64_manifest_digest"],
+            "config_id": expected["config_id"],
+            "platform": "linux/amd64",
+        }
+        return default_inspected, platform_inspected, store, registry
+
+    def test_3_1_local_identity_supports_classic_and_containerd_image_stores(self):
+        for store_type in ("classic", "containerd"):
+            with self.subTest(store_type=store_type):
+                default_inspected, platform_inspected, store, registry = self._local_identity_fixture(store_type)
+                client_image_smoke._validate_fixed_3_0_1_local_identity(
+                    CLIENT_3_0_1["image"], default_inspected, platform_inspected,
+                    store, registry, CLIENT_3_0_1["config_id"],
+                )
+
+    def test_3_1_local_identity_rejects_wrong_index_manifest_config_platform_and_missing_metadata(self):
+        base_default, base, store, registry = self._local_identity_fixture("containerd")
+        cases = []
+
+        wrong_repo_digest = dict(base, RepoDigests=["ghcr.io/404404/hardwarestatus-client@sha256:" + "0" * 64])
+        cases.append(("wrong index", wrong_repo_digest, base, store, registry, CLIENT_3_0_1["config_id"], "Registry index"))
+
+        wrong_manifest = json.loads(json.dumps(base))
+        wrong_manifest["Descriptor"]["digest"] = "sha256:" + "0" * 64
+        cases.append(("wrong manifest", base_default, wrong_manifest, store, registry, CLIENT_3_0_1["config_id"], "platform descriptor"))
+
+        wrong_platform = json.loads(json.dumps(base))
+        wrong_platform["Descriptor"]["platform"]["architecture"] = "arm64"
+        cases.append(("wrong platform", base_default, wrong_platform, store, registry, CLIENT_3_0_1["config_id"], "platform descriptor"))
+
+        cases.append(("wrong config", base_default, base, store, registry, "sha256:" + "0" * 64, "config blob"))
+        no_repo_digests = {key: value for key, value in base.items() if key != "RepoDigests"}
+        cases.append(("missing RepoDigests", base_default, no_repo_digests, store, registry, CLIENT_3_0_1["config_id"], "Registry index"))
+        no_descriptor = {key: value for key, value in base.items() if key != "Descriptor"}
+        cases.append(("missing descriptor", base_default, no_descriptor, store, registry, CLIENT_3_0_1["config_id"], "descriptor metadata"))
+        cases.append(("missing platform", base_default, dict(base, Os=None), store, registry, CLIENT_3_0_1["config_id"], "platform is not linux/amd64"))
+        cases.append(("wrong Registry config", base_default, base, store, dict(registry, config_id="sha256:" + "0" * 64), CLIENT_3_0_1["config_id"], "Registry identity"))
+
+        for name, default_inspected, platform_inspected, active_store, chain, local_config, message in cases:
+            with self.subTest(case=name), self.assertRaisesRegex(client_image_smoke.SmokeFailure, message):
+                client_image_smoke._validate_fixed_3_0_1_local_identity(
+                    CLIENT_3_0_1["image"], default_inspected, platform_inspected,
+                    active_store, chain, local_config,
                 )
         with self.assertRaisesRegex(client_image_smoke.SmokeFailure, "trusted immutable Client index"):
-            client_image_smoke._verify_fixed_3_0_1_local_config_identity(
+            default_inspected, platform_inspected, store, registry = self._local_identity_fixture("containerd")
+            client_image_smoke._validate_fixed_3_0_1_local_identity(
                 CLIENT_3_0_1["image"].replace("b56ed25", "0000000"),
-                {"Id": CLIENT_3_0_1["config_id"]},
+                default_inspected, platform_inspected, store, registry, CLIENT_3_0_1["config_id"],
             )
+
+    def test_3_1_local_identity_rejects_untrusted_docker_id_and_unknown_store(self):
+        default_inspected, platform_inspected, store, registry = self._local_identity_fixture("containerd")
+        platform_inspected["Id"] = "sha256:" + "0" * 64
+        with self.assertRaisesRegex(client_image_smoke.SmokeFailure, "outside the trusted identity chain"):
+            client_image_smoke._validate_fixed_3_0_1_local_identity(
+                CLIENT_3_0_1["image"], default_inspected, platform_inspected,
+                store, registry, CLIENT_3_0_1["config_id"],
+            )
+        default_inspected, platform_inspected, _, registry = self._local_identity_fixture("containerd")
+        with self.assertRaisesRegex(client_image_smoke.SmokeFailure, "unknown or unsupported"):
+            client_image_smoke._validate_fixed_3_0_1_local_identity(
+                CLIENT_3_0_1["image"], default_inspected, platform_inspected,
+                {"store_type": "unknown"}, registry, CLIENT_3_0_1["config_id"],
+            )
+
+    def test_3_1_containerd_image_ids_must_match_their_descriptors(self):
+        default_inspected, platform_inspected, store, registry = self._local_identity_fixture("containerd")
+        default_inspected["Id"] = CLIENT_3_0_1["config_id"]
+        with self.assertRaisesRegex(client_image_smoke.SmokeFailure, "default image ID conflicts"):
+            client_image_smoke._validate_fixed_3_0_1_local_identity(
+                CLIENT_3_0_1["image"], default_inspected, platform_inspected,
+                store, registry, CLIENT_3_0_1["config_id"],
+            )
+        default_inspected, platform_inspected, store, registry = self._local_identity_fixture("containerd")
+        platform_inspected["Id"] = CLIENT_3_0_1["index_digest"]
+        with self.assertRaisesRegex(client_image_smoke.SmokeFailure, "platform descriptor"):
+            client_image_smoke._validate_fixed_3_0_1_local_identity(
+                CLIENT_3_0_1["image"], default_inspected, platform_inspected,
+                store, registry, CLIENT_3_0_1["config_id"],
+            )
+
+    def test_3_1_registry_identity_accepts_docker_schema2_manifest_media_types(self):
+        payload = [{
+            "Descriptor": {
+                "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+                "digest": CLIENT_3_0_1["amd64_manifest_digest"],
+                "platform": {"architecture": "amd64", "os": "linux"},
+            },
+            "SchemaV2Manifest": {"config": {
+                "mediaType": "application/vnd.docker.container.image.v1+json",
+                "digest": CLIENT_3_0_1["config_id"],
+            }},
+        }]
+        with patch.object(client_image_smoke, "_run", return_value=SimpleNamespace(stdout=json.dumps(payload))):
+            client_image_smoke._verify_fixed_3_0_1_registry_identity(CLIENT_3_0_1["image"])
 
     def test_3_1_publisher_pulls_fixed_3_0_1_client_before_and_after_publish(self):
         workflow = parse_workflow(WORKFLOW_PATH)

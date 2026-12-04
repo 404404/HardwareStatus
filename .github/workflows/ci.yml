@@ -214,6 +214,12 @@ jobs:
         env:
           RC3_CLIENT_IMAGE: ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd
         run: docker pull "$RC3_CLIENT_IMAGE"
+      - name: Pull the fixed 3.0.1 Client for Docker image-store identity qualification
+        env:
+          CLIENT_3_0_1_IMAGE: ghcr.io/404404/hardwarestatus-client@sha256:b56ed25cb1fff2ba99d872fad2f9788fcdf654b17dced24cb7cd985f175c390c
+        run: docker pull "$CLIENT_3_0_1_IMAGE"
+      - name: Verify fixed Client index, platform manifest, and config in the active image store
+        run: python3 scripts/verify_fixed_3_0_1_client_identity.py
       # The image smoke uses Node to render Server-projected UniFi HTML.
       - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0 (node24)
         with:
