@@ -296,11 +296,15 @@ jobs:
       - name: Pull fixed prior Client compatibility images
         env:
           COMPONENTS: ${{ needs.source.outputs.components }}
+          RELEASE_LINE: ${{ needs.source.outputs.release_line }}
         run: |
           set -euo pipefail
           docker pull ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd
           if [[ "$COMPONENTS" == "server" ]]; then
             docker pull ghcr.io/404404/hardwarestatus-client@sha256:1790ec04ae000cad6093199538956989057ffc1dbd4632d90d4284e8ee6358e2
+          fi
+          if [[ "$RELEASE_LINE" == "3.1" ]]; then
+            docker pull ghcr.io/404404/hardwarestatus-client@sha256:b56ed25cb1fff2ba99d872fad2f9788fcdf654b17dced24cb7cd985f175c390c
           fi
       - name: Run trusted digest-independent candidate runtime and compatibility gates
         env:
@@ -341,6 +345,7 @@ jobs:
           name: hardwarestatus-component-validation-${{ needs.source.outputs.source_sha }}
           path: |
             ${{ runner.temp }}/hardwarestatus-client-runtime.json
+            ${{ runner.temp }}/hardwarestatus-client-runtime-3.0.1.json
             ${{ runner.temp }}/server.spdx.json
             ${{ runner.temp }}/client.spdx.json
             ${{ runner.temp }}/server-vulnerabilities.json
@@ -536,6 +541,7 @@ jobs:
       - name: Pull only exact immutable candidate digests
         env:
           COMPONENTS: ${{ needs.publish.outputs.components }}
+          RELEASE_LINE: ${{ needs.source.outputs.release_line }}
           SERVER_IMAGE: ghcr.io/404404/hardwarestatus-server@${{ needs.publish.outputs.server_digest }}
           CLIENT_IMAGE: ghcr.io/404404/hardwarestatus-client@${{ needs.publish.outputs.client_digest }}
         run: |
@@ -544,6 +550,9 @@ jobs:
           if [[ "$COMPONENTS" == "server,client" ]]; then docker pull "$CLIENT_IMAGE"; fi
           docker pull ghcr.io/404404/hardwarestatus-client@sha256:1790ec04ae000cad6093199538956989057ffc1dbd4632d90d4284e8ee6358e2
           docker pull ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd
+          if [[ "$RELEASE_LINE" == "3.1" ]]; then
+            docker pull ghcr.io/404404/hardwarestatus-client@sha256:b56ed25cb1fff2ba99d872fad2f9788fcdf654b17dced24cb7cd985f175c390c
+          fi
       - name: Run trusted shared qualification against published digests
         env:
           COMPONENTS: ${{ needs.publish.outputs.components }}
@@ -581,6 +590,7 @@ jobs:
           name: hardwarestatus-component-published-validation-${{ needs.source.outputs.source_sha }}
           path: |
             ${{ runner.temp }}/hardwarestatus-client-runtime.json
+            ${{ runner.temp }}/hardwarestatus-client-runtime-3.0.1.json
             ${{ runner.temp }}/server.spdx.json
             ${{ runner.temp }}/client.spdx.json
             ${{ runner.temp }}/server-vulnerabilities.json

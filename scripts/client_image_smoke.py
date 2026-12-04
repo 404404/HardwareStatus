@@ -16,6 +16,8 @@ import sys
 import tempfile
 import time
 
+from client_compatibility_contract import CLIENT_3_0_1
+
 
 class SmokeFailure(RuntimeError):
     pass
@@ -127,6 +129,45 @@ def _check_rc3_client_image(image):
     if ((item.get("Config") or {}).get("Entrypoint") or []) != ["/app/entrypoint.sh"]:
         raise SmokeFailure("RC3 Client image entrypoint does not match the deployed runtime")
     return item
+
+
+def _verify_fixed_3_0_1_registry_identity(image):
+    """Verify the pinned index -> amd64 manifest -> config digest chain."""
+    expected = CLIENT_3_0_1
+    if image != expected["image"]:
+        raise SmokeFailure("3.0.1 compatibility smoke must use the trusted immutable Client index")
+    result = _run(
+        ["docker", "manifest", "inspect", "--verbose", image],
+        timeout=60,
+        operation="verify fixed 3.0.1 Client OCI manifest/config identity",
+    )
+    try:
+        descriptors = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise SmokeFailure("3.0.1 Client manifest response was invalid JSON") from exc
+    if not isinstance(descriptors, list):
+        raise SmokeFailure("3.0.1 Client manifest response was not a descriptor list")
+    amd64 = [
+        entry for entry in descriptors
+        if isinstance(entry, dict)
+        and (entry.get("Descriptor") or {}).get("platform") == {"architecture": "amd64", "os": "linux"}
+    ]
+    if len(amd64) != 1:
+        raise SmokeFailure("3.0.1 Client index must contain exactly one linux/amd64 image descriptor")
+    entry = amd64[0]
+    config = (entry.get("OCIManifest") or {}).get("config") or {}
+    if ((entry.get("Descriptor") or {}).get("digest") != expected["amd64_manifest_digest"]
+            or config.get("digest") != expected["config_id"]):
+        raise SmokeFailure("3.0.1 Client platform manifest/config identity differs from the trusted contract")
+
+
+def _verify_fixed_3_0_1_local_config_identity(image, inspected_image):
+    """Bind the locally pulled platform image to the trusted config digest."""
+    expected = CLIENT_3_0_1
+    if image != expected["image"]:
+        raise SmokeFailure("3.0.1 local identity check requires the trusted immutable Client index")
+    if not isinstance(inspected_image, dict) or inspected_image.get("Id") != expected["config_id"]:
+        raise SmokeFailure("locally pulled 3.0.1 Client config ID differs from the trusted contract")
 
 
 def _network_addresses(network):
@@ -1020,6 +1061,8 @@ def _preflight_client_runtime(image, secret_volume_name, client_env):
 
 def run_smoke(arguments):
     server_image = _check_image(arguments.server_image, "server", arguments)
+    if arguments.client_baseline_3_0 and arguments.client_baseline_3_0_1:
+        raise SmokeFailure("only one fixed server-only Client baseline may be selected")
     if arguments.client_baseline_3_0:
         if (arguments.client_image != BASELINE_3_0_CLIENT
                 or arguments.client_version != "3.0"
@@ -1027,7 +1070,19 @@ def run_smoke(arguments):
                 or arguments.catalog_revision != BASELINE_3_0_CATALOG_REVISION
                 or arguments.catalog_sha256 != BASELINE_3_0_CATALOG_SHA256):
             raise SmokeFailure("server-only compatibility smoke must use the pinned production 3.0 Client and Catalog")
+    if arguments.client_baseline_3_0_1:
+        if (arguments.client_image != CLIENT_3_0_1["image"]
+                or arguments.client_version != CLIENT_3_0_1["version"]
+                or arguments.client_source_sha != CLIENT_3_0_1["revision"]
+                or arguments.catalog_revision != CLIENT_3_0_1["catalog_revision"]
+                or arguments.catalog_schema_version != CLIENT_3_0_1["catalog_schema_version"]
+                or arguments.catalog_sha256 != CLIENT_3_0_1["catalog_sha256"]):
+            raise SmokeFailure("3.1 compatibility smoke must use the trusted production 3.0.1 Client and Catalog")
     client_image = _check_image(arguments.client_image, "client", arguments)
+    if arguments.client_baseline_3_0_1:
+        _verify_fixed_3_0_1_local_config_identity(arguments.client_image, client_image)
+        _verify_fixed_3_0_1_registry_identity(arguments.client_image)
+        print("CLIENT_IMAGE_LOCAL_CONFIG_ID=" + client_image["Id"])
     rc3_client_image = _check_rc3_client_image(arguments.rc3_client_image)
     if server_image.get("Id") == client_image.get("Id"):
         raise SmokeFailure("Server and Client images unexpectedly share one image identity")
@@ -1252,7 +1307,9 @@ def parse_args(argv):
     parser.add_argument("--version", required=True)
     parser.add_argument("--client-version")
     parser.add_argument("--client-source-sha")
-    parser.add_argument("--client-baseline-3-0", action="store_true")
+    baseline_group = parser.add_mutually_exclusive_group()
+    baseline_group.add_argument("--client-baseline-3-0", action="store_true")
+    baseline_group.add_argument("--client-baseline-3-0-1", action="store_true")
     parser.add_argument("--catalog-revision", required=True)
     parser.add_argument("--catalog-schema-version", required=True, type=int)
     parser.add_argument("--catalog-sha256", required=True)

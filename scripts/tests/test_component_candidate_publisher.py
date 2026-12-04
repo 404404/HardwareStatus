@@ -1,14 +1,19 @@
 import importlib.util
+import json
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts/tests"))
 from candidate_tag_contract import RELEASE_COMPONENTS, build_candidate_tag
+from client_compatibility_contract import CLIENT_3_0_1
+import client_image_smoke
 from component_release_source import (
     PRE_TOKENS_3_0_BASE,
     ReleaseSourceError,
@@ -103,6 +108,96 @@ class ComponentCandidateReleaseContractTests(unittest.TestCase):
         self.assertIn("BASELINE_3_0_CLIENT", smoke)
         self.assertIn("client-baseline-3-0", smoke)
         self.assertIn("validate_component_scope(args.version, args.components)", validator)
+
+    def test_3_1_client_compatibility_contract_is_exact_and_trusted(self):
+        self.assertEqual(CLIENT_3_0_1["image"],
+                         "ghcr.io/404404/hardwarestatus-client@sha256:b56ed25cb1fff2ba99d872fad2f9788fcdf654b17dced24cb7cd985f175c390c")
+        self.assertEqual(CLIENT_3_0_1["index_digest"], "sha256:b56ed25cb1fff2ba99d872fad2f9788fcdf654b17dced24cb7cd985f175c390c")
+        self.assertEqual(CLIENT_3_0_1["amd64_manifest_digest"], "sha256:c4befdb1dbf21c7976a79ffa8a092614650b01030fd058bdb531975622609e8f")
+        self.assertEqual(CLIENT_3_0_1["config_id"], "sha256:dd7f91327bb53dce730468002584b8eb3c748e0bc69c714db57b80577605b881")
+        self.assertEqual(CLIENT_3_0_1["version"], "3.0.1")
+        self.assertEqual(CLIENT_3_0_1["revision"], "f1c968be3eda7fb932197acf1e7b86d9f01bfbf9")
+        self.assertEqual(CLIENT_3_0_1["catalog_revision"], "1387116c9daa723ef29c7dee6164ee27b696e147")
+        self.assertEqual(CLIENT_3_0_1["catalog_schema_version"], 2)
+        self.assertEqual(CLIENT_3_0_1["catalog_sha256"], "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6")
+
+    def test_3_1_manifest_to_config_chain_is_verified_and_fails_closed(self):
+        payload = [{
+            "Descriptor": {
+                "digest": CLIENT_3_0_1["amd64_manifest_digest"],
+                "platform": {"architecture": "amd64", "os": "linux"},
+            },
+            "OCIManifest": {"config": {"digest": CLIENT_3_0_1["config_id"]}},
+        }]
+        with patch.object(client_image_smoke, "_run", return_value=SimpleNamespace(stdout=json.dumps(payload))) as run:
+            client_image_smoke._verify_fixed_3_0_1_registry_identity(CLIENT_3_0_1["image"])
+            self.assertEqual(run.call_args.args[0][:4], ["docker", "manifest", "inspect", "--verbose"])
+        payload[0]["OCIManifest"]["config"]["digest"] = "sha256:" + "0" * 64
+        with patch.object(client_image_smoke, "_run", return_value=SimpleNamespace(stdout=json.dumps(payload))):
+            with self.assertRaisesRegex(client_image_smoke.SmokeFailure, "manifest/config identity"):
+                client_image_smoke._verify_fixed_3_0_1_registry_identity(CLIENT_3_0_1["image"])
+        with patch.object(client_image_smoke, "_run") as run:
+            with self.assertRaisesRegex(client_image_smoke.SmokeFailure, "trusted immutable Client index"):
+                client_image_smoke._verify_fixed_3_0_1_registry_identity(CLIENT_3_0_1["image"].replace("b56ed25", "0000000"))
+            run.assert_not_called()
+
+    def test_3_1_local_client_config_id_must_match_registry_chain(self):
+        client_image_smoke._verify_fixed_3_0_1_local_config_identity(
+            CLIENT_3_0_1["image"], {"Id": CLIENT_3_0_1["config_id"]},
+        )
+        for inspected in (
+            {"Id": "sha256:" + "0" * 64},
+            {},
+            None,
+        ):
+            with self.subTest(inspected=inspected), self.assertRaisesRegex(
+                    client_image_smoke.SmokeFailure, "locally pulled 3.0.1 Client config ID"):
+                client_image_smoke._verify_fixed_3_0_1_local_config_identity(
+                    CLIENT_3_0_1["image"], inspected,
+                )
+        with self.assertRaisesRegex(client_image_smoke.SmokeFailure, "trusted immutable Client index"):
+            client_image_smoke._verify_fixed_3_0_1_local_config_identity(
+                CLIENT_3_0_1["image"].replace("b56ed25", "0000000"),
+                {"Id": CLIENT_3_0_1["config_id"]},
+            )
+
+    def test_3_1_publisher_pulls_fixed_3_0_1_client_before_and_after_publish(self):
+        workflow = parse_workflow(WORKFLOW_PATH)
+        digest = CLIENT_3_0_1["index_digest"]
+        validate_steps = workflow["jobs"]["validate"]["steps"]
+        post_steps = workflow["jobs"]["published-image-validation"]["steps"]
+        validate_pull = next(step for step in validate_steps if step.get("name") == "Pull fixed prior Client compatibility images")
+        published_pull = next(step for step in post_steps if step.get("name") == "Pull only exact immutable candidate digests")
+        self.assertIn(digest, validate_pull["run"])
+        self.assertIn("RELEASE_LINE", validate_pull.get("env", {}))
+        self.assertIn(digest, published_pull["run"])
+        self.assertIn("RELEASE_LINE", published_pull.get("env", {}))
+        self.assertNotIn("client_image", workflow["on"]["workflow_dispatch"]["inputs"])
+
+    def test_3_1_smoke_command_is_fixed_client_and_retains_server_catalog(self):
+        from validate_candidate_images import build_3_1_client_compatibility_smoke
+        from argparse import Namespace
+
+        args = Namespace(
+            version="3.1", components="server", server_image="server@sha256:" + "1" * 64,
+            revision="a" * 40, catalog_revision=CLIENT_3_0_1["catalog_revision"],
+            catalog_schema_version=2, catalog_sha256=CLIENT_3_0_1["catalog_sha256"],
+        )
+        command = build_3_1_client_compatibility_smoke(pathlib.Path("scripts"), args, pathlib.Path("out"))
+        self.assertIn(CLIENT_3_0_1["image"], command)
+        self.assertIn("--client-baseline-3-0-1", command)
+        self.assertIn(CLIENT_3_0_1["revision"], command)
+        self.assertIn("hardwarestatus-client-runtime-3.0.1.json", command[-1])
+        self.assertNotIn("--client-image", command[command.index("--client-image") + 1:])
+
+    def test_3_1_validate_runs_existing_3_0_and_rc3_smoke_before_fixed_3_0_1_smoke(self):
+        validator = (ROOT / "scripts/validate_candidate_images.py").read_text(encoding="utf-8")
+        base_smoke = validator.index('_run("authenticated-device-v2-and-rc3-smoke", smoke)')
+        fixed_smoke = validator.index('"authenticated-device-v2-3.0.1-client-compatibility-smoke"')
+        self.assertLess(base_smoke, fixed_smoke)
+        self.assertIn('if args.components == "server" and args.version == "3.1":', validator)
+        self.assertIn('"--client-baseline-3-0"', validator)
+        self.assertIn('"--client-baseline-3-0-1"', validator)
 
     def test_historical_3_0_publisher_remains_unchanged(self):
         self.assertTrue(LEGACY_WORKFLOW_PATH.is_file())

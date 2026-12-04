@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from candidate_tag_contract import CandidateTagError, RELEASE_COMPONENTS, validate_candidate_tag
+from client_compatibility_contract import CLIENT_3_0_1
 
 
 SOURCE_URL = "https://github.com/404404/HardwareStatus"
@@ -335,6 +336,27 @@ def _run(name: str, command: list[str]) -> None:
     subprocess.run(command, check=True)
 
 
+def build_3_1_client_compatibility_smoke(scripts: Path, args: argparse.Namespace, output_dir: Path) -> list[str]:
+    """Build the fixed 3.0.1 Client-to-3.1 Server authenticated smoke command."""
+    if args.version != "3.1" or args.components != "server":
+        raise QualificationError("3.0.1 Client compatibility is authorized only for the 3.1 Server-only line")
+    return [
+        sys.executable, str(scripts / "client_image_smoke.py"),
+        "--server-image", args.server_image,
+        "--client-image", CLIENT_3_0_1["image"],
+        "--rc3-client-image", RC3_CLIENT_IMAGE,
+        "--source-sha", args.revision,
+        "--version", args.version,
+        "--client-version", CLIENT_3_0_1["version"],
+        "--client-source-sha", CLIENT_3_0_1["revision"],
+        "--client-baseline-3-0-1",
+        "--catalog-revision", args.catalog_revision,
+        "--catalog-schema-version", str(args.catalog_schema_version),
+        "--catalog-sha256", args.catalog_sha256,
+        "--runtime-report", str(output_dir / "hardwarestatus-client-runtime-3.0.1.json"),
+    ]
+
+
 def main() -> int:
     args = parse_args()
     scripts = Path(__file__).resolve().parent
@@ -412,6 +434,12 @@ def main() -> int:
                 "--client-source-sha", BASELINE_3_0_CLIENT_REVISION,
             ])
         _run("authenticated-device-v2-and-rc3-smoke", smoke)
+
+        if args.components == "server" and args.version == "3.1":
+            _run(
+                "authenticated-device-v2-3.0.1-client-compatibility-smoke",
+                build_3_1_client_compatibility_smoke(scripts, args, output_dir),
+            )
 
         apk_reports = {}
         apk_failures = []
