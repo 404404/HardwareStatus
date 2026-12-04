@@ -41,3 +41,20 @@ Canonical host locations:
 Both locations mount read-only at `/run/secrets/hardwarestatus/client-config.json`.
 The examples retain `/run/secrets/hermesstatus/client-config.json` as a
 compatibility alias to the same host file.
+
+## Server-global Tokens.ci module
+
+Tokens configuration is a separate Server-only file and is not part of Client
+configuration or Device v2. Copy `tokens-config.example.json` beside the
+Server config as `tokens-config.json`; keep it root-owned and mount it
+read-only. It is disabled by default. Enabling a public username makes that
+account's public usage visible to every viewer who can read the existing
+Dashboard JSON endpoints. Do not enable it on a publicly reachable Dashboard
+unless that disclosure is intended. No API token, OAuth session, Tokens CLI
+credential, or local AI session data is used.
+
+The normalized snapshot is persisted at
+`/app/data/tokens-state-v1.json` in the existing writable Server data mount;
+the Server root filesystem remains read-only. See
+[`Tokens.ci global module`](../../docs/TOKENSCI_GLOBAL_MODULE.md) for
+configuration, status, privacy, and failure behavior.

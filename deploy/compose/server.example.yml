@@ -17,11 +17,14 @@ services:
       - "21443:80"
     volumes:
       - ${SERVER_CONFIG_HOST:-./server-config.json}:/etc/hardwarestatus/config.json:ro
+      - ${TOKENS_CONFIG_HOST:-./tokens-config.json}:/etc/hardwarestatus/tokens-config.json:ro
       - ${SERVER_STATE_HOST:-./server-state}:/app/data
     environment:
       HARDWARESTATUS_CONFIG_PATH: /etc/hardwarestatus/config.json
       HARDWARESTATUS_STATS_PATH: /app/data/stats.json
       HARDWARESTATUS_PERSISTENCE_PATH: /app/data/state-v2.json
+      HARDWARESTATUS_TOKENS_CONFIG_PATH: /etc/hardwarestatus/tokens-config.json
+      HARDWARESTATUS_TOKENS_STATE_PATH: /app/data/tokens-state-v1.json
       HARDWARESTATUS_ADMIN_TOKEN: "${HARDWARESTATUS_ADMIN_TOKEN-${ADMIN_TOKEN-}}"
       ADMIN_TOKEN: "${ADMIN_TOKEN-${HARDWARESTATUS_ADMIN_TOKEN-}}"
       HARDWARESTATUS_HTTP_ADDR: "${HARDWARESTATUS_HTTP_ADDR-${HTTP_ADDR-:80}}"

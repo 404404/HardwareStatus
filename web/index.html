@@ -6,7 +6,7 @@
     <meta name="description" content="HardwareStatus 多设备云监控面板" />
     <title>HardwareStatus</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-    <link rel="stylesheet" href="css/app.css?v=20260828-1" />
+    <link rel="stylesheet" href="css/app.css?v=20261202-1" />
 </head>
 <body>
     <header class="topbar">
@@ -26,6 +26,7 @@
             <button id="luckyTab" type="button" role="tab" aria-selected="false" aria-controls="luckyPage" tabindex="-1" data-page-target="lucky">Lucky</button>
             <button id="easytierTab" type="button" role="tab" aria-selected="false" aria-controls="easytierPage" tabindex="-1" data-page-target="easytier">EasyTier</button>
             <button id="diagnosticsTab" type="button" role="tab" aria-selected="false" aria-controls="diagnosticsPage" tabindex="-1" data-page-target="diagnostics">组件诊断</button>
+            <button id="tokensTab" type="button" role="tab" aria-selected="false" aria-controls="tokensPage" tabindex="-1" data-page-target="tokens" hidden>Tokens</button>
         </nav>
         <div class="actions">
             <span id="lastUpdate" class="last-update">上次刷新 -</span>
@@ -95,6 +96,16 @@
                 <section class="data-section" aria-labelledby="collectionDiagnosticsTitle">
                     <div class="section-head"><h2 id="collectionDiagnosticsTitle">组件采集诊断</h2><span class="section-meta">仅展示服务端收到的采集状态、错误代码和有界原因</span></div>
                     <div id="collectionDiagnostics" class="collection-diagnostics"></div>
+                </section>
+            </div>
+
+            <div id="tokensPage" class="page-panel tokens-page" role="tabpanel" aria-labelledby="tokensTab" data-page="tokens" hidden>
+                <section class="data-section" aria-labelledby="tokensTitle">
+                    <div class="section-head">
+                        <h2 id="tokensTitle">Tokens.ci 用量</h2>
+                        <span id="tokensStatus" class="section-meta" role="status" aria-live="polite">正在读取缓存</span>
+                    </div>
+                    <div id="tokensContent" class="tokens-content"></div>
                 </section>
             </div>
 
@@ -293,6 +304,6 @@
         <button id="aboutButton" type="button" class="footer-button" aria-haspopup="dialog">关于 / 构建信息</button>
     </footer>
 
-    <script src="js/app.js?v=20261202-1" defer></script>
+    <script src="js/app.js?v=20261204-1" defer></script>
 </body>
 </html>

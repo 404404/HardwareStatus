@@ -77,3 +77,9 @@ general Docker API or Docker CLI configuration field.
 
 See [Unified Client configuration](UNIFIED_CLIENT_CONFIG.md) and
 [Device configuration](DEVICE_CONFIGURATION.md) for examples and mount rules.
+
+The optional Server-global Tokens.ci module uses a separate
+`tokens-config.json`, defaults to disabled, and persists normalized state in
+the existing Server data mount. Enabling it exposes the selected public
+account's usage to Dashboard readers; see [Tokens.ci global module](TOKENSCI_GLOBAL_MODULE.md)
+before enabling it.

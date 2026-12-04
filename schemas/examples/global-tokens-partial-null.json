@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "account_key": "9727bf3de941a619cf4a22d99110d55f166f5d62f3847086503b5a0219f7ba3c",
+  "collector": {
+    "status": "partial",
+    "last_attempt_at": "2026-12-01T10:00:00Z",
+    "last_success_at": "2026-12-01T10:00:00Z",
+    "retry_not_before_at": null,
+    "upstream_updated_at": null,
+    "upstream_last_submission_at": null,
+    "upstream_is_stale": null,
+    "last_error": {"code": "partial_data", "occurred_at": "2026-12-01T10:00:00Z"},
+    "missing_fields": ["/stats/cacheWriteTokens"],
+    "retry_streak": 0,
+    "rate_limit_streak": 0
+  },
+  "last_good_snapshot": {
+    "source": "https://tokens.ci",
+    "collected_at": "2026-12-01T10:00:00Z",
+    "upstream_updated_at": null,
+    "upstream_last_submission_at": null,
+    "upstream_is_stale": null,
+    "account": {"username": "example-user", "visibility": "public", "rank": null},
+    "totals": {
+      "total_tokens": 42,
+      "input_tokens": 30,
+      "output_tokens": 12,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": null,
+      "reasoning_tokens": null,
+      "estimated_cost": 0.01
+    },
+    "upstream_ranges": {
+      "date_range": {"start": "2026-11-30", "end": "2026-12-01"},
+      "chart_range": {"start": "2025-12-01", "end": "2026-12-01"}
+    },
+    "history_window_days": 90,
+    "daily_records": [
+      {
+        "date": "2026-12-01",
+        "usage": {
+          "total_tokens": 42,
+          "input_tokens": 30,
+          "output_tokens": 12,
+          "cache_read_tokens": 0,
+          "cache_write_tokens": null,
+          "reasoning_tokens": null,
+          "estimated_cost": 0.01
+        },
+        "clients": [
+          {"client": "example-client", "tokens": 42, "estimated_cost": 0.01, "models": [{"model": "example-model", "tokens": 42, "estimated_cost": 0.01}]}
+        ]
+      }
+    ]
+  }
+}

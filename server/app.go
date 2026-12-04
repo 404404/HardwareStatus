@@ -25,6 +25,8 @@ type Options struct {
 	ConfigPath              string
 	StatsPath               string
 	PersistencePath         string
+	TokensConfigPath        string
+	TokensStatePath         string
 	RegistryPath            string
 	LegacyMappingPath       string
 	DeviceCredentialsDir    string
@@ -119,6 +121,7 @@ type App struct {
 	statsWake          chan struct{}
 	persistMu          sync.Mutex
 	logger             *log.Logger
+	tokens             *TokensCollector
 	persistenceFailure atomic.Bool
 	persistenceLastLog atomic.Int64
 	statsWriteStatus   atomic.Int32
@@ -159,6 +162,7 @@ func NewApp(opts Options) (*App, error) {
 		statsWake: make(chan struct{}, 1),
 		logger:    log.New(os.Stdout, "hardwarestatus-server ", log.LstdFlags|log.Lmicroseconds),
 	}
+	app.tokens = newTokensCollector(opts.TokensConfigPath, opts.TokensStatePath, app.logger)
 	if err := app.loadMultiDeviceRuntime(runtime); err != nil {
 		cancel()
 		return nil, err
@@ -192,11 +196,17 @@ func NewApp(opts Options) (*App, error) {
 func (a *App) StartBackground() {
 	go a.statsLoop()
 	go a.sslLoop()
+	if a.tokens != nil {
+		a.tokens.Start(a.ctx)
+	}
 	a.wakeStatsWriter()
 }
 
 func (a *App) Close() {
 	a.cancel()
+	if a.tokens != nil {
+		a.tokens.Stop()
+	}
 	a.disconnectAll("Server shutting down...")
 	a.PersistStats()
 }
@@ -264,6 +274,9 @@ func (a *App) ReloadConfig() *APIError {
 		return &APIError{Status: 500, Message: "config could not be reloaded", Details: map[string]any{"error": err.Error()}}
 	}
 	a.applyValidatedConfig(doc, runtime, true)
+	if a.tokens != nil {
+		a.tokens.Reload(a.ctx)
+	}
 	return nil
 }
 

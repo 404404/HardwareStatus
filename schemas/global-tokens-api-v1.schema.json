@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/hardwarestatus/global-tokens-api-v1.schema.json",
+  "title": "HardwareStatus cached global Tokens API response",
+  "description": "Read-only cached projection. It never causes an upstream request. The last-good snapshot uses the same strict snapshot contract as persisted state.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["collector", "last_good_snapshot", "display_options"],
+  "properties": {
+    "collector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "last_attempt_at", "last_success_at", "retry_not_before_at", "upstream_updated_at", "upstream_last_submission_at", "upstream_is_stale", "last_error", "missing_fields", "retry_streak", "rate_limit_streak"],
+      "properties": {
+        "status": {"enum": ["initial", "available", "partial", "stale", "unavailable", "invalid_data"]},
+        "last_attempt_at": {"$ref": "global-tokens-v1.schema.json#/$defs/nullableDateTime"},
+        "last_success_at": {"$ref": "global-tokens-v1.schema.json#/$defs/nullableDateTime"},
+        "retry_not_before_at": {"$ref": "global-tokens-v1.schema.json#/$defs/nullableDateTime"},
+        "upstream_updated_at": {"$ref": "global-tokens-v1.schema.json#/$defs/nullableDateTime"},
+        "upstream_last_submission_at": {"$ref": "global-tokens-v1.schema.json#/$defs/nullableDateTime"},
+        "upstream_is_stale": {"type": ["boolean", "null"]},
+        "last_error": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["code", "occurred_at"],
+              "properties": {
+                "code": {"enum": ["access_denied", "profile_not_public", "user_not_found", "rate_limited", "upstream_unavailable", "tls_failure", "invalid_response", "response_too_large", "partial_data", "configuration_invalid", "snapshot_corrupt", "unsupported_schema"]},
+                "occurred_at": {"$ref": "global-tokens-v1.schema.json#/$defs/dateTime"}
+              }
+            }
+          ]
+        },
+        "missing_fields": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^/(updatedAt|submissionFreshness/(lastUpdated|isStale)|stats/(totalTokens|totalCost|inputTokens|outputTokens|cacheReadTokens|cacheWriteTokens|reasoningTokens)|user/rank|contributions/[0-9]+/(totals/(tokens|cost)|tokenBreakdown/(input|output|cacheRead|cacheWrite|reasoning)|clients|clients/[0-9]+/models/[0-9]+/(tokens|cost)))$"}},
+        "retry_streak": {"type": "integer", "minimum": 0, "maximum": 32},
+        "rate_limit_streak": {"type": "integer", "minimum": 0, "maximum": 32}
+      }
+    },
+    "last_good_snapshot": {
+      "oneOf": [
+        {"type": "null"},
+        {"$ref": "global-tokens-v1.schema.json#/$defs/snapshot"}
+      ]
+    },
+    "display_options": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["show_cost_estimates", "show_rank", "show_model_distribution", "show_client_distribution", "show_daily_trend"],
+      "properties": {
+        "show_cost_estimates": {"type": "boolean"},
+        "show_rank": {"type": "boolean"},
+        "show_model_distribution": {"type": "boolean"},
+        "show_client_distribution": {"type": "boolean"},
+        "show_daily_trend": {"type": "boolean"}
+      }
+    }
+  }
+}

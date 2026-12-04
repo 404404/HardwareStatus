@@ -594,7 +594,7 @@ async function run(){
     identity: {model: 'UniFi Dream Machine PRO SE'}
   }}});
   assert.match(modelFallbackCards, /title="设备名称未观测">设备名称未观测<\/div>[\s\S]*<div class="card-subvalue" title="UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261202-1/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261204-1/);
   assert.match(systemCards, /<h2>内存<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>CPU 使用率<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>内存使用率<\/h2>/);
@@ -1182,8 +1182,10 @@ async function run(){
   assert.doesNotMatch(hardwareMarkup, /hardwareMemoryPrimary|hardwareMemorySecondary|hardwareMemoryTertiary/);
   assert.match(hardwareMarkup, /id="hardwareFilesystemsBody"/);
   assert.match(hardwareMarkup, /卷 \/ 文件系统/);
-  assert.match(indexMarkup, /css\/app\.css\?v=20260828-1/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261202-1/);
+  assert.match(indexMarkup, /css\/app\.css\?v=20261202-1/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261204-1/);
+  assert.match(indexMarkup, /id="tokensTab"[^>]*data-page-target="tokens"[^>]*hidden/);
+  assert.match(indexMarkup, /id="tokensPage"[^>]*data-page="tokens"[^>]*hidden/);
   assert.match(hardwareMarkup, /id="hardwareDisksBody"/);
   assert.deepEqual(
     [...hardwareMarkup.matchAll(/<th>([^<]+)<\/th>/g)].map(match => match[1]),
@@ -1212,7 +1214,7 @@ async function run(){
   assert.match(appSource, /refresh\('initial'\)/);
   assert.match(appSource, /setActivePage\(tab\.dataset\.pageTarget\)/);
   assert.match(appSource, /parseDashboardHash\(window\.location\.hash\)/);
-  assert.match(appSource, /\['home', 'hardware', 'unifi', 'docker', 'lucky', 'easytier', 'diagnostics'\]/);
+  assert.match(appSource, /'diagnostics', 'tokens'/);
   const homeHardwareSource = appSource.slice(appSource.indexOf('function renderHardware'), appSource.indexOf('function filesystemBackingDisks'));
   assert.deepEqual(
     [...homeHardwareSource.matchAll(/<h2>([^<]+)<\/h2>/g)].map(match => match[1]),
@@ -1300,6 +1302,59 @@ async function run(){
   assert.doesNotMatch(deviceSwitchSource, /fetchStats|controller\.refresh|setInterval/);
   assert.match(appSource, /event\.key === 'Escape'/);
   assert.match(appSource, /event\.target === byId\('profileModal'\)/);
+
+  assert.equal(app.parseDashboardHash('#tokens?device=device-alpha').page, 'tokens');
+  assert.equal(app.canonicalDashboardHash('tokens', 'device-alpha'), '#tokens?device=device-alpha');
+  const tokenSnapshot = {
+    account: {username: 'public-user', rank: 0},
+    history_window_days: 90,
+    upstream_ranges: {chart_range: {start: '2026-01-01', end: '2026-12-02'}},
+    totals: {total_tokens: 0, estimated_cost: 0},
+    daily_records: [{
+      date: '2026-12-02',
+      usage: {total_tokens: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: null, cache_write_tokens: null, reasoning_tokens: 0, estimated_cost: 0},
+      clients: [{client: '<script>', tokens: 0, models: [{model: '<img>', tokens: 0, estimated_cost: 0}]}]
+    }]
+  };
+  const tokenRange = app.tokensRangeUsage(tokenSnapshot, 7);
+  assert.equal(tokenRange.start, '2026-11-26');
+  assert.equal(tokenRange.end, '2026-12-02');
+  assert.equal(tokenRange.observedDays, 1);
+  assert.equal(tokenRange.usage.total_tokens, 0);
+  assert.equal(tokenRange.complete, false);
+  assert.equal(app.tokensDistribution(tokenRange, 'model')[0].share, null);
+  assert.equal(app.tokensCompactCount(0), '0 Tokens');
+  assert.equal(app.tokensCompactCount(12345), '1.23 万 Tokens');
+  assert.equal(app.tokensCompactCount(123456789), '1.23 亿 Tokens');
+  assert.equal(app.tokensCompactCount(99999999), '1 亿 Tokens');
+  assert.equal(app.tokensCompactCount(999999999999), '1 万亿 Tokens');
+  assert.equal(app.tokensCompactCount(9007199254740992), '—');
+  const tokenMarkup = app.tokensGlobalMarkup({collector: {status: 'partial', last_success_at: '2026-12-02T00:00:00Z', last_error: {code: 'partial_data'}}, last_good_snapshot: tokenSnapshot});
+  assert.match(tokenMarkup, /0 Tokens/);
+  assert.match(tokenMarkup, /上游公开数据不含提交设备标识，当前按客户端汇总。/);
+  const compactTokenMarkup = app.tokensGlobalMarkup({collector: {status: 'available', last_success_at: '2026-12-02T00:00:00Z'}, last_good_snapshot: {
+    ...tokenSnapshot,
+    totals: {total_tokens: 123456789, estimated_cost: 0},
+    daily_records: [{date: '2026-12-02', usage: {total_tokens: 12345, estimated_cost: 0}, clients: []}]
+  }});
+  assert.match(compactTokenMarkup, /title="12,345 Tokens">1\.23 万 Tokens/);
+  assert.match(compactTokenMarkup, /title="123,456,789 Tokens">1\.23 亿 Tokens/);
+  assert.match(tokenMarkup, /部分数据/);
+  assert.doesNotMatch(tokenMarkup, /<script>|<img>/);
+  assert.match(tokenMarkup, /&lt;script&gt;/);
+  assert.doesNotMatch(tokenMarkup, /messages/);
+  const initialTokensMarkup = app.tokensGlobalMarkup({collector: {
+    status: 'unavailable',
+    last_attempt_at: '2026-12-02T00:00:00Z',
+    last_success_at: null,
+    retry_not_before_at: '2026-12-02T00:10:00Z',
+    upstream_updated_at: null,
+    upstream_last_submission_at: null,
+    last_error: {code: 'rate_limited'}
+  }, last_good_snapshot: null});
+  assert.match(initialTokensMarkup, /最近尝试/);
+  assert.match(initialTokensMarkup, /不早于此时间重试/);
+  assert.match(initialTokensMarkup, /rate_limited/);
 
   console.log('HardwareStatus dashboard tests passed');
 }

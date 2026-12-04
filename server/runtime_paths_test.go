@@ -113,9 +113,19 @@ func TestDefaultPersistencePathsUseWritableDataMount(t *testing.T) {
 		t.Fatal(err)
 	}
 	if resolved.StatsPath != "/app/data/stats.json" ||
-		resolved.PersistencePath != "/app/data/state-v2.json" {
-		t.Fatalf("default persistence escaped the writable data mount: stats=%q state=%q",
-			resolved.StatsPath, resolved.PersistencePath)
+		resolved.PersistencePath != "/app/data/state-v2.json" ||
+		resolved.TokensConfigPath != filepath.Join(root, "tokens-config.json") ||
+		resolved.TokensStatePath != "/app/data/tokens-state-v1.json" {
+		t.Fatalf("default persistence or Tokens paths are incorrect: stats=%q state=%q tokens_config=%q tokens_state=%q",
+			resolved.StatsPath, resolved.PersistencePath, resolved.TokensConfigPath, resolved.TokensStatePath)
+	}
+	for _, opts := range []Options{
+		{ConfigPath: filepath.Join(root, "config.json"), TokensConfigPath: "../outside.json"},
+		{ConfigPath: filepath.Join(root, "config.json"), TokensStatePath: "../outside.json"},
+	} {
+		if _, err := resolveOptionsPaths(opts); !errors.Is(err, errUnsafeRuntimePath) {
+			t.Fatalf("Tokens path parent traversal was accepted: opts=%#v err=%v", opts, err)
+		}
 	}
 }
 

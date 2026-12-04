@@ -42,3 +42,9 @@ mounts, and only explicitly approved SMART/data-volume mounts.
 Never overlap an old and new Client that share `device.id` and token. Keep the
 old image/container and the corresponding Server state backup as rollback
 material until the candidate is accepted.
+
+The Server example also mounts `tokens-config.json` read-only from
+`TOKENS_CONFIG_HOST` (default `./tokens-config.json`). Create this file from
+`deploy/config/tokens-config.example.json` before starting Compose; leave
+`enabled` false unless public usage disclosure to all Dashboard readers is
+intended. The collector cache remains under the existing Server state mount.

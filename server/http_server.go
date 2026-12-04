@@ -91,6 +91,8 @@ func (a *App) router() *gin.Engine {
 		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusOK, a.SnapshotStats())
 	})
+	router.GET("/json/global/modules.json", a.globalModulesHandler)
+	router.GET("/json/global/tokens.json", a.globalTokensHandler)
 	router.Any(deviceUpdatePath, a.deviceUpdateHandler)
 
 	api := router.Group("/api", a.authMiddleware())
@@ -136,6 +138,33 @@ func (a *App) router() *gin.Engine {
 
 	router.NoRoute(a.staticHandler)
 	return router
+}
+
+func (a *App) globalModulesHandler(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	modules := make([]gin.H, 0, 1)
+	if a.tokens != nil && a.tokens.Enabled() {
+		modules = append(modules, gin.H{"id": "tokens", "label": "Tokens.ci"})
+	}
+	c.JSON(http.StatusOK, gin.H{"modules": modules})
+}
+
+func (a *App) globalTokensHandler(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if a.tokens == nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	state, enabled := a.tokens.Snapshot(time.Now())
+	if !enabled {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"collector":          state.Collector,
+		"last_good_snapshot": state.LastGoodSnapshot,
+		"display_options":    a.tokens.Config().DisplayOptions,
+	})
 }
 
 func (a *App) securityHeaders() gin.HandlerFunc {
@@ -212,6 +241,9 @@ func apiSchema(enabled bool) map[string]any {
 		map[string]any{"method": "GET", "path": "/api/health", "auth": false},
 		map[string]any{"method": "GET", "path": "/api/schema", "auth": false},
 		map[string]any{"method": "GET", "path": "/api/openapi.json", "auth": false},
+		map[string]any{"method": "GET", "path": "/json/stats.json", "auth": false},
+		map[string]any{"method": "GET", "path": "/json/global/modules.json", "auth": false},
+		map[string]any{"method": "GET", "path": "/json/global/tokens.json", "auth": false, "enabled_only": true},
 		map[string]any{"method": "GET", "path": "/api/config", "auth": true},
 		map[string]any{"method": "PUT", "path": "/api/config", "auth": true, "body": "full config JSON"},
 	}
