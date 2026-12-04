@@ -127,6 +127,37 @@ class CandidateSourceValidationTests(unittest.TestCase):
         with self.assertRaises(MODULE.SourceValidationError):
             MODULE.select_latest_ci_run([good, newer_pending], 40, SHA)
 
+    def test_merged_pr_ci_with_empty_metadata_is_bound_to_verified_pr_head(self):
+        merged_pr_run = {
+            "id": 105,
+            "run_number": 14,
+            "run_attempt": 1,
+            "head_sha": SHA,
+            "event": "pull_request",
+            "pull_requests": [],
+            "status": "completed",
+            "conclusion": "success",
+        }
+        self.assertEqual(
+            MODULE.select_latest_ci_run([merged_pr_run], 40, SHA)["id"], 105
+        )
+
+    def test_missing_or_mismatched_pr_run_metadata_remains_fail_closed(self):
+        base_run = {
+            "id": 106,
+            "run_number": 15,
+            "run_attempt": 1,
+            "head_sha": SHA,
+            "event": "pull_request",
+            "status": "completed",
+            "conclusion": "success",
+        }
+        with self.assertRaises(MODULE.SourceValidationError):
+            MODULE.select_latest_ci_run([base_run], 40, SHA)
+        wrong_pr = {**base_run, "pull_requests": [{"number": 41}]}
+        with self.assertRaises(MODULE.SourceValidationError):
+            MODULE.select_latest_ci_run([wrong_pr], 40, SHA)
+
     def test_workflow_dispatch_cannot_substitute_for_pull_request_ci(self):
         run = {
             "id": 103,
