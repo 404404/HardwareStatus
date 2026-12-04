@@ -65,15 +65,24 @@ def select_trusted_pull_request(pulls: list[dict], source_sha: str) -> dict:
 def select_latest_ci_run(runs: list[dict], pull_number: int, source_sha: str) -> dict:
     matches = []
     for run in runs:
+        run_pull_requests = run.get("pull_requests")
         pull_numbers = {
             item.get("number")
-            for item in (run.get("pull_requests") or [])
+            for item in run_pull_requests
             if isinstance(item, dict)
-        }
+        } if isinstance(run_pull_requests, list) else set()
+        # GitHub may return an explicit empty pull_requests array for a run
+        # after its PR is merged. The caller has already resolved the unique,
+        # trusted PR from commits/{sha}/pulls; keep matching on exact SHA and
+        # pull_request event, while still rejecting non-empty metadata for a
+        # different PR and missing/malformed metadata.
+        pr_association_matches = pull_number in pull_numbers or (
+            isinstance(run_pull_requests, list) and not run_pull_requests
+        )
         if (
             run.get("head_sha") == source_sha
             and run.get("event") == "pull_request"
-            and pull_number in pull_numbers
+            and pr_association_matches
         ):
             matches.append(run)
     if not matches:
