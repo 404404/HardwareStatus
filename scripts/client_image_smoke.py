@@ -14,7 +14,9 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import tarfile
 import time
+from pathlib import PurePosixPath
 
 from client_compatibility_contract import CLIENT_3_0_1
 
@@ -80,8 +82,15 @@ def _inspect_image(image):
     return result[0]
 
 
-def _check_image(image, component, arguments):
-    item = _inspect_image(image)
+def _inspect_platform_image(image, platform):
+    result = _docker_json("image", "inspect", "--platform", platform, image)
+    if not isinstance(result, list) or len(result) != 1:
+        raise SmokeFailure("expected exactly one local image for the requested platform")
+    return result[0]
+
+
+def _check_image(image, component, arguments, inspected_image=None):
+    item = inspected_image if inspected_image is not None else _inspect_image(image)
     labels = (item.get("Config") or {}).get("Labels") or {}
     expected_labels = {
         "org.opencontainers.image.version": (
@@ -150,24 +159,221 @@ def _verify_fixed_3_0_1_registry_identity(image):
     amd64 = [
         entry for entry in descriptors
         if isinstance(entry, dict)
-        and (entry.get("Descriptor") or {}).get("platform") == {"architecture": "amd64", "os": "linux"}
+        and isinstance((entry.get("Descriptor") or {}).get("platform"), dict)
+        and (entry["Descriptor"]["platform"].get("architecture") == "amd64")
+        and (entry["Descriptor"]["platform"].get("os") == "linux")
     ]
     if len(amd64) != 1:
         raise SmokeFailure("3.0.1 Client index must contain exactly one linux/amd64 image descriptor")
     entry = amd64[0]
-    config = (entry.get("OCIManifest") or {}).get("config") or {}
-    if ((entry.get("Descriptor") or {}).get("digest") != expected["amd64_manifest_digest"]
+    descriptor = entry.get("Descriptor") or {}
+    platform = descriptor.get("platform") or {}
+    manifest_media_type = descriptor.get("mediaType")
+    if manifest_media_type not in {
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    }:
+        raise SmokeFailure("3.0.1 Client platform manifest media type is unsupported")
+    if platform.get("variant") not in (None, ""):
+        raise SmokeFailure("3.0.1 Client linux/amd64 descriptor has an unexpected variant")
+    manifest_fields = [
+        entry.get("OCIManifest"),
+        entry.get("SchemaV2Manifest"),
+    ]
+    manifest_fields = [value for value in manifest_fields if isinstance(value, dict)]
+    if len(manifest_fields) != 1:
+        raise SmokeFailure("3.0.1 Client platform manifest metadata is missing or ambiguous")
+    manifest = manifest_fields[0]
+    config = manifest.get("config") or {}
+    if config.get("mediaType") not in {
+        "application/vnd.oci.image.config.v1+json",
+        "application/vnd.docker.container.image.v1+json",
+    }:
+        raise SmokeFailure("3.0.1 Client config media type is unsupported")
+    if (descriptor.get("digest") != expected["amd64_manifest_digest"]
             or config.get("digest") != expected["config_id"]):
         raise SmokeFailure("3.0.1 Client platform manifest/config identity differs from the trusted contract")
+    return {
+        "index_digest": expected["index_digest"],
+        "amd64_manifest_digest": descriptor["digest"],
+        "config_id": config["digest"],
+        "platform": "linux/amd64",
+    }
 
 
-def _verify_fixed_3_0_1_local_config_identity(image, inspected_image):
-    """Bind the locally pulled platform image to the trusted config digest."""
+def _docker_image_store():
+    version = _run(
+        ["docker", "version", "--format", "{{.Server.Version}}"],
+        operation="read Docker Engine version",
+    ).stdout.strip()
+    if not version:
+        raise SmokeFailure("Docker Engine version metadata is missing")
+    driver = _run(
+        ["docker", "info", "--format", "{{.Driver}}"],
+        operation="read Docker image storage driver",
+    ).stdout.strip()
+    status = _docker_json("info", "--format", "{{json .DriverStatus}}", operation="read Docker image-store metadata")
+    driver_type = None
+    if isinstance(status, list):
+        for item in status:
+            if isinstance(item, list) and len(item) == 2 and item[0] == "driver-type":
+                driver_type = item[1]
+    if driver_type == "io.containerd.snapshotter.v1":
+        store_type = "containerd"
+    elif driver_type is None and driver in {
+        "aufs", "btrfs", "devicemapper", "overlay", "overlay2", "zfs", "vfs",
+    }:
+        store_type = "classic"
+    else:
+        raise SmokeFailure("Docker image store type is unknown or unsupported")
+    return {"engine_version": version, "driver": driver, "driver_type": driver_type, "store_type": store_type}
+
+
+def _saved_image_config_digest(image):
+    """Hash the config JSON in the exact platform image exported by Docker."""
+    with tempfile.TemporaryDirectory(prefix="hardwarestatus-fixed-client-") as directory:
+        archive_path = Path(directory) / "client-image.tar"
+        _run(
+            ["docker", "image", "save", "--platform", "linux/amd64", "--output", str(archive_path), image],
+            timeout=300,
+            operation="export the locally loaded fixed Client platform image",
+        )
+        try:
+            with tarfile.open(archive_path, mode="r:*") as archive:
+                manifest_member = archive.getmember("manifest.json")
+                manifest_file = archive.extractfile(manifest_member)
+                if manifest_file is None:
+                    raise SmokeFailure("saved Client image has no readable manifest")
+                manifest = json.load(manifest_file)
+                if not isinstance(manifest, list) or len(manifest) != 1:
+                    raise SmokeFailure("saved Client image did not contain exactly one platform image")
+                config_path = manifest[0].get("Config") if isinstance(manifest[0], dict) else None
+                safe_path = PurePosixPath(config_path) if isinstance(config_path, str) else None
+                if (safe_path is None or safe_path.is_absolute()
+                        or ".." in safe_path.parts or not safe_path.parts):
+                    raise SmokeFailure("saved Client image config path is missing or unsafe")
+                config_member = archive.getmember(config_path)
+                if not config_member.isfile():
+                    raise SmokeFailure("saved Client image config blob is not a regular file")
+                config_file = archive.extractfile(config_member)
+                if config_file is None:
+                    raise SmokeFailure("saved Client image config blob is unreadable")
+                digest = hashlib.sha256()
+                for chunk in iter(lambda: config_file.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                return "sha256:" + digest.hexdigest()
+        except (OSError, KeyError, json.JSONDecodeError, tarfile.TarError) as exc:
+            raise SmokeFailure("saved Client image archive metadata is invalid") from exc
+
+
+def _validate_fixed_3_0_1_local_identity(
+    image, default_inspection, platform_inspection, store, registry_identity, saved_config_digest,
+):
+    """Bind a local platform image to fixed index, manifest, and config identities."""
     expected = CLIENT_3_0_1
     if image != expected["image"]:
         raise SmokeFailure("3.0.1 local identity check requires the trusted immutable Client index")
-    if not isinstance(inspected_image, dict) or inspected_image.get("Id") != expected["config_id"]:
-        raise SmokeFailure("locally pulled 3.0.1 Client config ID differs from the trusted contract")
+    if (not isinstance(default_inspection, dict)
+            or not isinstance(platform_inspection, dict)
+            or not isinstance(store, dict)):
+        raise SmokeFailure("local 3.0.1 Client identity metadata is missing")
+    if registry_identity != {
+        "index_digest": expected["index_digest"],
+        "amd64_manifest_digest": expected["amd64_manifest_digest"],
+        "config_id": expected["config_id"],
+        "platform": "linux/amd64",
+    }:
+        raise SmokeFailure("3.0.1 Client Registry identity does not match the trusted chain")
+    image_ids = []
+    trusted_local_ids = {
+        expected["index_digest"], expected["amd64_manifest_digest"], expected["config_id"],
+    }
+    for inspected_image in (default_inspection, platform_inspection):
+        if inspected_image.get("Os") != "linux" or inspected_image.get("Architecture") != "amd64":
+            raise SmokeFailure("locally inspected 3.0.1 Client platform is not linux/amd64")
+        repo_digests = inspected_image.get("RepoDigests")
+        if not isinstance(repo_digests, list) or expected["image"] not in repo_digests:
+            raise SmokeFailure("locally inspected 3.0.1 Client is not bound to the trusted Registry index")
+        image_id = inspected_image.get("Id")
+        if image_id not in trusted_local_ids:
+            raise SmokeFailure("local 3.0.1 Client Docker ID is outside the trusted identity chain")
+        image_ids.append(image_id)
+    default_descriptor = default_inspection.get("Descriptor")
+    platform_descriptor = platform_inspection.get("Descriptor")
+    if store["store_type"] == "classic":
+        if any(image_id != expected["config_id"] for image_id in image_ids):
+            raise SmokeFailure("classic Docker image store did not expose the trusted config ID")
+        if default_descriptor is not None or platform_descriptor is not None:
+            raise SmokeFailure("classic Docker image store returned unexpected descriptor metadata")
+    elif store["store_type"] == "containerd":
+        if not isinstance(default_descriptor, dict) or not isinstance(platform_descriptor, dict):
+            raise SmokeFailure("containerd Docker image store omitted platform descriptor metadata")
+        default_digest = default_descriptor.get("digest")
+        if default_inspection.get("Id") != default_digest:
+            raise SmokeFailure("containerd Docker default image ID conflicts with its descriptor")
+        if default_digest == expected["index_digest"]:
+            if default_descriptor.get("mediaType") not in {
+                "application/vnd.oci.image.index.v1+json",
+                "application/vnd.docker.distribution.manifest.list.v2+json",
+            }:
+                raise SmokeFailure("containerd Docker image index descriptor media type is unsupported")
+        elif default_digest == expected["amd64_manifest_digest"]:
+            default_platform = default_descriptor.get("platform")
+            if (default_descriptor.get("mediaType") not in {
+                    "application/vnd.oci.image.manifest.v1+json",
+                    "application/vnd.docker.distribution.manifest.v2+json",
+                }
+                    or not isinstance(default_platform, dict)
+                    or default_platform.get("os") != "linux"
+                    or default_platform.get("architecture") != "amd64"
+                    or default_platform.get("variant") not in (None, "")):
+                raise SmokeFailure("containerd Docker default descriptor differs from the trusted platform image")
+        else:
+            raise SmokeFailure("containerd Docker default descriptor is outside the trusted identity chain")
+        platform = platform_descriptor.get("platform")
+        if (platform_descriptor.get("digest") != expected["amd64_manifest_digest"]
+                or platform_inspection.get("Id") != platform_descriptor.get("digest")
+                or platform_descriptor.get("mediaType") not in {
+                    "application/vnd.oci.image.manifest.v1+json",
+                    "application/vnd.docker.distribution.manifest.v2+json",
+                }
+                or not isinstance(platform, dict)
+                or platform.get("os") != "linux"
+                or platform.get("architecture") != "amd64"
+                or platform.get("variant") not in (None, "")):
+            raise SmokeFailure("containerd Docker image store platform descriptor differs from the trusted manifest")
+    else:
+        raise SmokeFailure("Docker image store type is unknown or unsupported")
+    if saved_config_digest != expected["config_id"]:
+        raise SmokeFailure("locally exported 3.0.1 Client config blob differs from the trusted contract")
+
+
+def verify_fixed_3_0_1_client_identity(image):
+    """Verify the exact fixed Client in the active Docker store and Registry."""
+    store = _docker_image_store()
+    registry_identity = _verify_fixed_3_0_1_registry_identity(image)
+    default_inspection = _inspect_image(image)
+    platform_inspection = _inspect_platform_image(image, "linux/amd64")
+    saved_config_digest = _saved_image_config_digest(image)
+    _validate_fixed_3_0_1_local_identity(
+        image, default_inspection, platform_inspection, store, registry_identity, saved_config_digest,
+    )
+    return {
+        "engine_version": store["engine_version"],
+        "storage_driver": store["driver"],
+        "driver_type": store["driver_type"],
+        "image_store_type": store["store_type"],
+        "inspected_image": platform_inspection,
+        "local_default_image_id": default_inspection["Id"],
+        "local_platform_image_id": platform_inspection["Id"],
+        "local_repo_digests": platform_inspection["RepoDigests"],
+        "local_platform": "linux/amd64",
+        "local_platform_manifest_digest": (platform_inspection.get("Descriptor") or {}).get("digest"),
+        "local_config_blob_digest": saved_config_digest,
+        "registry_index_digest": registry_identity["index_digest"],
+        "registry_amd64_manifest_digest": registry_identity["amd64_manifest_digest"],
+        "registry_config_digest": registry_identity["config_id"],
+    }
 
 
 def _network_addresses(network):
@@ -1078,11 +1284,27 @@ def run_smoke(arguments):
                 or arguments.catalog_schema_version != CLIENT_3_0_1["catalog_schema_version"]
                 or arguments.catalog_sha256 != CLIENT_3_0_1["catalog_sha256"]):
             raise SmokeFailure("3.1 compatibility smoke must use the trusted production 3.0.1 Client and Catalog")
-    client_image = _check_image(arguments.client_image, "client", arguments)
     if arguments.client_baseline_3_0_1:
-        _verify_fixed_3_0_1_local_config_identity(arguments.client_image, client_image)
-        _verify_fixed_3_0_1_registry_identity(arguments.client_image)
-        print("CLIENT_IMAGE_LOCAL_CONFIG_ID=" + client_image["Id"])
+        identity = verify_fixed_3_0_1_client_identity(arguments.client_image)
+        client_image = _check_image(
+            arguments.client_image, "client", arguments,
+            inspected_image=identity["inspected_image"],
+        )
+        print("CLIENT_DOCKER_ENGINE=" + identity["engine_version"])
+        print("CLIENT_DOCKER_IMAGE_STORE=" + identity["image_store_type"])
+        print("CLIENT_DOCKER_STORAGE_DRIVER=" + identity["storage_driver"])
+        print("CLIENT_DOCKER_DRIVER_TYPE=" + str(identity["driver_type"] or "classic"))
+        print("CLIENT_LOCAL_DEFAULT_DOCKER_ID=" + identity["local_default_image_id"])
+        print("CLIENT_LOCAL_PLATFORM_DOCKER_ID=" + identity["local_platform_image_id"])
+        print("CLIENT_LOCAL_PLATFORM=" + identity["local_platform"])
+        print("CLIENT_LOCAL_PLATFORM_MANIFEST=" + str(identity["local_platform_manifest_digest"] or "not-exposed-by-classic-store"))
+        print("CLIENT_LOCAL_CONFIG_BLOB=" + identity["local_config_blob_digest"])
+        print("CLIENT_REGISTRY_INDEX=" + identity["registry_index_digest"])
+        print("CLIENT_REGISTRY_AMD64_MANIFEST=" + identity["registry_amd64_manifest_digest"])
+        print("CLIENT_REGISTRY_CONFIG=" + identity["registry_config_digest"])
+        print("CLIENT_IMAGE_IDENTITY=PASS")
+    else:
+        client_image = _check_image(arguments.client_image, "client", arguments)
     rc3_client_image = _check_rc3_client_image(arguments.rc3_client_image)
     if server_image.get("Id") == client_image.get("Id"):
         raise SmokeFailure("Server and Client images unexpectedly share one image identity")
