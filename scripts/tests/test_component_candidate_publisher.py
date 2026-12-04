@@ -141,6 +141,26 @@ class ComponentCandidateReleaseContractTests(unittest.TestCase):
                 client_image_smoke._verify_fixed_3_0_1_registry_identity(CLIENT_3_0_1["image"].replace("b56ed25", "0000000"))
             run.assert_not_called()
 
+    def test_3_1_local_client_config_id_must_match_registry_chain(self):
+        client_image_smoke._verify_fixed_3_0_1_local_config_identity(
+            CLIENT_3_0_1["image"], {"Id": CLIENT_3_0_1["config_id"]},
+        )
+        for inspected in (
+            {"Id": "sha256:" + "0" * 64},
+            {},
+            None,
+        ):
+            with self.subTest(inspected=inspected), self.assertRaisesRegex(
+                    client_image_smoke.SmokeFailure, "locally pulled 3.0.1 Client config ID"):
+                client_image_smoke._verify_fixed_3_0_1_local_config_identity(
+                    CLIENT_3_0_1["image"], inspected,
+                )
+        with self.assertRaisesRegex(client_image_smoke.SmokeFailure, "trusted immutable Client index"):
+            client_image_smoke._verify_fixed_3_0_1_local_config_identity(
+                CLIENT_3_0_1["image"].replace("b56ed25", "0000000"),
+                {"Id": CLIENT_3_0_1["config_id"]},
+            )
+
     def test_3_1_publisher_pulls_fixed_3_0_1_client_before_and_after_publish(self):
         workflow = parse_workflow(WORKFLOW_PATH)
         digest = CLIENT_3_0_1["index_digest"]
@@ -169,6 +189,15 @@ class ComponentCandidateReleaseContractTests(unittest.TestCase):
         self.assertIn(CLIENT_3_0_1["revision"], command)
         self.assertIn("hardwarestatus-client-runtime-3.0.1.json", command[-1])
         self.assertNotIn("--client-image", command[command.index("--client-image") + 1:])
+
+    def test_3_1_validate_runs_existing_3_0_and_rc3_smoke_before_fixed_3_0_1_smoke(self):
+        validator = (ROOT / "scripts/validate_candidate_images.py").read_text(encoding="utf-8")
+        base_smoke = validator.index('_run("authenticated-device-v2-and-rc3-smoke", smoke)')
+        fixed_smoke = validator.index('"authenticated-device-v2-3.0.1-client-compatibility-smoke"')
+        self.assertLess(base_smoke, fixed_smoke)
+        self.assertIn('if args.components == "server" and args.version == "3.1":', validator)
+        self.assertIn('"--client-baseline-3-0"', validator)
+        self.assertIn('"--client-baseline-3-0-1"', validator)
 
     def test_historical_3_0_publisher_remains_unchanged(self):
         self.assertTrue(LEGACY_WORKFLOW_PATH.is_file())

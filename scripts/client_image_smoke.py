@@ -161,6 +161,15 @@ def _verify_fixed_3_0_1_registry_identity(image):
         raise SmokeFailure("3.0.1 Client platform manifest/config identity differs from the trusted contract")
 
 
+def _verify_fixed_3_0_1_local_config_identity(image, inspected_image):
+    """Bind the locally pulled platform image to the trusted config digest."""
+    expected = CLIENT_3_0_1
+    if image != expected["image"]:
+        raise SmokeFailure("3.0.1 local identity check requires the trusted immutable Client index")
+    if not isinstance(inspected_image, dict) or inspected_image.get("Id") != expected["config_id"]:
+        raise SmokeFailure("locally pulled 3.0.1 Client config ID differs from the trusted contract")
+
+
 def _network_addresses(network):
     network_data = _docker_json("network", "inspect", network)[0]
     configs = ((network_data.get("IPAM") or {}).get("Config") or [])
@@ -1071,7 +1080,9 @@ def run_smoke(arguments):
             raise SmokeFailure("3.1 compatibility smoke must use the trusted production 3.0.1 Client and Catalog")
     client_image = _check_image(arguments.client_image, "client", arguments)
     if arguments.client_baseline_3_0_1:
+        _verify_fixed_3_0_1_local_config_identity(arguments.client_image, client_image)
         _verify_fixed_3_0_1_registry_identity(arguments.client_image)
+        print("CLIENT_IMAGE_LOCAL_CONFIG_ID=" + client_image["Id"])
     rc3_client_image = _check_rc3_client_image(arguments.rc3_client_image)
     if server_image.get("Id") == client_image.get("Id"):
         raise SmokeFailure("Server and Client images unexpectedly share one image identity")
