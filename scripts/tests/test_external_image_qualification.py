@@ -136,7 +136,7 @@ class ExternalImageQualificationTests(unittest.TestCase):
             with self.assertRaises(MODULE.ExternalImageError):
                 MODULE.resolve_registry_identity(inputs)
 
-    def test_local_image_accepts_only_trusted_index_or_platform_repo_digest(self):
+    def test_local_image_accepts_only_trusted_index_or_platform_repo_digest_and_docker_hub_aliases(self):
         manifest_digest = "sha256:" + "b" * 64
         config_digest = "sha256:" + "c" * 64
         identity = {
@@ -145,19 +145,20 @@ class ExternalImageQualificationTests(unittest.TestCase):
             "config_digest": config_digest,
         }
         reference = "docker.io/library/nginx@" + IMAGE_DIGEST
-        for trusted_digest in (IMAGE_DIGEST, manifest_digest):
-            image = {
-                "Id": config_digest,
-                "Os": "linux",
-                "Architecture": "amd64",
-                "RepoDigests": ["docker.io/library/nginx@" + trusted_digest],
-            }
-            with self.subTest(repo_digest=trusted_digest), patch.object(
-                MODULE, "_run", return_value=SimpleNamespace(stdout=json.dumps([image]))
-            ):
-                self.assertEqual(
-                    MODULE._inspect_local_image(reference, "linux/amd64", identity), image
-                )
+        for repository_name in ("docker.io/library/nginx", "library/nginx", "nginx"):
+            for trusted_digest in (IMAGE_DIGEST, manifest_digest):
+                image = {
+                    "Id": config_digest,
+                    "Os": "linux",
+                    "Architecture": "amd64",
+                    "RepoDigests": [repository_name + "@" + trusted_digest],
+                }
+                with self.subTest(repo_digest=image["RepoDigests"][0]), patch.object(
+                    MODULE, "_run", return_value=SimpleNamespace(stdout=json.dumps([image]))
+                ):
+                    self.assertEqual(
+                        MODULE._inspect_local_image(reference, "linux/amd64", identity), image
+                    )
 
     def test_local_image_rejects_missing_wrong_repo_and_untrusted_repo_digest(self):
         identity = {
@@ -174,6 +175,8 @@ class ExternalImageQualificationTests(unittest.TestCase):
         cases = (
             {**base, "RepoDigests": []},
             {**base, "RepoDigests": ["docker.io/library/other@" + IMAGE_DIGEST]},
+            {**base, "RepoDigests": ["evil/nginx@" + IMAGE_DIGEST]},
+            {**base, "RepoDigests": ["docker.io/evil/nginx@" + IMAGE_DIGEST]},
             {**base, "RepoDigests": ["docker.io/library/nginx@sha256:" + "d" * 64]},
         )
         for image in cases:

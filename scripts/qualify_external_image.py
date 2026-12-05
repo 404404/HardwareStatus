@@ -312,9 +312,24 @@ def _inspect_local_image(reference: str, platform: str, identity: dict, diagnost
         raise ExternalImageError("local Docker image ID is outside the verified OCI identity chain")
     repo_digests = image.get("RepoDigests")
     expected_repository = reference.rsplit("@", 1)[0]
+    expected_repository_names = {expected_repository}
+    # Docker Engine may remove the registry hostname from Docker Hub RepoDigests.
+    # Official images may also be represented by their unqualified single-name
+    # form (for example, nginx@sha256:...), so accept only those exact aliases
+    # derivable from the already validated docker.io repository.
+    docker_hub_prefix = "docker.io/"
+    if expected_repository.startswith(docker_hub_prefix):
+        docker_hub_path = expected_repository[len(docker_hub_prefix):]
+        expected_repository_names.add(docker_hub_path)
+        official_library_prefix = "library/"
+        if docker_hub_path.startswith(official_library_prefix):
+            official_name = docker_hub_path[len(official_library_prefix):]
+            if official_name and "/" not in official_name:
+                expected_repository_names.add(official_name)
     trusted_repo_digests = {
-        expected_repository + "@" + identity["index_digest"],
-        expected_repository + "@" + identity["platform_manifest_digest"],
+        repository_name + "@" + trusted_digest
+        for repository_name in expected_repository_names
+        for trusted_digest in (identity["index_digest"], identity["platform_manifest_digest"])
     }
     if not isinstance(repo_digests, list) or not repo_digests:
         raise ExternalImageError("local image has no Registry digest binding")
