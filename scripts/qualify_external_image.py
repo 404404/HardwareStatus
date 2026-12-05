@@ -279,7 +279,7 @@ def resolve_registry_identity(inputs: dict) -> dict:
     }
 
 
-def _inspect_local_image(reference: str, platform: str, identity: dict) -> dict:
+def _inspect_local_image(reference: str, platform: str, identity: dict, diagnostics: dict | None = None) -> dict:
     result = _run(
         ["docker", "image", "inspect", "--platform", platform, reference],
         operation="inspect pulled platform image",
@@ -292,6 +292,15 @@ def _inspect_local_image(reference: str, platform: str, identity: dict) -> dict:
     if not isinstance(payload, list) or len(payload) != 1 or not isinstance(payload[0], dict):
         raise ExternalImageError("Docker did not return exactly one platform image")
     image = payload[0]
+    if diagnostics is not None:
+        diagnostics.update({
+            "docker_image_id": image.get("Id"),
+            "platform": platform,
+            "repo_digests": image.get("RepoDigests"),
+            "os": image.get("Os"),
+            "architecture": image.get("Architecture"),
+            "descriptor": image.get("Descriptor"),
+        })
     expected_os, expected_arch, _ = SUPPORTED_PLATFORMS[platform]
     if image.get("Os") != expected_os or image.get("Architecture") != expected_arch:
         raise ExternalImageError("pulled image platform differs from the requested platform")
@@ -302,9 +311,15 @@ def _inspect_local_image(reference: str, platform: str, identity: dict) -> dict:
     if not isinstance(image_id, str) or image_id not in expected_ids:
         raise ExternalImageError("local Docker image ID is outside the verified OCI identity chain")
     repo_digests = image.get("RepoDigests")
-    expected_repo_digest = reference
-    if not isinstance(repo_digests, list) or expected_repo_digest not in repo_digests:
-        raise ExternalImageError("local image is not bound to the requested immutable Registry digest")
+    expected_repository = reference.rsplit("@", 1)[0]
+    trusted_repo_digests = {
+        expected_repository + "@" + identity["index_digest"],
+        expected_repository + "@" + identity["platform_manifest_digest"],
+    }
+    if not isinstance(repo_digests, list) or not repo_digests:
+        raise ExternalImageError("local image has no Registry digest binding")
+    if not any(value in trusted_repo_digests for value in repo_digests):
+        raise ExternalImageError("local image Registry digest is outside the verified index/platform-manifest chain")
     return image
 
 
@@ -500,7 +515,33 @@ def _run_registry_and_local_pull(inputs: dict, docker_config: Path, report: dict
         timeout=900,
         env=environment,
     )
-    image = _inspect_local_image(pinned_reference, inputs["platform"], identity)
+    docker_version = _run(
+        ["docker", "version", "--format", "{{.Server.Version}}"],
+        operation="record Docker Engine version",
+        timeout=60,
+    ).stdout.strip()
+    driver = _run(
+        ["docker", "info", "--format", "{{.Driver}}"],
+        operation="record Docker storage driver",
+        timeout=60,
+    ).stdout.strip()
+    driver_status_result = _run(
+        ["docker", "info", "--format", "{{json .DriverStatus}}"],
+        operation="record Docker image-store metadata",
+        timeout=60,
+    )
+    try:
+        driver_status = json.loads(driver_status_result.stdout)
+    except json.JSONDecodeError as exc:
+        raise ExternalImageError("Docker image-store metadata is invalid JSON") from exc
+    report["docker_environment"] = {
+        "engine_version": docker_version,
+        "storage_driver": driver,
+        "driver_status": driver_status,
+    }
+    local_diagnostics = {}
+    image = _inspect_local_image(pinned_reference, inputs["platform"], identity, local_diagnostics)
+    report["local_image_inspection"] = local_diagnostics
     saved_config = _saved_config_digest(pinned_reference, inputs["platform"])
     if saved_config != identity["config_digest"]:
         raise ExternalImageError("locally exported OCI config blob differs from the verified Registry config")

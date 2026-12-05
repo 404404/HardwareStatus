@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -134,6 +135,71 @@ class ExternalImageQualificationTests(unittest.TestCase):
         with patch.object(MODULE, "_raw_manifest", return_value=(body, bad_manifest)):
             with self.assertRaises(MODULE.ExternalImageError):
                 MODULE.resolve_registry_identity(inputs)
+
+    def test_local_image_accepts_only_trusted_index_or_platform_repo_digest(self):
+        manifest_digest = "sha256:" + "b" * 64
+        config_digest = "sha256:" + "c" * 64
+        identity = {
+            "index_digest": IMAGE_DIGEST,
+            "platform_manifest_digest": manifest_digest,
+            "config_digest": config_digest,
+        }
+        reference = "docker.io/library/nginx@" + IMAGE_DIGEST
+        for trusted_digest in (IMAGE_DIGEST, manifest_digest):
+            image = {
+                "Id": config_digest,
+                "Os": "linux",
+                "Architecture": "amd64",
+                "RepoDigests": ["docker.io/library/nginx@" + trusted_digest],
+            }
+            with self.subTest(repo_digest=trusted_digest), patch.object(
+                MODULE, "_run", return_value=SimpleNamespace(stdout=json.dumps([image]))
+            ):
+                self.assertEqual(
+                    MODULE._inspect_local_image(reference, "linux/amd64", identity), image
+                )
+
+    def test_local_image_rejects_missing_wrong_repo_and_untrusted_repo_digest(self):
+        identity = {
+            "index_digest": IMAGE_DIGEST,
+            "platform_manifest_digest": "sha256:" + "b" * 64,
+            "config_digest": "sha256:" + "c" * 64,
+        }
+        reference = "docker.io/library/nginx@" + IMAGE_DIGEST
+        base = {
+            "Id": identity["config_digest"],
+            "Os": "linux",
+            "Architecture": "amd64",
+        }
+        cases = (
+            {**base, "RepoDigests": []},
+            {**base, "RepoDigests": ["docker.io/library/other@" + IMAGE_DIGEST]},
+            {**base, "RepoDigests": ["docker.io/library/nginx@sha256:" + "d" * 64]},
+        )
+        for image in cases:
+            with self.subTest(repo_digests=image["RepoDigests"]), patch.object(
+                MODULE, "_run", return_value=SimpleNamespace(stdout=json.dumps([image]))
+            ), self.assertRaises(MODULE.ExternalImageError):
+                MODULE._inspect_local_image(reference, "linux/amd64", identity)
+
+    def test_local_image_still_rejects_wrong_platform_and_image_id(self):
+        identity = {
+            "index_digest": IMAGE_DIGEST,
+            "platform_manifest_digest": "sha256:" + "b" * 64,
+            "config_digest": "sha256:" + "c" * 64,
+        }
+        reference = "docker.io/library/nginx@" + IMAGE_DIGEST
+        base = {
+            "Id": identity["config_digest"],
+            "Os": "linux",
+            "Architecture": "amd64",
+            "RepoDigests": [reference],
+        }
+        for changes in ({"Architecture": "arm64"}, {"Id": "sha256:" + "e" * 64}):
+            with self.subTest(changes=changes), patch.object(
+                MODULE, "_run", return_value=SimpleNamespace(stdout=json.dumps([{**base, **changes}]))
+            ), self.assertRaises(MODULE.ExternalImageError):
+                MODULE._inspect_local_image(reference, "linux/amd64", identity)
 
     def test_vulnerability_summary_counts_high_and_critical_without_suppression(self):
         report = {
