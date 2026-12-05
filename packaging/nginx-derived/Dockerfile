@@ -8,18 +8,7 @@ RUN set -eu; \
       'https://dl-cdn.alpinelinux.org/alpine/v3.24/main' \
       'https://dl-cdn.alpinelinux.org/alpine/v3.24/community' \
       > /etc/apk/repositories; \
-    awk '
-      /^[[:space:]]*#/ || NF == 0 { next }
-      {
-        parts = split($1, segment, "/")
-        if (segment[1] != "https:" || segment[2] != "" || segment[3] == "" || \
-            segment[4] != "alpine" || segment[5] != "v3.24" || \
-            (segment[6] != "main" && segment[6] != "community") || \
-            (parts != 6 && !(parts == 7 && segment[7] == ""))) exit 1
-        count++
-      }
-      END { if (count == 0) exit 1 }
-    ' /etc/apk/repositories; \
+    awk 'BEGIN { FS="[[:space:]]+" } /^[[:space:]]*#/ || NF == 0 { next } { parts=split($1, segment, "/"); if (segment[1] != "https:" || segment[2] != "" || segment[3] == "" || segment[4] != "alpine" || segment[5] != "v3.24" || (segment[6] != "main" && segment[6] != "community") || (parts != 6 && !(parts == 7 && segment[7] == ""))) exit 1; count++ } END { if (count == 0) exit 1 }' /etc/apk/repositories; \
     apk add --no-cache --upgrade \
       'busybox>=1.37.0-r32' \
       'busybox-binsh>=1.37.0-r32' \
