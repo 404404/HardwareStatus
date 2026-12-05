@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import gzip
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tarfile
+import tempfile
 from pathlib import Path, PurePosixPath
 
 from qualify_external_image import ExternalImageError, _parse_vulnerabilities, resolve_registry_identity, validate_image_inputs, validate_trivy_database
@@ -123,18 +126,62 @@ def _inspect_image(image: str, report_dir: Path) -> dict:
     if not isinstance(objects, list) or len(objects) != 1:
         raise QualificationFailure("Docker did not return exactly one local image")
     item = objects[0]
-    config = item.get("Id")
-    if not isinstance(config, str) or not SHA256_RE.fullmatch(config):
-        raise QualificationFailure("local image config identity is invalid")
+    inspect_id = item.get("Id")
+    if not isinstance(inspect_id, str) or not SHA256_RE.fullmatch(inspect_id):
+        raise QualificationFailure("Docker image inspect identity is invalid")
     if item.get("Os") != "linux" or item.get("Architecture") != "amd64":
         raise QualificationFailure("built image platform is not linux/amd64")
+    tags = item.get("RepoTags")
+    if tags != [image]:
+        raise QualificationFailure("Docker inspect tag is missing, unexpected, or ambiguous")
     labels = (((item.get("Config") or {}).get("Labels")) or {})
     if labels.get("org.opencontainers.image.base.digest") != BASE_INDEX_DIGEST:
         raise QualificationFailure("built image base digest label differs from the fixed base")
     revision = os.environ.get("QUALIFICATION_REVISION", "")
     if not REVISION_RE.fullmatch(revision) or labels.get("org.opencontainers.image.revision") != revision:
         raise QualificationFailure("built image source revision label is missing or mismatched")
-    return {"image": image, "config_digest": config, "platform": PLATFORM, "revision": revision, "base_index_digest": BASE_INDEX_DIGEST}
+    rootfs = item.get("RootFS")
+    if not isinstance(rootfs, dict) or rootfs.get("Type") != "layers" or not isinstance(rootfs.get("Layers"), list):
+        raise QualificationFailure("Docker image inspect rootfs identity is unavailable")
+    inspected_config = item.get("Config")
+    if not isinstance(inspected_config, dict):
+        raise QualificationFailure("Docker image inspect config is unavailable")
+
+    try:
+        build_metadata = json.loads((report_dir / "build-metadata.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise QualificationFailure("Buildx metadata is absent or invalid") from error
+    manifest_digest = build_metadata.get("containerimage.digest")
+    descriptor = build_metadata.get("containerimage.descriptor")
+    build_image_name = build_metadata.get("image.name")
+    if isinstance(build_image_name, str):
+        build_image_name = build_image_name.removeprefix("docker.io/library/")
+    if (
+        not isinstance(manifest_digest, str)
+        or not SHA256_RE.fullmatch(manifest_digest)
+        or not isinstance(descriptor, dict)
+        or descriptor.get("digest") != manifest_digest
+        or descriptor.get("mediaType") not in (
+            "application/vnd.oci.image.manifest.v1+json",
+            "application/vnd.docker.distribution.manifest.v2+json",
+        )
+        or not isinstance(descriptor.get("platform"), dict)
+        or descriptor["platform"].get("os") != "linux"
+        or descriptor["platform"].get("architecture") != "amd64"
+        or build_image_name != image
+    ):
+        raise QualificationFailure("Buildx manifest identity or platform is invalid")
+    return {
+        "image": image,
+        "docker_inspect_id": inspect_id,
+        "docker_repo_tags": tags,
+        "build_manifest_digest": manifest_digest,
+        "platform": PLATFORM,
+        "revision": revision,
+        "base_index_digest": BASE_INDEX_DIGEST,
+        "config": inspected_config,
+        "rootfs_diff_ids": rootfs["Layers"],
+    }
 
 
 def _download_trivy_db(trivy: str, cache_dir: Path, report_dir: Path, started: dt.datetime) -> dict:
@@ -147,6 +194,19 @@ def _download_trivy_db(trivy: str, cache_dir: Path, report_dir: Path, started: d
         raise QualificationFailure("fresh Trivy database metadata validation failed") from error
     _write_json(report_dir / "trivy-db-metadata.json", metadata)
     return metadata
+
+
+def _docker_runtime(report_dir: Path) -> dict:
+    server_version = _command("docker-server-version", ["docker", "version", "--format", "{{.Server.Version}}"], report_dir, timeout=60).stdout.strip()
+    storage_driver = _command("docker-storage-driver", ["docker", "info", "--format", "{{.Driver}}"], report_dir, timeout=60).stdout.strip()
+    driver_status_raw = _command("docker-driver-status", ["docker", "info", "--format", "{{json .DriverStatus}}"], report_dir, timeout=60).stdout.strip()
+    try:
+        driver_status = json.loads(driver_status_raw)
+    except json.JSONDecodeError:
+        driver_status = driver_status_raw
+    if not server_version or not storage_driver:
+        raise QualificationFailure("Docker daemon runtime identity is incomplete")
+    return {"server_version": server_version, "storage_driver": storage_driver, "driver_status": driver_status}
 
 
 def _scan(image: str, trivy: str, cache_dir: Path, report_dir: Path, started: dt.datetime) -> dict:
@@ -185,53 +245,175 @@ def _scan(image: str, trivy: str, cache_dir: Path, report_dir: Path, started: dt
             "scan_status": "PASS", "high_count": high_count, "critical_count": critical_count}
 
 
-def _archive_config_digest(path: Path) -> tuple[str, list[str]]:
+def _safe_archive_member(name: object) -> PurePosixPath:
+    candidate = PurePosixPath(name) if isinstance(name, str) else None
+    if candidate is None or candidate.is_absolute() or ".." in candidate.parts or not candidate.parts:
+        raise QualificationFailure("docker-save archive contains an unsafe member path")
+    return candidate
+
+
+def _member_bytes(archive: tarfile.TarFile, member: tarfile.TarInfo, maximum: int) -> bytes:
+    if not member.isfile() or member.size > maximum:
+        raise QualificationFailure("docker-save archive contains invalid or oversized metadata")
+    stream = archive.extractfile(member)
+    if stream is None:
+        raise QualificationFailure("docker-save archive metadata cannot be read")
+    data = stream.read(maximum + 1)
+    if len(data) > maximum or len(data) != member.size:
+        raise QualificationFailure("docker-save archive metadata size is inconsistent")
+    return data
+
+
+def _layer_identities(archive: tarfile.TarFile, layer_names: object, diff_ids: list[object]) -> list[str]:
+    if not isinstance(layer_names, list) or len(layer_names) != len(diff_ids):
+        raise QualificationFailure("docker-save layer count differs from rootfs diff IDs")
+    identities = []
+    for layer_name, diff_id in zip(layer_names, diff_ids, strict=True):
+        safe_name = _safe_archive_member(layer_name)
+        if not isinstance(diff_id, str) or not SHA256_RE.fullmatch(diff_id):
+            raise QualificationFailure("docker-save rootfs diff ID is invalid")
+        member = archive.getmember(safe_name.as_posix())
+        if not member.isfile():
+            raise QualificationFailure("docker-save layer is not a regular file")
+        compressed_hash = hashlib.sha256()
+        stream = archive.extractfile(member)
+        if stream is None:
+            raise QualificationFailure("docker-save layer cannot be read")
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            compressed_hash.update(chunk)
+        compressed_digest = "sha256:" + compressed_hash.hexdigest()
+
+        layer_stream = archive.extractfile(member)
+        if layer_stream is None:
+            raise QualificationFailure("docker-save layer cannot be reopened")
+        prefix = layer_stream.read(2)
+        layer_stream.seek(0)
+        uncompressed = gzip.GzipFile(fileobj=layer_stream, mode="rb") if prefix == b"\x1f\x8b" else layer_stream
+        diff_hash = hashlib.sha256()
+        try:
+            for chunk in iter(lambda: uncompressed.read(1024 * 1024), b""):
+                diff_hash.update(chunk)
+        except (OSError, EOFError) as error:
+            raise QualificationFailure("docker-save layer compression stream is invalid") from error
+        if "sha256:" + diff_hash.hexdigest() != diff_id:
+            raise QualificationFailure("docker-save layer content differs from the image rootfs diff ID")
+
+        parts = safe_name.parts
+        if len(parts) == 3 and parts[0:2] == ("blobs", "sha256"):
+            if parts[2] != compressed_digest.removeprefix("sha256:"):
+                raise QualificationFailure("docker-save compressed layer digest differs from its path")
+        identities.append(compressed_digest)
+    return identities
+
+
+def _archive_image_identity(path: Path, expected_image: str, inspected: dict) -> dict:
     try:
         with tarfile.open(path, "r:*") as archive:
-            member = archive.getmember("manifest.json")
-            stream = archive.extractfile(member)
-            if stream is None or not member.isfile():
-                raise QualificationFailure("docker-save manifest is invalid")
-            manifest = json.load(stream)
+            manifest_member = archive.getmember("manifest.json")
+            manifest = json.loads(_member_bytes(archive, manifest_member, 4 * 1024 * 1024))
             if not isinstance(manifest, list) or len(manifest) != 1 or not isinstance(manifest[0], dict):
                 raise QualificationFailure("docker-save archive must contain exactly one image")
-            config_path = manifest[0].get("Config")
-            safe_path = PurePosixPath(config_path) if isinstance(config_path, str) else None
-            if safe_path is None or safe_path.is_absolute() or ".." in safe_path.parts:
-                raise QualificationFailure("docker-save config path is unsafe")
-            config_member = archive.getmember(config_path)
-            config_stream = archive.extractfile(config_member)
-            if config_stream is None or not config_member.isfile():
-                raise QualificationFailure("docker-save config blob is invalid")
-            hasher = hashlib.sha256()
-            for chunk in iter(lambda: config_stream.read(1024 * 1024), b""):
-                hasher.update(chunk)
-            tags = manifest[0].get("RepoTags")
-            return "sha256:" + hasher.hexdigest(), tags if isinstance(tags, list) else []
+            entry = manifest[0]
+            tags = entry.get("RepoTags")
+            if tags != [expected_image]:
+                raise QualificationFailure("docker-save archive tag is missing, unexpected, or ambiguous")
+            safe_config_path = _safe_archive_member(entry.get("Config"))
+            config_member = archive.getmember(safe_config_path.as_posix())
+            config_bytes = _member_bytes(archive, config_member, 8 * 1024 * 1024)
+            config_digest = "sha256:" + hashlib.sha256(config_bytes).hexdigest()
+            config_name = safe_config_path.name
+            if config_name.endswith(".json"):
+                path_digest = config_name[:-5]
+            elif len(safe_config_path.parts) == 3 and safe_config_path.parts[0:2] == ("blobs", "sha256"):
+                path_digest = safe_config_path.parts[2]
+            else:
+                raise QualificationFailure("docker-save config path does not encode its content digest")
+            if not re.fullmatch(r"[0-9a-f]{64}", path_digest) or config_digest != "sha256:" + path_digest:
+                raise QualificationFailure("docker-save config blob digest differs from its path")
+            config = json.loads(config_bytes)
+            if not isinstance(config, dict) or config.get("os") != "linux" or config.get("architecture") != "amd64":
+                raise QualificationFailure("docker-save config platform is not linux/amd64")
+            if config.get("config") != inspected.get("config"):
+                raise QualificationFailure("docker-save image config differs from the scanned Docker image")
+            rootfs = config.get("rootfs")
+            if not isinstance(rootfs, dict) or rootfs.get("type") != "layers":
+                raise QualificationFailure("docker-save rootfs descriptor is invalid")
+            diff_ids = rootfs.get("diff_ids")
+            if diff_ids != inspected.get("rootfs_diff_ids"):
+                raise QualificationFailure("docker-save rootfs differs from the scanned Docker image")
+            labels = ((config.get("config") or {}).get("Labels") or {})
+            if (
+                labels.get("org.opencontainers.image.revision") != inspected.get("revision")
+                or labels.get("org.opencontainers.image.base.digest") != inspected.get("base_index_digest")
+                or labels.get("org.opencontainers.image.platform") != PLATFORM
+            ):
+                raise QualificationFailure("docker-save provenance labels differ from the scanned image")
+            layer_digests = _layer_identities(archive, entry.get("Layers"), diff_ids)
+            return {
+                "docker_save_config_digest": config_digest,
+                "docker_save_config_path": safe_config_path.as_posix(),
+                "docker_save_repo_tags": tags,
+                "platform": PLATFORM,
+                "layer_count": len(layer_digests),
+                "compressed_layer_digests": layer_digests,
+                "config_matches_inspected_image": True,
+                "rootfs_matches_inspected_image": True,
+            }
     except (OSError, KeyError, tarfile.TarError, json.JSONDecodeError) as error:
         raise QualificationFailure("docker-save archive could not be verified") from error
 
 
+def _docker_store_identity_mode(inspected: dict, archive_identity: dict) -> str:
+    docker_id = inspected.get("docker_inspect_id")
+    if not isinstance(docker_id, str) or not SHA256_RE.fullmatch(docker_id):
+        raise QualificationFailure("Docker inspect identity is malformed")
+    if docker_id == inspected.get("build_manifest_digest"):
+        return "manifest-digest"
+    if docker_id == archive_identity.get("docker_save_config_digest"):
+        return "config-digest"
+    raise QualificationFailure("Docker inspect identity cannot be tied to the build manifest or exported config")
+
+
 def _save_qualified_image(image: str, identity: dict, report_dir: Path) -> dict:
     artifact_dir = report_dir / "deployable"
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    archive = artifact_dir / "nginx-derived-linux-amd64.tar"
-    _command("docker-image-save", ["docker", "image", "save", "--platform", PLATFORM, "--output", str(archive), image], report_dir, timeout=1200)
-    archive.chmod(0o600)
-    config_digest, tags = _archive_config_digest(archive)
-    if config_digest != identity["config_digest"] or image not in tags:
-        raise QualificationFailure("saved archive is not the exact image that passed runtime and scan checks")
-    digest = hashlib.sha256()
-    with archive.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    info = {"path": "deployable/" + archive.name, "sha256": digest.hexdigest(), "bytes": archive.stat().st_size,
-            "docker_save_repo_tag": image, "platform": PLATFORM, "config_digest": config_digest}
-    (report_dir / "deployable" / "SHA256SUMS").write_text(
-        digest.hexdigest() + "  deployable/" + archive.name + "\n", encoding="utf-8"
-    )
-    _write_json(artifact_dir / "image-identity.json", {**identity, "archive": info})
-    return info
+    if artifact_dir.exists():
+        raise QualificationFailure("deployable archive output directory already exists")
+    with tempfile.TemporaryDirectory(prefix="qualified-nginx-export-", dir=report_dir.parent) as temporary:
+        temporary_root = Path(temporary)
+        temporary_archive = temporary_root / "nginx-derived-linux-amd64.tar"
+        _command("docker-image-save", ["docker", "image", "save", "--platform", PLATFORM, "--output", str(temporary_archive), image], report_dir, timeout=1200)
+        archive_identity = _archive_image_identity(temporary_archive, image, identity)
+        docker_id = identity["docker_inspect_id"]
+        store_identity_mode = _docker_store_identity_mode(identity, archive_identity)
+
+        staged_deployable = temporary_root / "deployable"
+        staged_deployable.mkdir(mode=0o700)
+        archive = staged_deployable / temporary_archive.name
+        shutil.copyfile(temporary_archive, archive)
+        archive.chmod(0o600)
+        digest = hashlib.sha256()
+        with archive.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        info = {
+            "path": "deployable/" + archive.name,
+            "sha256": digest.hexdigest(),
+            "bytes": archive.stat().st_size,
+            "docker_save_repo_tag": image,
+            "platform": PLATFORM,
+            **archive_identity,
+            "docker_inspect_id": docker_id,
+            "docker_inspect_id_mode": store_identity_mode,
+            "build_manifest_digest": identity["build_manifest_digest"],
+        }
+        (staged_deployable / "SHA256SUMS").write_text(
+            digest.hexdigest() + "  deployable/" + archive.name + "\n", encoding="utf-8"
+        )
+        identity_summary = {**identity, **info}
+        identity_summary.pop("config", None)
+        _write_json(staged_deployable / "image-identity.json", identity_summary)
+        os.replace(staged_deployable, artifact_dir)
+        return info
 
 
 def run(arguments: argparse.Namespace) -> int:
@@ -244,11 +426,18 @@ def run(arguments: argparse.Namespace) -> int:
         "source_revision": revision, "base": {"repository": BASE_REPOSITORY, "index_digest": BASE_INDEX_DIGEST},
         "platform": PLATFORM, "minimum_apk_versions": PACKAGE_FLOORS, "image_tag": image,
         "created_at": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
-        "phase_status": {"base_identity": "NOT_RUN", "build": "NOT_RUN", "runtime": "NOT_RUN", "proxy_smoke": "NOT_RUN", "trivy": "NOT_RUN", "archive": "NOT_RUN"},
+        "phase_status": {"docker_runtime": "NOT_RUN", "base_identity": "NOT_RUN", "build": "NOT_RUN", "runtime": "NOT_RUN", "proxy_smoke": "NOT_RUN", "trivy": "NOT_RUN", "archive": "NOT_RUN"},
         "errors": [], "security_gate": "ERROR",
     }
     _write_json(report_dir / "qualification.json", report)
     cache_dir = Path(os.environ.get("TRIVY_CACHE_DIR", str(report_dir.parent / "qualified-nginx-trivy-cache")))
+    try:
+        report["docker_runtime"] = _docker_runtime(report_dir)
+        report["phase_status"]["docker_runtime"] = "PASS"
+    except Exception as error:
+        report["docker_runtime"] = {"error": str(error)}
+        report["phase_status"]["docker_runtime"] = "FAIL"
+        report["errors"].append({"phase": "docker_runtime", "error": str(error)})
     try:
         if not REVISION_RE.fullmatch(revision) or not IMAGE_RE.fullmatch(image):
             raise QualificationFailure("workflow source revision or local image tag is malformed")
@@ -310,7 +499,7 @@ def run(arguments: argparse.Namespace) -> int:
             report["phase_status"]["trivy"] = "FAIL"
             report["errors"].append({"phase": "trivy", "error": str(error)})
 
-    required = ("base_identity", "build", "runtime", "proxy_smoke", "trivy")
+    required = ("docker_runtime", "base_identity", "build", "runtime", "proxy_smoke", "trivy")
     if all(report["phase_status"][name] == "PASS" for name in required):
         try:
             report["archive"] = _save_qualified_image(image, report["local_image_identity"], report_dir)
@@ -330,12 +519,20 @@ def run(arguments: argparse.Namespace) -> int:
     _write_json(report_dir / "qualification-manifest.json", {
         "schema_version": 1, "source_revision": revision, "platform": PLATFORM, "base_index_digest": BASE_INDEX_DIGEST,
         "qualification": report["security_gate"], "local_image_identity": report.get("local_image_identity"),
-        "trivy": report.get("trivy"), "archive": report.get("archive"), "phase_status": report["phase_status"],
+        "docker_runtime": report.get("docker_runtime"), "trivy": report.get("trivy"),
+        "archive": report.get("archive"), "phase_status": report["phase_status"],
     })
+    driver_status = (report.get("docker_runtime") or {}).get("driver_status", "unavailable")
     lines = [
         "# Derived Nginx image qualification", "", "| Field | Result |", "|---|---|",
         f"| Source revision | `{revision}` |", f"| Base index | `{BASE_INDEX_DIGEST}` |", f"| Platform | `{PLATFORM}` |",
-        f"| Local image tag | `{image}` |", f"| Config digest | `{(report.get('local_image_identity') or {}).get('config_digest', 'unavailable')}` |",
+        f"| Local image tag | `{image}` |",
+        f"| Docker Engine | `{(report.get('docker_runtime') or {}).get('server_version', 'unavailable')}` |",
+        f"| Docker storage driver | `{(report.get('docker_runtime') or {}).get('storage_driver', 'unavailable')}` |",
+        f"| Docker driver status | `{json.dumps(driver_status, sort_keys=True)}` |",
+        f"| Docker inspect ID | `{(report.get('local_image_identity') or {}).get('docker_inspect_id', 'unavailable')}` |",
+        f"| Build manifest digest | `{(report.get('local_image_identity') or {}).get('build_manifest_digest', 'unavailable')}` |",
+        f"| Docker-save config digest | `{(report.get('archive') or {}).get('docker_save_config_digest', 'unavailable')}` |",
         f"| Trivy version | `{db_info.get('trivy_version', 'unavailable')}` |",
         f"| Trivy DB updated | `{vulnerability_db.get('UpdatedAt', 'unavailable')}` |",
         f"| HIGH | `{trivy_info.get('high_count', 'unavailable')}` |",
