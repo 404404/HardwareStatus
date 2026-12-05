@@ -542,8 +542,8 @@ def _run_registry_and_local_pull(inputs: dict, docker_config: Path, report: dict
         "driver_status": driver_status,
     }
     local_diagnostics = {}
-    image = _inspect_local_image(pinned_reference, inputs["platform"], identity, local_diagnostics)
     report["local_image_inspection"] = local_diagnostics
+    image = _inspect_local_image(pinned_reference, inputs["platform"], identity, local_diagnostics)
     saved_config = _saved_config_digest(pinned_reference, inputs["platform"])
     if saved_config != identity["config_digest"]:
         raise ExternalImageError("locally exported OCI config blob differs from the verified Registry config")
