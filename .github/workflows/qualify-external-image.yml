@@ -33,9 +33,6 @@ jobs:
       EXTERNAL_IMAGE_REF: ${{ inputs.image_ref }}
       EXTERNAL_IMAGE_DIGEST: ${{ inputs.digest }}
       EXTERNAL_IMAGE_PLATFORM: ${{ inputs.platform }}
-      REPORT_DIR: ${{ runner.temp }}/external-image-qualification
-      DOCKER_CONFIG: ${{ runner.temp }}/external-image-docker-config
-      TRIVY_CACHE_DIR: ${{ runner.temp }}/external-image-trivy-cache
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -46,10 +43,17 @@ jobs:
           python-version: "3.14.10"
 
       - name: Prepare isolated report and anonymous Docker configuration
-        run: >-
-          python3 scripts/qualify_external_image.py prepare
-          --output-dir "$REPORT_DIR"
-          --docker-config "$DOCKER_CONFIG"
+        shell: bash
+        run: |
+          set -euo pipefail
+          report_dir="$RUNNER_TEMP/external-image-qualification"
+          docker_config="$RUNNER_TEMP/external-image-docker-config"
+          trivy_cache_dir="$RUNNER_TEMP/external-image-trivy-cache"
+          printf 'REPORT_DIR=%s\nDOCKER_CONFIG=%s\nTRIVY_CACHE_DIR=%s\n' \
+            "$report_dir" "$docker_config" "$trivy_cache_dir" >> "$GITHUB_ENV"
+          python3 scripts/qualify_external_image.py prepare \
+            --output-dir "$report_dir" \
+            --docker-config "$docker_config"
 
       - name: Validate dispatch input without shell interpolation
         id: validate-input
