@@ -1,0 +1,98 @@
+name: Qualify external container image
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_ref:
+        description: Public registry image reference, for example docker.io/library/nginx:1.30.8-alpine3.24
+        required: true
+        type: string
+      digest:
+        description: Exact lowercase sha256 digest for the registry image/index
+        required: true
+        type: string
+      platform:
+        description: Target OCI platform
+        required: true
+        default: linux/amd64
+        type: choice
+        options:
+          - linux/amd64
+          - linux/arm64
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      EXTERNAL_IMAGE_REF: ${{ inputs.image_ref }}
+      EXTERNAL_IMAGE_DIGEST: ${{ inputs.digest }}
+      EXTERNAL_IMAGE_PLATFORM: ${{ inputs.platform }}
+      REPORT_DIR: ${{ runner.temp }}/external-image-qualification
+      DOCKER_CONFIG: ${{ runner.temp }}/external-image-docker-config
+      TRIVY_CACHE_DIR: ${{ runner.temp }}/external-image-trivy-cache
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
+        with:
+          python-version: "3.14.10"
+
+      - name: Prepare isolated report and anonymous Docker configuration
+        run: >-
+          python3 scripts/qualify_external_image.py prepare
+          --output-dir "$REPORT_DIR"
+          --docker-config "$DOCKER_CONFIG"
+
+      - name: Validate dispatch input without shell interpolation
+        id: validate-input
+        run: >-
+          python3 scripts/qualify_external_image.py validate
+          --output-dir "$REPORT_DIR"
+
+      - name: Install checksum-verified pinned Trivy
+        if: steps.validate-input.outcome == 'success'
+        run: bash scripts/install_trivy.sh "$RUNNER_TEMP/trivy-bin"
+
+      - name: Verify OCI identity, scan image, and generate SPDX SBOM
+        id: qualify-image
+        if: steps.validate-input.outcome == 'success'
+        continue-on-error: true
+        run: >-
+          python3 scripts/qualify_external_image.py scan
+          --output-dir "$REPORT_DIR"
+          --cache-dir "$TRIVY_CACHE_DIR"
+          --docker-config "$DOCKER_CONFIG"
+          --trivy "$RUNNER_TEMP/trivy-bin/trivy"
+
+      - name: Enforce complete scan and zero HIGH/CRITICAL findings
+        if: always()
+        run: >-
+          python3 scripts/qualify_external_image.py enforce
+          --report "$REPORT_DIR/qualification.json"
+
+      - name: Add readable summary
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f "$REPORT_DIR/summary.md" ]]; then
+            cat "$REPORT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '%s\n' '# External image qualification' '' 'Qualification report was not produced; see the uploaded diagnostic artifact.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
+        if: always()
+        with:
+          name: external-image-qualification-${{ github.run_id }}
+          path: ${{ runner.temp }}/external-image-qualification/
+          if-no-files-found: warn
+          retention-days: 30
