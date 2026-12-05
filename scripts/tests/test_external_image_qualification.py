@@ -201,6 +201,44 @@ class ExternalImageQualificationTests(unittest.TestCase):
             ), self.assertRaises(MODULE.ExternalImageError):
                 MODULE._inspect_local_image(reference, "linux/amd64", identity)
 
+    def test_docker_environment_diagnostics_are_json_serializable(self):
+        manifest_digest = "sha256:" + "b" * 64
+        config_digest = "sha256:" + "c" * 64
+        inputs = {
+            "repository": "docker.io/library/nginx",
+            "immutable_reference": "docker.io/library/nginx@" + IMAGE_DIGEST,
+            "digest": IMAGE_DIGEST,
+            "platform": "linux/amd64",
+        }
+        identity = {
+            "index_digest": IMAGE_DIGEST,
+            "platform_manifest_digest": manifest_digest,
+            "config_digest": config_digest,
+        }
+        local_image = {
+            "Id": config_digest,
+            "Os": "linux",
+            "Architecture": "amd64",
+            "RepoDigests": ["docker.io/library/nginx@" + manifest_digest],
+            "Descriptor": {"digest": manifest_digest},
+        }
+        mocked_results = [
+            SimpleNamespace(stdout=b""),
+            SimpleNamespace(stdout=b"29.4.2\n"),
+            SimpleNamespace(stdout=b"overlayfs\n"),
+            SimpleNamespace(stdout=b'[["driver-type","io.containerd.snapshotter.v1"]]'),
+            SimpleNamespace(stdout=json.dumps([local_image]).encode("utf-8")),
+        ]
+        report = {}
+        with patch.object(MODULE, "resolve_registry_identity", return_value=identity), \
+                patch.object(MODULE, "_run", side_effect=mocked_results), \
+                patch.object(MODULE, "_saved_config_digest", return_value=config_digest):
+            MODULE._run_registry_and_local_pull(inputs, pathlib.Path("/tmp/docker-config"), report)
+        json.dumps(report)
+        self.assertEqual(report["docker_environment"]["engine_version"], "29.4.2")
+        self.assertEqual(report["docker_environment"]["storage_driver"], "overlayfs")
+        self.assertEqual(report["local_image_inspection"]["repo_digests"], local_image["RepoDigests"])
+
     def test_vulnerability_summary_counts_high_and_critical_without_suppression(self):
         report = {
             "SchemaVersion": 2,

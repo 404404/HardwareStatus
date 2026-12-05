@@ -515,24 +515,26 @@ def _run_registry_and_local_pull(inputs: dict, docker_config: Path, report: dict
         timeout=900,
         env=environment,
     )
-    docker_version = _run(
+    docker_version_result = _run(
         ["docker", "version", "--format", "{{.Server.Version}}"],
         operation="record Docker Engine version",
         timeout=60,
-    ).stdout.strip()
-    driver = _run(
+    )
+    driver_result = _run(
         ["docker", "info", "--format", "{{.Driver}}"],
         operation="record Docker storage driver",
         timeout=60,
-    ).stdout.strip()
+    )
     driver_status_result = _run(
         ["docker", "info", "--format", "{{json .DriverStatus}}"],
         operation="record Docker image-store metadata",
         timeout=60,
     )
     try:
-        driver_status = json.loads(driver_status_result.stdout)
-    except json.JSONDecodeError as exc:
+        docker_version = docker_version_result.stdout.decode("utf-8").strip()
+        driver = driver_result.stdout.decode("utf-8").strip()
+        driver_status = json.loads(driver_status_result.stdout.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ExternalImageError("Docker image-store metadata is invalid JSON") from exc
     report["docker_environment"] = {
         "engine_version": docker_version,
