@@ -128,10 +128,10 @@ func TestVirtualRegistryRequiresExplicitScopeAndTargetAuthority(t *testing.T) {
 		t.Fatalf("registry client type = %q", got)
 	}
 	for name, mutate := range map[string]func(*RegistryDevice){
-		"missing-execution-location": func(value *RegistryDevice) { value.ExecutionLocation = "" },
+		"missing-execution-location":    func(value *RegistryDevice) { value.ExecutionLocation = "" },
 		"missing-configured-collectors": func(value *RegistryDevice) { value.ConfiguredCollectors = nil },
-		"wrong-collector":           func(value *RegistryDevice) { value.AllowedCollectors = []string{"unifi", "docker"} },
-		"missing-target":             func(value *RegistryDevice) { value.AllowedTargets = nil },
+		"wrong-collector":               func(value *RegistryDevice) { value.AllowedCollectors = []string{"unifi", "docker"} },
+		"missing-target":                func(value *RegistryDevice) { value.AllowedTargets = nil },
 		"legacy-ingestion": func(value *RegistryDevice) {
 			value.Ingestion = IngestionOwnership{Mode: "legacy", ActiveProtocol: stringPointer("legacy_single_device")}
 		},
@@ -202,10 +202,18 @@ func TestVirtualEnvelopeMustMatchRegisteredCollectionAuthority(t *testing.T) {
 	}
 	mutations := map[string]func(*DeviceUpdateEnvelope){
 		"wrong-location": func(value *DeviceUpdateEnvelope) { value.CollectionContext.ExecutionLocation = "other-runner" },
-		"wrong-target": func(value *DeviceUpdateEnvelope) { item := value.CollectionContext.Collectors["unifi"]; item.TargetID = "other-device"; value.CollectionContext.Collectors["unifi"] = item },
-		"wrong-source": func(value *DeviceUpdateEnvelope) { item := value.CollectionContext.Collectors["unifi"]; item.Sources = []string{"remote_api"}; value.CollectionContext.Collectors["unifi"] = item },
+		"wrong-target": func(value *DeviceUpdateEnvelope) {
+			item := value.CollectionContext.Collectors["unifi"]
+			item.TargetID = "other-device"
+			value.CollectionContext.Collectors["unifi"] = item
+		},
+		"wrong-source": func(value *DeviceUpdateEnvelope) {
+			item := value.CollectionContext.Collectors["unifi"]
+			item.Sources = []string{"remote_api"}
+			value.CollectionContext.Collectors["unifi"] = item
+		},
 		"host-metric": func(value *DeviceUpdateEnvelope) { value.Stats["cpu"] = json.RawMessage(`50`) },
-		"hostname": func(value *DeviceUpdateEnvelope) { value.Device.Hostname = stringPointer("container-host") },
+		"hostname":    func(value *DeviceUpdateEnvelope) { value.Device.Hostname = stringPointer("container-host") },
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {
@@ -229,7 +237,6 @@ func TestVirtualEnvelopeMustMatchRegisteredCollectionAuthority(t *testing.T) {
 		})
 	}
 }
-
 
 func TestRegistryNormalizesAndBoundsEasyTierExpectationCIDRs(t *testing.T) {
 	data := fixture(t, "valid", "registry-v2-only.json")
