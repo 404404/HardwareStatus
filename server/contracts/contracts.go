@@ -85,15 +85,32 @@ type RegistryDefaults struct {
 }
 
 type RegistryDevice struct {
-	ID                  string               `json:"id"`
-	DisplayName         string               `json:"display_name"`
-	ExpectedFQDN        *string              `json:"expected_fqdn"`
-	Enabled             *bool                `json:"enabled"`
-	Order               int                  `json:"order"`
-	Tags                []string             `json:"tags"`
-	Group               *string              `json:"group"`
-	Ingestion           IngestionOwnership   `json:"ingestion"`
-	EasyTierExpectation *EasyTierExpectation `json:"easytier_expectation,omitempty"`
+	ID                   string               `json:"id"`
+	DisplayName          string               `json:"display_name"`
+	ExpectedFQDN         *string              `json:"expected_fqdn"`
+	Enabled              *bool                `json:"enabled"`
+	Order                int                  `json:"order"`
+	Tags                 []string             `json:"tags"`
+	Group                *string              `json:"group"`
+	Ingestion            IngestionOwnership   `json:"ingestion"`
+	EasyTierExpectation  *EasyTierExpectation `json:"easytier_expectation,omitempty"`
+	ClientType           string               `json:"client_type,omitempty"`
+	ExecutionLocation    string               `json:"execution_location,omitempty"`
+	AllowedCollectors    []string             `json:"allowed_collectors,omitempty"`
+	ConfiguredCollectors []string             `json:"configured_collectors,omitempty"`
+	AllowedSources       map[string][]string  `json:"allowed_sources,omitempty"`
+	AllowedTargets       map[string][]string  `json:"allowed_targets,omitempty"`
+}
+
+type CollectionSourceContext struct {
+	TargetID string   `json:"target_id"`
+	Sources  []string `json:"sources"`
+}
+
+type CollectionContext struct {
+	ClientType        string                             `json:"client_type"`
+	ExecutionLocation string                             `json:"execution_location"`
+	Collectors        map[string]CollectionSourceContext `json:"collectors"`
 }
 
 // EasyTierExpectation is an operator-authored comparison target. It is never
@@ -143,10 +160,11 @@ type EnvelopeDevice struct {
 }
 
 type DeviceUpdateEnvelope struct {
-	SchemaVersion int                        `json:"schema_version"`
-	Device        EnvelopeDevice             `json:"device"`
-	CollectedAt   string                     `json:"collected_at"`
-	Stats         map[string]json.RawMessage `json:"stats"`
+	SchemaVersion     int                        `json:"schema_version"`
+	Device            EnvelopeDevice             `json:"device"`
+	CollectedAt       string                     `json:"collected_at"`
+	CollectionContext *CollectionContext         `json:"collection_context,omitempty"`
+	Stats             map[string]json.RawMessage `json:"stats"`
 }
 
 type SuccessResponse struct {
@@ -305,6 +323,71 @@ func ValidateRegistry(registry *DeviceRegistry, now time.Time) error {
 	for index := range registry.Devices {
 		device := &registry.Devices[index]
 		prefix := fmt.Sprintf("devices[%d]", index)
+		if device.ClientType == "" {
+			device.ClientType = "physical"
+		}
+		if device.ClientType != "physical" && device.ClientType != "virtual" {
+			return contractError(prefix+".client_type", "must be physical or virtual")
+		}
+		configuredSeen := map[string]bool{}
+		for _, collector := range device.ConfiguredCollectors {
+			if !allowedRegistryCollector(collector) || configuredSeen[collector] {
+				return contractError(prefix+".configured_collectors", "contains an unsupported or duplicate collector")
+			}
+			configuredSeen[collector] = true
+		}
+		if device.ClientType == "virtual" {
+			if device.Ingestion.Mode != "device_v2" || device.Ingestion.ActiveProtocol == nil || *device.Ingestion.ActiveProtocol != "device_v2" {
+				return contractError(prefix+".ingestion", "Virtual devices require Device v2 as the sole active protocol")
+			}
+			if !validHumanText(strings.TrimSpace(device.ExecutionLocation), 128) || strings.TrimSpace(device.ExecutionLocation) != device.ExecutionLocation {
+				return contractError(prefix+".execution_location", "is required and must be bounded text")
+			}
+			if len(device.AllowedCollectors) == 0 || len(device.AllowedCollectors) > 8 {
+				return contractError(prefix+".allowed_collectors", "must explicitly authorize 1..8 supported collectors")
+			}
+			allowed := map[string]bool{}
+			for _, collector := range device.AllowedCollectors {
+				if !virtualRegistryCollector(collector) || allowed[collector] {
+					return contractError(prefix+".allowed_collectors", "contains an unsupported or duplicate collector")
+				}
+				allowed[collector] = true
+			}
+			if len(device.ConfiguredCollectors) == 0 || len(device.ConfiguredCollectors) > len(allowed) {
+				return contractError(prefix+".configured_collectors", "must identify at least one allowed collector")
+			}
+			for _, collector := range device.ConfiguredCollectors {
+				if !allowed[collector] {
+					return contractError(prefix+".configured_collectors", "contains a collector not authorized by the Registry")
+				}
+			}
+			if len(device.AllowedSources) != len(allowed) || len(device.AllowedTargets) != len(allowed) {
+				return contractError(prefix, "must define source and target authority for each allowed collector")
+			}
+			for collector := range allowed {
+				sources, sourceOK := device.AllowedSources[collector]
+				targets, targetOK := device.AllowedTargets[collector]
+				if !sourceOK || len(sources) == 0 || len(sources) > 2 || !targetOK || len(targets) == 0 || len(targets) > 16 {
+					return contractError(prefix, "has incomplete source or target authority for a collector")
+				}
+				seenSources := map[string]bool{}
+				for _, source := range sources {
+					if !registrySourceAllowed(collector, source) || seenSources[source] {
+						return contractError(prefix+".allowed_sources."+collector, "contains an unsupported or duplicate source")
+					}
+					seenSources[source] = true
+				}
+				seenTargets := map[string]bool{}
+				for _, target := range targets {
+					if !deviceIDPattern.MatchString(target) || seenTargets[target] {
+						return contractError(prefix+".allowed_targets."+collector, "contains an invalid or duplicate target ID")
+					}
+					seenTargets[target] = true
+				}
+			}
+		} else if device.ExecutionLocation != "" || len(device.AllowedCollectors) != 0 || len(device.AllowedSources) != 0 || len(device.AllowedTargets) != 0 {
+			return contractError(prefix, "physical devices must not define virtual collection authority")
+		}
 		if !ValidateDeviceID(device.ID) {
 			return contractError(prefix+".id", "is invalid")
 		}
@@ -365,6 +448,120 @@ func ValidateRegistry(registry *DeviceRegistry, now time.Time) error {
 	return nil
 }
 
+// ValidateRegisteredCollectionContext makes Registry policy authoritative.
+// A client cannot opt into Virtual scope or grant itself new data domains.
+func allowedRegistryCollector(value string) bool {
+	switch value {
+	case "hardware", "filesystem", "smart", "docker", "hermes", "unifi", "lucky", "easytier":
+		return true
+	default:
+		return false
+	}
+}
+
+func virtualRegistryCollector(value string) bool {
+	return value == "unifi" || value == "easytier" || value == "lucky"
+}
+
+func registrySourceAllowed(collector, source string) bool {
+	switch collector {
+	case "unifi":
+		return source == "remote_api" || source == "remote_ssh"
+	case "easytier":
+		return source == "local" || source == "push"
+	case "lucky":
+		return source == "local" || source == "remote_api"
+	default:
+		return source == "local"
+	}
+}
+
+func ValidateRegisteredCollectionContext(device RegistryDevice, envelope *DeviceUpdateEnvelope) error {
+	if envelope == nil {
+		return contractError("envelope", "is required")
+	}
+	clientType := device.ClientType
+	if clientType == "" {
+		clientType = "physical"
+	}
+	context := envelope.CollectionContext
+	if clientType == "physical" {
+		if context != nil {
+			return contractError("collection_context", "is not permitted for a physical device")
+		}
+		return nil
+	}
+	if clientType != "virtual" || context == nil {
+		return contractError("collection_context", "does not match the registered client type")
+	}
+	if context.ClientType != "virtual" || context.ExecutionLocation != device.ExecutionLocation ||
+		!validHumanText(context.ExecutionLocation, 128) || envelope.Device.Hostname != nil {
+		return contractError("collection_context", "identity or execution location does not match the registry")
+	}
+	if len(device.AllowedCollectors) == 0 || len(context.Collectors) != len(device.ConfiguredCollectors) {
+		return contractError("collection_context.collectors", "does not match registered collector scope")
+	}
+	configured := map[string]bool{}
+	allowedCollectors := map[string]bool{}
+	for _, name := range device.ConfiguredCollectors {
+		configured[name] = true
+	}
+	for _, name := range device.AllowedCollectors {
+		allowedCollectors[name] = true
+	}
+	for name, collector := range context.Collectors {
+		if !configured[name] || !allowedCollectors[name] || !deviceIDPattern.MatchString(collector.TargetID) || len(collector.Sources) == 0 || len(collector.Sources) > 2 {
+			return contractError("collection_context.collectors", "contains an unauthorized collector or target")
+		}
+		allowedSources := map[string]bool{}
+		for _, source := range device.AllowedSources[name] {
+			allowedSources[source] = true
+		}
+		seen := map[string]bool{}
+		for _, source := range collector.Sources {
+			if !allowedSources[source] || seen[source] {
+				return contractError("collection_context.collectors."+name+".sources", "contains an unregistered source")
+			}
+			seen[source] = true
+		}
+		targetAllowed := false
+		for _, target := range device.AllowedTargets[name] {
+			targetAllowed = targetAllowed || target == collector.TargetID
+		}
+		if !targetAllowed {
+			return contractError("collection_context.collectors."+name+".target_id", "is not registered")
+		}
+		if _, exists := envelope.Stats[name]; !exists {
+			return contractError("stats."+name, "is required for a configured Virtual collector")
+		}
+	}
+	for name := range configured {
+		if _, exists := context.Collectors[name]; !exists {
+			return contractError("collection_context.collectors."+name, "is required for a configured Virtual collector")
+		}
+	}
+	for key := range envelope.Stats {
+		if key != "extension_version" && key != "client_build" && !configured[key] {
+			return contractError("stats."+key, "is not authorized for a Virtual device")
+		}
+	}
+	return nil
+}
+
+func ValidateCollectionContext(context *CollectionContext, deviceID string, collectedAt string, stats map[string]json.RawMessage) error {
+	if context == nil {
+		return contractError("collection_context", "is required")
+	}
+	envelope := &DeviceUpdateEnvelope{
+		SchemaVersion:     2,
+		Device:            EnvelopeDevice{ID: deviceID},
+		CollectedAt:       collectedAt,
+		CollectionContext: context,
+		Stats:             stats,
+	}
+	return ValidateDeviceUpdateEnvelope(envelope)
+}
+
 func ValidateEasyTierExpectation(expectation *EasyTierExpectation) error {
 	if expectation == nil {
 		return nil
@@ -411,6 +608,14 @@ func canonicalInternalCIDR(value string) (string, error) {
 
 func NormalizeRegistry(registry *DeviceRegistry) {
 	for index := range registry.Devices {
+		device := &registry.Devices[index]
+		sort.Strings(device.AllowedCollectors)
+		for _, values := range device.AllowedSources {
+			sort.Strings(values)
+		}
+		for _, values := range device.AllowedTargets {
+			sort.Strings(values)
+		}
 		expectation := registry.Devices[index].EasyTierExpectation
 		if expectation == nil {
 			continue
@@ -610,6 +815,45 @@ func ValidateDeviceUpdateEnvelope(envelope *DeviceUpdateEnvelope) error {
 	}
 	if len(envelope.Stats) == 0 {
 		return contractError("stats", "must be a non-empty object")
+	}
+	if envelope.CollectionContext != nil {
+		if envelope.CollectionContext.ClientType != "virtual" ||
+			!validHumanText(envelope.CollectionContext.ExecutionLocation, 128) ||
+			len(envelope.CollectionContext.Collectors) == 0 || len(envelope.CollectionContext.Collectors) > 8 {
+			return contractError("collection_context", "is invalid")
+		}
+		if _, exists := envelope.Stats["extension_version"]; !exists {
+			return contractError("stats.extension_version", "is required for a Virtual report")
+		}
+		for name, source := range envelope.CollectionContext.Collectors {
+			if !virtualRegistryCollector(name) || !deviceIDPattern.MatchString(source.TargetID) || len(source.Sources) == 0 || len(source.Sources) > 2 {
+				return contractError("collection_context.collectors", "is invalid")
+			}
+			if name != "unifi" && len(source.Sources) != 1 {
+				return contractError("collection_context.collectors."+name, "requires exactly one authoritative source")
+			}
+			seen := map[string]bool{}
+			for _, kind := range source.Sources {
+				if !registrySourceAllowed(name, kind) || seen[kind] {
+					return contractError("collection_context.collectors."+name, "contains an invalid source")
+				}
+				seen[kind] = true
+			}
+			if _, exists := envelope.Stats[name]; !exists {
+				return contractError("stats."+name, "is required for each Virtual collector")
+			}
+		}
+		for key := range envelope.Stats {
+			if key != "extension_version" && key != "client_build" {
+				if _, exists := envelope.CollectionContext.Collectors[key]; !exists {
+					return contractError("stats."+key, "has no Virtual collection source")
+				}
+			}
+		}
+		if envelope.Device.Hostname != nil {
+			return contractError("device.hostname", "is not permitted for a Virtual report")
+		}
+		return nil
 	}
 	for _, key := range []string{"extension_version", "hardware", "docker", "hermes", "lucky"} {
 		if _, exists := envelope.Stats[key]; !exists {

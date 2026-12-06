@@ -275,6 +275,29 @@ class ClientV2MockTests(unittest.TestCase):
                 stats={"custom": "x" * (1 << 20)},
             )
 
+    def test_virtual_envelope_rejects_hostname_and_requires_context(self):
+        config = resolve_client_config(file_values={
+            "server_url": "https://status.example.invalid",
+            "device_id": "site-68",
+            "token_file": "/run/secrets/token",
+            "mode": "virtual",
+            "execution_location": "synthetic-runner",
+            "unified_collectors": {
+                "hardware": {"enabled": False}, "filesystem": {"enabled": False},
+                "smart": {"enabled": False}, "docker": {"enabled": False},
+                "hermes": {"enabled": False}, "lucky": {"enabled": False},
+                "easytier": {"enabled": False},
+                "unifi": {"enabled": True, "target_id": "udw-test",
+                           "ssh": {"enabled": True}, "api": {"enabled": False}},
+            },
+        })
+        stats = {"extension_version": "1.0-draft", "unifi": {"synthetic": True}}
+        envelope = build_envelope(config, collected_at="2026-12-06T00:00:00Z", stats=stats)
+        self.assertEqual(envelope["collection_context"]["client_type"], "virtual")
+        self.assertNotIn("hostname", envelope["device"])
+        with self.assertRaises(ClientContractError):
+            build_envelope(config, collected_at="2026-12-06T00:00:00Z", stats=stats, hostname="container-host")
+
     def test_retry_schedule_is_pure_bounded_and_resets_by_attempt(self):
         values = [
             retry_delay_seconds(attempt, jitter_fraction=1.0)

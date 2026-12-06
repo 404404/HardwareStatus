@@ -47,7 +47,9 @@ class ClientArgumentTests(unittest.TestCase):
         )
         for filename in ("client-linux.py", "client-psutil.py"):
             with self.subTest(client=filename):
-                namespace = runpy.run_path(str(CLIENT_DIR / filename))
+                psutil_module = sys.modules.get("psutil") or types.ModuleType("psutil")
+                with mock.patch.dict(sys.modules, {"psutil": psutil_module}):
+                    namespace = runpy.run_path(str(CLIENT_DIR / filename))
                 captured = {}
 
                 class CapturingCollector(object):
@@ -170,6 +172,101 @@ class ClientArgumentTests(unittest.TestCase):
             namespaces[0]["_device_v2_stats_collector"],
             namespaces[1]["_device_v2_stats_collector"],
         )
+
+    def test_both_entrypoints_virtual_stats_omit_execution_host_metrics(self):
+        if "psutil" not in sys.modules and importlib.util.find_spec("psutil") is None:
+            sys.modules["psutil"] = types.ModuleType("psutil")
+        for filename in ("client-linux.py", "client-psutil.py"):
+            namespace = runpy.run_path(str(CLIENT_DIR / filename))
+
+            class FakeExtensions:
+                virtual_collectors = ("unifi",)
+
+                def extension_payload(self):
+                    return {
+                        "extension_version": "1.0-draft",
+                        "unifi": {"collection_status": "available"},
+                        "hardware": {"temperature_c": 42},
+                        "docker": {"container_count": 999},
+                        "client_build": {"version": "3.2-test"},
+                    }
+
+                def virtual_extension_payload(self):
+                    payload = self.extension_payload()
+                    return {key: payload[key] for key in ("extension_version", "unifi", "client_build")}
+
+            stats = namespace["_device_v2_stats_collector"](FakeExtensions(), "virtual")()
+            self.assertEqual(set(stats), {"extension_version", "unifi", "client_build"})
+            self.assertNotIn("cpu", stats)
+            self.assertNotIn("memory_total", stats)
+            self.assertNotIn("hdd_total", stats)
+            self.assertNotIn("os", stats)
+
+    def test_both_entrypoints_use_virtual_collector_without_host_initializer(self):
+        from multi_device_contracts import ClientV2Config
+
+        config = ClientV2Config(
+            server_url="https://status.example.invalid",
+            device_id="site-test",
+            device_name=None,
+            device_fqdn=None,
+            token_file="/run/secrets/token",
+            mode="virtual",
+            execution_location="synthetic-runner",
+            unified_collectors={
+                "hardware": {"enabled": False},
+                "filesystem": {"enabled": False, "probes": []},
+                "smart": {"enabled": False},
+                "docker": {"enabled": False},
+                "hermes": {"enabled": False},
+                "lucky": {"enabled": False},
+                "easytier": {"enabled": False},
+                "unifi": {"enabled": True},
+            },
+        )
+        for filename in ("client-linux.py", "client-psutil.py"):
+            with self.subTest(client=filename):
+                psutil_module = sys.modules.get("psutil") or types.ModuleType("psutil")
+                with mock.patch.dict(sys.modules, {"psutil": psutil_module}):
+                    namespace = runpy.run_path(str(CLIENT_DIR / filename))
+                captured = {}
+
+                class CapturingCollector:
+                    def __init__(self, **kwargs):
+                        captured.update(kwargs)
+
+                class NeverHostCollector:
+                    def __init__(self, **_kwargs):
+                        raise AssertionError("Virtual Client initialized HostExtensionCollector")
+
+                class FakeUniFi:
+                    def __init__(self, _config):
+                        pass
+
+                with mock.patch.dict(
+                    namespace["_device_v2_extension_collector"].__globals__,
+                    {
+                        "HostExtensionCollector": NeverHostCollector,
+                        "VirtualExtensionCollector": CapturingCollector,
+                        "UniFiDomainCollector": FakeUniFi,
+                        "collect_client_build": lambda protocol: {"protocol": protocol},
+                    },
+                ), mock.patch(
+                    "client_config_v1.materialize_unified_collectors",
+                    return_value={
+                        "lucky": {"enabled": False},
+                        "easytier": {"enabled": False},
+                        "unifi": {
+                            "enabled": True, "target_id": "udw-site-68", "profile": "auto",
+                            "host": "192.0.2.1", "port": 22, "interval_seconds": 60,
+                            "ssh": {"enabled": True, "username": "root", "credential_file": "/run/synthetic", "known_hosts_file": "/run/synthetic-known-hosts", "port": 22},
+                            "api": {"enabled": False},
+                        },
+                    },
+                ):
+                    namespace["_device_v2_extension_collector"](config, [])
+                self.assertEqual(captured["collectors"], ["unifi"])
+                self.assertEqual(set(captured), {"collectors", "unifi_collector", "lucky_collector", "easytier_collector", "client_build", "easytier_interval", "unifi_interval"})
 
     def test_carrier_latency_probe_surface_is_removed(self):
         legacy_probe_terms = (

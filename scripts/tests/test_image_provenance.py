@@ -13,6 +13,9 @@ from unittest.mock import patch
 
 SCRIPT = pathlib.Path(__file__).parents[1] / "validate_image_provenance.py"
 sys.path.insert(0, str(SCRIPT.parent))
+sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "tests"))
+from client_compatibility_contract import CLIENT_3_0_1
+from test_candidate_publish_state import parse_workflow
 SPEC = importlib.util.spec_from_file_location("validate_image_provenance", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
@@ -68,6 +71,29 @@ def validate(payload):
 
 
 class ImageProvenanceTests(unittest.TestCase):
+    def test_pr_images_job_runs_authenticated_fixed_3_0_1_client_interop_smoke(self):
+        root = pathlib.Path(__file__).parents[2]
+        workflow = parse_workflow(root / ".github/workflows/ci.yml")
+        steps = workflow["jobs"]["images"]["steps"]
+        names = {step.get("name"): step for step in steps}
+        smoke = names["Run authenticated 3.0.1 Physical Client compatibility smoke"]
+
+        self.assertEqual(
+            smoke["env"]["CLIENT_3_0_1_IMAGE"], CLIENT_3_0_1["image"]
+        )
+        self.assertIn("--client-baseline-3-0-1", smoke["run"])
+        self.assertIn("--client-version 3.0.1", smoke["run"])
+        self.assertIn(
+            "--client-source-sha " + CLIENT_3_0_1["revision"], smoke["run"]
+        )
+        self.assertIn("--rc3-client-image \"$RC3_CLIENT_IMAGE\"", smoke["run"])
+        self.assertIn("--catalog-revision \"$CATALOG_REVISION\"", smoke["run"])
+        self.assertIn("--runtime-report", smoke["run"])
+        self.assertLess(
+            steps.index(names["Run shared local image qualification without registry writes"]),
+            steps.index(smoke),
+        )
+
     def test_3_0_runtime_provenance_is_explicit_and_fail_closed(self):
         config = {"Labels": dict(MODULE.SERVER_RUNTIME_LABELS)}
         MODULE.validate_runtime_labels(config, component="server", version="3.0")

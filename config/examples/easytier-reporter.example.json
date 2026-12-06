@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "site_id": "site-68",
+  "source_id": "router-68-easytier",
+  "receiver_url": "https://virtual-client.example.invalid:19443/api/v1/reports/easytier",
+  "reporter_token_file": "/run/secrets/easytier-reporter-token",
+  "tls_ca_file": "/run/secrets/hardwarestatus-ca.crt",
+  "cli_path": "/usr/local/bin/easytier-cli",
+  "rpc_portal": "127.0.0.1:15888",
+  "timeout_seconds": 5,
+  "interval_seconds": 60,
+  "stale_seconds": 180,
+  "administrative_role": "site_router"
+}

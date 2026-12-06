@@ -25,7 +25,7 @@ import subprocess
 import threading
 import platform
 
-from host_collector import HostExtensionCollector, add_extension_payload, collect_client_build
+from host_collector import HostExtensionCollector, VirtualExtensionCollector, add_extension_payload, collect_client_build
 from device_client_config import ClientMode, load_client_selection
 from device_client_transport import (
     create_device_v2_runner,
@@ -399,7 +399,12 @@ def byte_str(object):
         print(type(object))
 
 
-def _device_v2_stats_collector(extension_collector):
+def _device_v2_stats_collector(extension_collector, mode="physical"):
+    if mode == "virtual":
+        def collect_virtual():
+            return extension_collector.virtual_extension_payload()
+        return collect_virtual
+
     cpu_cores = get_cpu_cores()
 
     def collect():
@@ -462,11 +467,12 @@ def _run_device_v2(config, extension_collector):
 
     runner = create_device_v2_runner(
         config,
-        collect_stats=_device_v2_stats_collector(extension_collector),
-        apply_monitors=apply_monitors,
+        collect_stats=_device_v2_stats_collector(extension_collector, config.mode),
+        apply_monitors=apply_monitors if config.mode == "physical" else (lambda _monitors: None),
     )
     extension_collector.start()
-    get_realtime_data()
+    if config.mode == "physical":
+        get_realtime_data()
     runner.run_forever()
 
 
@@ -502,6 +508,8 @@ def _device_v2_extension_collector(config, arguments):
             warning_days=lucky_values.get("warning_days", 30),
             version_check_ttl=lucky_values.get("version_check_ttl", 21600),
             verify_tls=bool(lucky_values.get("verify_tls", True)),
+            source=lucky_values.get("source", "local"),
+            ca_file=lucky_values.get("ca_file"),
         )
         easy_values = runtime.get("easytier") or {"enabled": False}
         easy_env = {
@@ -513,7 +521,13 @@ def _device_v2_extension_collector(config, arguments):
         }
         if easy_values.get("administrative_role") is not None:
             easy_env["EASYTIER_ADMINISTRATIVE_ROLE"] = str(easy_values["administrative_role"])
-        easytier_collector = EasyTierCollector(environ=easy_env)
+        if easy_values.get("enabled") and easy_values.get("source", "local") == "local":
+            easytier_collector = EasyTierCollector(environ=easy_env)
+        elif easy_values.get("enabled") and easy_values.get("source") == "push":
+            from external_report_receiver import receiver_from_config
+            easytier_collector = receiver_from_config(easy_values["receiver"])
+        else:
+            easytier_collector = None
         unifi_values = runtime.get("unifi") or {"enabled": False}
         unifi_collector = None
         if unifi_values.get("enabled"):
@@ -540,11 +554,23 @@ def _device_v2_extension_collector(config, arguments):
                 connect_timeout_seconds=unifi_values.get("connect_timeout_seconds", 10),
                 interval_seconds=unifi_values.get("interval_seconds", 60),
                 api=api_config,
+                target_id=unifi_values.get("target_id"),
             ))
         hardware_enabled = bool((unified.get("hardware") or {}).get("enabled"))
         filesystem_enabled = bool((unified.get("filesystem") or {}).get("enabled"))
         docker_enabled = bool((unified.get("docker") or {}).get("enabled"))
         hermes_enabled = bool((unified.get("hermes") or {}).get("enabled"))
+    if config.mode == "virtual":
+        virtual_collectors = [name for name in ("unifi", "easytier", "lucky") if (unified.get(name) or {}).get("enabled")]
+        return VirtualExtensionCollector(
+            collectors=virtual_collectors,
+            unifi_collector=unifi_collector,
+            lucky_collector=lucky_collector if (unified.get("lucky") or {}).get("enabled") else None,
+            easytier_collector=easytier_collector,
+            client_build=collect_client_build(protocol="device_v2"),
+            easytier_interval=(easy_values.get("interval_seconds", 30) if easy_values.get("enabled") else 30),
+            unifi_interval=(unifi_values.get("interval_seconds", 60) if unifi_values.get("enabled") else 60),
+        )
     kwargs = dict(
         smart_devices=smart_devices,
         primary_smart_device=config.primary_smart_device,

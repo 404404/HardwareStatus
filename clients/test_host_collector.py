@@ -14,6 +14,7 @@ from pathlib import Path
 from host_collector import (
     EXTENSION_VERSION,
     HostExtensionCollector,
+    VirtualExtensionCollector,
     _docker_request,
     add_extension_payload,
     atomic_write_json,
@@ -169,6 +170,46 @@ class SemanticSmartRunner(object):
 
 
 class HostCollectorTests(unittest.TestCase):
+    def test_virtual_collector_never_initializes_host_collector_or_probes_host(self):
+        started = []
+
+        class FakeThread:
+            def __init__(self, *, target=None, args=(), name=None, daemon=None):
+                self.name = name
+
+            def start(self):
+                started.append(self.name)
+
+        class RemoteUniFi:
+            config = type("Config", (), {"profile_hint": "auto", "interval_seconds": 60})()
+
+            def collect(self):
+                return {"collection_status": "available", "observed": True}
+
+        with patch("host_collector.collect_host_os", side_effect=AssertionError("host OS read")), \
+             patch("host_collector.collect_system_identity", side_effect=AssertionError("host identity read")), \
+             patch("host_collector.collect_cpu_model", side_effect=AssertionError("CPU read")), \
+             patch("host_collector.collect_cpu_details", side_effect=AssertionError("CPU detail read")), \
+             patch("host_collector.collector_from_environment", side_effect=AssertionError("local Lucky init")), \
+             patch("host_collector.easytier_collector_from_environment", side_effect=AssertionError("local EasyTier init")), \
+             patch("host_collector.threading.Thread", FakeThread):
+            collector = VirtualExtensionCollector(
+                collectors=("unifi",),
+                unifi_collector=RemoteUniFi(),
+            )
+            collector.start()
+        self.assertEqual(started, ["virtual-unifi-collector"])
+        self.assertFalse(hasattr(collector, "host_os"))
+        self.assertFalse(hasattr(collector, "cpu_model"))
+        payload = collector.extension_payload()
+        self.assertEqual(set(payload), {"extension_version", "unifi"})
+
+    def test_virtual_collector_rejects_local_only_collectors(self):
+        with self.assertRaisesRegex(ValueError, "collector scope is invalid"):
+            VirtualExtensionCollector(collectors=("hardware",))
+        with self.assertRaisesRegex(ValueError, "without a configured source"):
+            VirtualExtensionCollector(collectors=("unifi",))
+
     def test_preferred_filesystem_usage_uses_largest_healthy_authorized_probe(self):
         hardware = {
             "storage": {

@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "defaults": {
+    "default_device_id": "site-68",
+    "stale_seconds": 300,
+    "offline_seconds": 900
+  },
+  "devices": [
+    {
+      "id": "site-68",
+      "display_name": "Site 68",
+      "expected_fqdn": null,
+      "enabled": true,
+      "order": 90,
+      "tags": ["virtual", "network"],
+      "group": "sites",
+      "ingestion": {
+        "mode": "device_v2",
+        "active_protocol": "device_v2",
+        "cutover_not_after": null
+      },
+      "client_type": "virtual",
+      "execution_location": "synology-rs820",
+      "allowed_collectors": ["unifi"],
+      "configured_collectors": ["unifi"],
+      "allowed_sources": {"unifi": ["remote_ssh"]},
+      "allowed_targets": {"unifi": ["udw-site-68"]}
+    }
+  ]
+}

@@ -81,6 +81,45 @@ func TestPersistenceEasyTierCountMetadataRetainsWirePresenceAndValidation(t *tes
 	}
 }
 
+func TestRestoreVirtualContextValidatesEveryRegisteredCollector(t *testing.T) {
+	device := testRegistryDevice("site-8", "Site 8", 10, true, "device_v2", nil)
+	device.ClientType = "virtual"
+	device.ExecutionLocation = "rs820-preview"
+	device.AllowedCollectors = []string{"unifi", "lucky", "easytier"}
+	device.ConfiguredCollectors = []string{"unifi", "lucky", "easytier"}
+	device.AllowedSources = map[string][]string{
+		"unifi": {"remote_api"}, "lucky": {"remote_api"}, "easytier": {"push"},
+	}
+	device.AllowedTargets = map[string][]string{
+		"unifi": {"udm-site-8"}, "lucky": {"lucky-site-8"}, "easytier": {"pc-site-8"},
+	}
+	context := contracts.CollectionContext{
+		ClientType: "virtual", ExecutionLocation: "rs820-preview",
+		Collectors: map[string]contracts.CollectionSourceContext{
+			"unifi":    {TargetID: "udm-site-8", Sources: []string{"remote_api"}},
+			"lucky":    {TargetID: "lucky-site-8", Sources: []string{"remote_api"}},
+			"easytier": {TargetID: "pc-site-8", Sources: []string{"push"}},
+		},
+	}
+	raw, err := json.Marshal(context)
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted := contracts.PersistedDevice{
+		DeviceID:            "site-8",
+		CollectedAt:         stringPointer(time.Now().UTC().Format(time.RFC3339)),
+		RuntimeObservations: map[string]json.RawMessage{"collection_context": raw},
+		Domains:             map[string]json.RawMessage{},
+	}
+	node := &NodeState{DeviceID: "site-8", ClientType: "virtual", RegistryDefinition: device}
+	if err := restorePersistedDeviceFields(node, persisted); err != nil {
+		t.Fatalf("multi-collector Virtual context failed restore validation: %v", err)
+	}
+	if node.CollectionContext == nil || len(node.CollectionContext.Collectors) != 3 {
+		t.Fatalf("restored Virtual context lost collector scopes: %#v", node.CollectionContext)
+	}
+}
+
 func TestPersistenceEasyTierWireCountMetadataSurvivesServerRestart(t *testing.T) {
 	registry := testRegistry(testRegistryDevice("device-alpha", "Alpha", 10, true, "device_v2", nil))
 	app := newMultiDeviceTestApp(t, minimalTestConfig(), registry, contracts.LegacyMappingDocument{Version: 1})

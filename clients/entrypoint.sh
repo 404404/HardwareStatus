@@ -5,8 +5,9 @@ if [ "$#" -gt 0 ]; then
   exec "$@"
 fi
 
-case "${HERMES_EXPORT_ENABLED:-true}" in
-  1|true|TRUE|yes|YES|on|ON)
+CLIENT_MODE="$(python3 -c 'import json, os; p=os.environ.get("HARDWARESTATUS_CONFIG_FILE") or os.environ.get("HERMESSTATUS_CONFIG_FILE"); print(json.load(open(p, encoding="utf-8")).get("mode", "physical") if p else "physical")' 2>/dev/null || printf unknown)"
+case "$CLIENT_MODE:${HERMES_EXPORT_ENABLED:-true}" in
+  physical:1|physical:true|physical:TRUE|physical:yes|physical:YES|physical:on|physical:ON)
     (
       while :; do
         python3 /app/export-hermes-status.py || true

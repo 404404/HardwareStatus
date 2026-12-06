@@ -126,7 +126,7 @@ jobs:
       - name: Install schema test dependency
         run: python3 -m pip install --disable-pip-version-check --no-input "jsonschema==4.25.1"
       - run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
-      - run: python3 -m py_compile clients/client-linux.py clients/client-psutil.py clients/host_collector.py scripts/export-hermes-status.py scripts/hermes_config_summary.py
+      - run: python3 -m py_compile clients/client-linux.py clients/client-psutil.py clients/runtime_sampling.py clients/multi_device_contracts.py clients/client_config_v1.py clients/device_client_transport.py clients/host_collector.py clients/lucky_collector.py clients/easytier_reporter.py clients/external_report_receiver.py scripts/export-hermes-status.py scripts/hermes_config_summary.py
       - run: sh -n clients/entrypoint.sh && bash -n status.sh && bash -n scripts/install_trivy.sh
 
   client-runtime:
@@ -151,6 +151,7 @@ jobs:
           python3 -m py_compile
           clients/client-linux.py
           clients/client-psutil.py
+          clients/runtime_sampling.py
           clients/multi_device_contracts.py
           clients/client_config_v1.py
           clients/secure_file.py
@@ -158,6 +159,8 @@ jobs:
           clients/device_client_transport.py
           clients/host_collector.py
           clients/lucky_collector.py
+          clients/easytier_reporter.py
+          clients/external_report_receiver.py
           clients/easytier_collector.py
           clients/unifi_collector.py
           clients/unifi_model_catalog.py
@@ -193,6 +196,7 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
       - run: ADMIN_TOKEN=ci-placeholder docker compose -f docker-compose-server.yml config --quiet
       - run: SERVER=192.0.2.10 SERVERSTATUS_USER=ci-node PASSWORD=ci-placeholder CLIENT_PRIVILEGED=false HERMES_ROOT_HOST=/tmp/hermes CLIENT_STATUS_DIR_HOST=/tmp/client-status docker compose -f docker-compose-client.yml config --quiet
+      - run: HARDWARESTATUS_CLIENT_DIGEST=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa docker compose -f deploy/compose/client-virtual.example.yml config --quiet
 
   images:
     needs: [catalog, contracts, go, python, client-runtime, frontend, compose, security]
@@ -313,12 +317,36 @@ jobs:
             --catalog-schema-version "${{ needs.catalog.outputs.schema_version }}" \
             --catalog-sha256 "${{ needs.catalog.outputs.sha256 }}" \
             --output-dir "$RUNNER_TEMP"
+      - name: Run authenticated 3.0.1 Physical Client compatibility smoke
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          CATALOG_REVISION: ${{ needs.catalog.outputs.revision }}
+          CATALOG_SCHEMA_VERSION: ${{ needs.catalog.outputs.schema_version }}
+          CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
+          CLIENT_3_0_1_IMAGE: ghcr.io/404404/hardwarestatus-client@sha256:b56ed25cb1fff2ba99d872fad2f9788fcdf654b17dced24cb7cd985f175c390c
+          RC3_CLIENT_IMAGE: ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd
+        run: |
+          set -euo pipefail
+          python3 scripts/client_image_smoke.py \
+            --server-image "hardwarestatus-server:3.0-${SOURCE_SHA}" \
+            --client-image "$CLIENT_3_0_1_IMAGE" \
+            --rc3-client-image "$RC3_CLIENT_IMAGE" \
+            --source-sha "$SOURCE_SHA" \
+            --version 3.0 \
+            --client-version 3.0.1 \
+            --client-source-sha f1c968be3eda7fb932197acf1e7b86d9f01bfbf9 \
+            --client-baseline-3-0-1 \
+            --catalog-revision "$CATALOG_REVISION" \
+            --catalog-schema-version "$CATALOG_SCHEMA_VERSION" \
+            --catalog-sha256 "$CATALOG_SHA256" \
+            --runtime-report "$RUNNER_TEMP/hardwarestatus-client-runtime-3.0.1-smoke.json"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
         if: always()
         with:
           name: hardwarestatus-3.0-runtime-and-supply-chain-${{ steps.provenance.outputs.vcs_ref }}
           path: |
             ${{ runner.temp }}/hardwarestatus-client-runtime.json
+            ${{ runner.temp }}/hardwarestatus-client-runtime-3.0.1-smoke.json
             ${{ runner.temp }}/server.spdx.json
             ${{ runner.temp }}/client.spdx.json
             ${{ runner.temp }}/server-vulnerabilities.json

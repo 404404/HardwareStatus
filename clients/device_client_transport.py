@@ -328,7 +328,7 @@ class DeviceV2Runner:
                 self.config,
                 collected_at=collected_at,
                 stats=stats,
-                hostname=socket.gethostname(),
+                hostname=socket.gethostname() if self.config.mode == "physical" else None,
             )
             response = self.client.send(envelope)
             self.cache.update(response)

@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "mode": "virtual",
+  "execution_location": "synology-rs820",
+  "server": {
+    "url": "https://status.example.invalid:21443",
+    "verify_tls": true,
+    "connect_timeout_seconds": 10,
+    "read_timeout_seconds": 30,
+    "ca_file": "/run/secrets/preview-ca.crt"
+  },
+  "device": {
+    "id": "site-68",
+    "display_name": "Site 68",
+    "platform": "linux"
+  },
+  "collection": {"interval_seconds": 60},
+  "collectors": {
+    "hardware": {"enabled": false},
+    "filesystem": {"enabled": false},
+    "smart": {"enabled": false},
+    "docker": {"enabled": false},
+    "hermes": {"enabled": false},
+    "lucky": {"enabled": false},
+    "easytier": {"enabled": false},
+    "unifi": {
+      "enabled": true,
+      "target_id": "udw-site-68",
+      "host": "192.0.2.1",
+      "port": 22,
+      "interval_seconds": 60,
+      "ssh": {
+        "enabled": true,
+        "username": "root",
+        "password": "SYNTHETIC_NOT_A_CREDENTIAL",
+        "known_hosts": ["192.0.2.1 ssh-ed25519 AAAA_SYNTHETIC_KEY"],
+        "port": 22
+      },
+      "api": {"enabled": false}
+    }
+  }
+}

@@ -29,5 +29,6 @@ see [Rename compatibility](RENAME_COMPATIBILITY.md) and the root [README](../REA
 | [Client runtime compatibility](design/CLIENT_RUNTIME_COMPATIBILITY.md) | Historical 2.8 Python 3.8 contract, proposed 3.0 Python 3.14/Alpine 3.24 baseline, and DSM qualification boundary. |
 | [UniFi design](design/UNIFI_MONITORING.md) | Catalog authority, runtime identity, WAN/port ownership, and read-only transport. |
 | [Tokens.ci global module](TOKENSCI_GLOBAL_MODULE.md) | Server-only public-profile collector, privacy boundary, cached API, and Global-scope UI. |
+| [Virtual Client 3.2 design](design/VIRTUAL_CLIENT_3.2.md) | Draft per-site Client mode, per-collector targets, Registry authority, dashboard scope, persistence, and preview qualification. |
 
 Keep English and Chinese documents semantically synchronized in one change.
