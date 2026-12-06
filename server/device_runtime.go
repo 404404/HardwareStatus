@@ -120,19 +120,19 @@ func (a *App) rebuildNodesLocked(
 			}
 		}
 		node := &NodeState{
-			DeviceID:       device.ID,
-			LegacyUsername: a.deviceUsers[device.ID],
-			DisplayName:    device.DisplayName,
-			ExpectedFQDN:   cloneStringPointer(device.ExpectedFQDN),
-			Enabled:        enabled,
-			Order:          device.Order,
-			Ownership:      device.Ingestion,
-			ClientType:     device.ClientType,
+			DeviceID:           device.ID,
+			LegacyUsername:     a.deviceUsers[device.ID],
+			DisplayName:        device.DisplayName,
+			ExpectedFQDN:       cloneStringPointer(device.ExpectedFQDN),
+			Enabled:            enabled,
+			Order:              device.Order,
+			Ownership:          device.Ingestion,
+			ClientType:         device.ClientType,
 			RegistryDefinition: device,
-			Config:         server,
-			Extension:      newNotReportedExtensionSnapshot(now),
-			IdentityStatus: "unknown",
-			ProtocolMode:   "none",
+			Config:             server,
+			Extension:          newNotReportedExtensionSnapshot(now),
+			IdentityStatus:     "unknown",
+			ProtocolMode:       "none",
 		}
 		if old := oldNodes[device.ID]; old != nil && old.ClientType == device.ClientType {
 			copyNodeRuntime(node, old, disconnect)
