@@ -108,8 +108,8 @@ type CollectionSourceContext struct {
 }
 
 type CollectionContext struct {
-	ClientType        string                            `json:"client_type"`
-	ExecutionLocation string                            `json:"execution_location"`
+	ClientType        string                             `json:"client_type"`
+	ExecutionLocation string                             `json:"execution_location"`
 	Collectors        map[string]CollectionSourceContext `json:"collectors"`
 }
 
@@ -160,9 +160,9 @@ type EnvelopeDevice struct {
 }
 
 type DeviceUpdateEnvelope struct {
-	SchemaVersion    int                        `json:"schema_version"`
-	Device           EnvelopeDevice             `json:"device"`
-	CollectedAt      string                     `json:"collected_at"`
+	SchemaVersion     int                        `json:"schema_version"`
+	Device            EnvelopeDevice             `json:"device"`
+	CollectedAt       string                     `json:"collected_at"`
 	CollectionContext *CollectionContext        `json:"collection_context,omitempty"`
 	Stats             map[string]json.RawMessage `json:"stats"`
 }
@@ -553,11 +553,11 @@ func ValidateCollectionContext(context *CollectionContext, deviceID string, coll
 		return contractError("collection_context", "is required")
 	}
 	envelope := &DeviceUpdateEnvelope{
-		SchemaVersion: 2,
-		Device: EnvelopeDevice{ID: deviceID},
-		CollectedAt: collectedAt,
+		SchemaVersion:     2,
+		Device:            EnvelopeDevice{ID: deviceID},
+		CollectedAt:       collectedAt,
 		CollectionContext: context,
-		Stats: stats,
+		Stats:             stats,
 	}
 	return ValidateDeviceUpdateEnvelope(envelope)
 }
