@@ -71,7 +71,7 @@ type NodeState struct {
 	IdentityStatus             string
 	ProtocolMode               string
 	ClientType                 string
-	RegistryDefinition          contracts.RegistryDevice
+	RegistryDefinition         contracts.RegistryDevice
 	ReportedName               *string
 	ReportedFQDN               *string
 	ReportedHostname           *string

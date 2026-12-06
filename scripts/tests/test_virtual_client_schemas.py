@@ -2,6 +2,7 @@
 
 import copy
 import json
+import sys
 import unittest
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -11,6 +12,9 @@ from jsonschema import Draft202012Validator, FormatChecker, RefResolver
 
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "clients"))
+from unifi_collector import not_configured_unifi
+
 FORMAT_CHECKER = FormatChecker()
 
 
@@ -71,11 +75,13 @@ class VirtualClientSchemaTests(unittest.TestCase):
                 "collectors": {"unifi": {"target_id": "udw-site-68", "sources": ["remote_ssh"]}},
             },
         })
+        virtual_server["unifi"] = not_configured_unifi()
         for key in (
             "host", "online4", "online6", "uptime", "uptime_seconds", "load_1", "load_5", "load_15",
             "tcp_count", "udp_count", "process_count", "thread_count", "network_rx", "network_tx",
             "network_in", "network_out", "cpu", "cpu_cores", "cpu_model", "memory_total", "memory_used",
             "swap_total", "swap_used", "hdd_total", "hdd_used", "hardware", "docker", "hermes",
+            "lucky", "easytier", "client_build", "easytier_expectation", "collection_diagnostics",
         ):
             virtual_server.pop(key, None)
         validator.validate(virtual)
@@ -84,7 +90,10 @@ class VirtualClientSchemaTests(unittest.TestCase):
         bad_virtual["servers"][0]["host"] = "container-host"
         self.assertTrue(list(validator.iter_errors(bad_virtual)))
 
-        physical["servers"][0].pop("host", None)
+        physical_server = physical["servers"][0]
+        for key in ("hardware", "docker", "hermes", "lucky", "easytier", "client_build", "easytier_expectation", "collection_diagnostics"):
+            physical_server.pop(key, None)
+        physical_server.pop("host", None)
         self.assertTrue(list(validator.iter_errors(physical)))
 
 
