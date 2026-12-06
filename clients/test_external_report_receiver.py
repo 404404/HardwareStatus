@@ -24,7 +24,7 @@ class EasyTierReportReceiverTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)
         self.token_path = root / "reporter-token"
-        self.token_path.write_text("synthetic-reporter-token-value-0123456789\n", encoding="ascii")
+        self.token_path.write_text("SYNTHETIC_REPORTER_TOKEN_VALUE_0123456789\n", encoding="ascii")
         self.token_path.chmod(0o600)
         self.state_path = root / "state" / "easytier.json"
         self.now = dt.datetime(2026, 12, 6, 12, 0, tzinfo=dt.timezone.utc)
@@ -136,9 +136,9 @@ class EasyTierReportReceiverTests(unittest.TestCase):
     def test_state_binds_snapshot_to_reporter_credential_generation(self):
         self.receiver._accept(None, self._body())
         persisted = self.state_path.read_text(encoding="utf-8")
-        self.assertNotIn("synthetic-reporter-token-value", persisted)
+        self.assertNotIn("SYNTHETIC_REPORTER_TOKEN_VALUE_0123456789", persisted)
         self.assertEqual(json.loads(persisted)["credential_generation"], hashlib.sha256(self.receiver._token).hexdigest())
-        self.token_path.write_text("rotated-reporter-token-value-0123456789\n", encoding="ascii")
+        self.token_path.write_text("ROTATED_REPORTER_TOKEN_VALUE_0123456789\n", encoding="ascii")
         self.token_path.chmod(0o600)
         rotated = EasyTierReportReceiver({**self.receiver.config}, clock=lambda: self.now.timestamp())
         self.assertIsNone(rotated.collect()["reporting"]["last_success_at"])
@@ -147,7 +147,7 @@ class EasyTierReportReceiverTests(unittest.TestCase):
 
     def test_credential_rotation_persistence_failure_fails_only_receiver_closed(self):
         self.receiver._accept(None, self._body())
-        self.token_path.write_text("rotated-reporter-token-value-0123456789\n", encoding="ascii")
+        self.token_path.write_text("ROTATED_REPORTER_TOKEN_VALUE_0123456789\n", encoding="ascii")
         self.token_path.chmod(0o600)
         with patch.object(EasyTierReportReceiver, "_persist", side_effect=OSError("synthetic disk error")):
             unavailable = receiver_module.receiver_from_config(self.receiver.config)
@@ -207,7 +207,7 @@ class EasyTierReportReceiverTests(unittest.TestCase):
                 body = self._body()
                 request = (f"POST {receiver_module.REPORT_PATH} HTTP/1.1\r\nHost: localhost\r\n"
                            f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
-                           f"Authorization: Bearer synthetic-reporter-token-value-0123456789\r\nConnection: close\r\n\r\n").encode() + body
+                           f"Authorization: Bearer SYNTHETIC_REPORTER_TOKEN_VALUE_0123456789\r\nConnection: close\r\n\r\n").encode() + body
                 client.sendall(request)
                 response = client.recv(2048)
                 self.assertIn(b"200 OK", response)
@@ -215,7 +215,7 @@ class EasyTierReportReceiverTests(unittest.TestCase):
                 body = self._body()
                 headers = (f"POST {receiver_module.REPORT_PATH} HTTP/1.1\r\nHost: localhost\r\n"
                            f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
-                           "Authorization: Bearer synthetic-reporter-token-value-0123456789\r\n\r\n").encode()
+                           "Authorization: Bearer SYNTHETIC_REPORTER_TOKEN_VALUE_0123456789\r\n\r\n").encode()
                 body_stall.settimeout(1)
                 body_stall.sendall(headers + body[:1])
                 time.sleep(0.25)
