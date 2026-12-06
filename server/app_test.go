@@ -96,10 +96,7 @@ func TestVirtualStatsProjectionNeverFabricatesExecutionHostTelemetry(t *testing.
 	device.AllowedSources = map[string][]string{"unifi": {"remote_ssh"}}
 	device.AllowedTargets = map[string][]string{"unifi": {"udw-site-68"}}
 	registry := testRegistry(device)
-	app := newMultiDeviceTestApp(t, minimalTestConfig(), registry, contracts.LegacyMappingDocument{
-		Version:  1,
-		Mappings: []contracts.LegacyDeviceMapping{{Username: "s01", DeviceID: "site-68"}},
-	})
+	app := newMultiDeviceTestApp(t, minimalTestConfig(), registry, contracts.LegacyMappingDocument{Version: 1})
 
 	projected := app.SnapshotStats()["servers"].([]any)[0].(map[string]any)
 	for _, forbidden := range []string{
