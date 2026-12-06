@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Export already-qualified local 3.0 images for isolated Preview use."""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path, PurePosixPath
+
+
+SOURCE_URL = "https://github.com/404404/HardwareStatus"
+SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
+HEX256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+IMAGE_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+class ExportError(RuntimeError):
+    """Raised when local image identity cannot be proven."""
+
+
+def validate_inspect(
+    payload: object,
+    *,
+    component: str,
+    reference: str,
+    source_sha: str,
+    catalog_revision: str,
+    catalog_schema_version: int,
+    catalog_sha256: str,
+) -> dict:
+    if not isinstance(payload, list) or len(payload) != 1 or not isinstance(payload[0], dict):
+        raise ExportError("Docker inspect did not return exactly one image")
+    image = payload[0]
+    digest = image.get("Id")
+    if not isinstance(digest, str) or not IMAGE_DIGEST_PATTERN.fullmatch(digest):
+        raise ExportError("local image config identity is missing or malformed")
+    if image.get("Os") != "linux" or image.get("Architecture") != "amd64":
+        raise ExportError("local image platform is not linux/amd64")
+    repo_tags = image.get("RepoTags")
+    if not isinstance(repo_tags, list) or reference not in repo_tags:
+        raise ExportError("local image is not tagged with the exact expected candidate reference")
+    config = image.get("Config")
+    labels = config.get("Labels") if isinstance(config, dict) else None
+    if not isinstance(labels, dict):
+        raise ExportError("local image labels are missing")
+    expected = {
+        "org.opencontainers.image.title": f"HardwareStatus {component.title()}",
+        "org.opencontainers.image.version": "3.0",
+        "org.opencontainers.image.revision": source_sha,
+        "org.opencontainers.image.source": SOURCE_URL,
+        "io.hardwarestatus.component": component,
+        "io.hardwarestatus.unifi.catalog.revision": catalog_revision,
+        "io.hardwarestatus.unifi.catalog.schema_version": str(catalog_schema_version),
+        "io.hardwarestatus.unifi.catalog.sha256": catalog_sha256,
+    }
+    for key, value in expected.items():
+        if labels.get(key) != value:
+            raise ExportError(f"local image label does not match expected provenance: {key}")
+    return {
+        "reference": reference,
+        "platform": "linux/amd64",
+        "config_digest": digest,
+        "version": "3.0",
+        "revision": source_sha,
+        "component": component,
+        "catalog": {
+            "revision": catalog_revision,
+            "schema_version": catalog_schema_version,
+            "sha256": catalog_sha256,
+        },
+    }
+
+
+def inspect_image(reference: str, **identity: object) -> dict:
+    result = subprocess.run(
+        ["docker", "image", "inspect", reference],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise ExportError("Docker inspect returned invalid JSON") from exc
+    return validate_inspect(payload, reference=reference, **identity)
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify_saved_archive(path: Path, images: dict[str, dict]) -> None:
+    expected_by_reference = {
+        image["reference"]: image["config_digest"] for image in images.values()
+    }
+    try:
+        with tarfile.open(path, mode="r:gz") as archive:
+            try:
+                manifest_member = archive.getmember("manifest.json")
+            except KeyError as exc:
+                raise ExportError("Docker save archive has no manifest.json") from exc
+            if not manifest_member.isfile() or manifest_member.size > 1024 * 1024:
+                raise ExportError("Docker save manifest is not a bounded regular file")
+            manifest_stream = archive.extractfile(manifest_member)
+            if manifest_stream is None:
+                raise ExportError("Docker save manifest cannot be read")
+            manifest = json.loads(manifest_stream.read())
+            if not isinstance(manifest, list) or len(manifest) != len(images):
+                raise ExportError("Docker save archive has an unexpected image count")
+
+            seen_references: set[str] = set()
+            for entry in manifest:
+                if not isinstance(entry, dict):
+                    raise ExportError("Docker save manifest contains an invalid entry")
+                tags = entry.get("RepoTags")
+                config_path = entry.get("Config")
+                if (
+                    not isinstance(tags, list)
+                    or len(tags) != 1
+                    or tags[0] not in expected_by_reference
+                    or tags[0] in seen_references
+                ):
+                    raise ExportError("Docker save archive contains an unexpected image reference")
+                seen_references.add(tags[0])
+                if not isinstance(config_path, str):
+                    raise ExportError("Docker save entry has no config path")
+                safe_config_path = PurePosixPath(config_path)
+                if safe_config_path.is_absolute() or ".." in safe_config_path.parts:
+                    raise ExportError("Docker save config path is unsafe")
+                try:
+                    config_member = archive.getmember(config_path)
+                except KeyError as exc:
+                    raise ExportError("Docker save config blob is missing") from exc
+                if not config_member.isfile() or config_member.size > 4 * 1024 * 1024:
+                    raise ExportError("Docker save config blob is not a bounded regular file")
+                config_stream = archive.extractfile(config_member)
+                if config_stream is None:
+                    raise ExportError("Docker save config blob cannot be read")
+                config_digest = "sha256:" + hashlib.sha256(config_stream.read()).hexdigest()
+                if config_digest != expected_by_reference[tags[0]]:
+                    raise ExportError("Docker save config identity differs from inspected image")
+            if seen_references != set(expected_by_reference):
+                raise ExportError("Docker save archive omits a qualified image reference")
+    except (OSError, tarfile.TarError, json.JSONDecodeError) as exc:
+        raise ExportError("Docker save archive is invalid or incomplete") from exc
+
+
+def export_images(
+    *,
+    source_sha: str,
+    catalog_revision: str,
+    catalog_schema_version: int,
+    catalog_sha256: str,
+    output_dir: Path,
+) -> tuple[Path, Path]:
+    if not SHA_PATTERN.fullmatch(source_sha):
+        raise ExportError("source SHA must be a full lowercase Git SHA")
+    if not SHA_PATTERN.fullmatch(catalog_revision):
+        raise ExportError("Catalog revision must be a full lowercase Git SHA")
+    if (
+        isinstance(catalog_schema_version, bool)
+        or not isinstance(catalog_schema_version, int)
+        or catalog_schema_version != 2
+    ):
+        raise ExportError("Preview export requires Catalog schema 2")
+    if not HEX256_PATTERN.fullmatch(catalog_sha256):
+        raise ExportError("Catalog checksum must be a lowercase SHA-256")
+
+    candidate_tag = f"3.0-{source_sha}"
+    references = {
+        component: f"hardwarestatus-{component}:{candidate_tag}"
+        for component in ("server", "client")
+    }
+    identity = {
+        "source_sha": source_sha,
+        "catalog_revision": catalog_revision,
+        "catalog_schema_version": catalog_schema_version,
+        "catalog_sha256": catalog_sha256,
+    }
+    images = {
+        component: inspect_image(reference, component=component, **identity)
+        for component, reference in references.items()
+    }
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    archive_name = f"hardwarestatus-preview-images-{source_sha}.tar.gz"
+    archive_path = output_dir / archive_name
+    manifest_path = output_dir / "hardwarestatus-preview-image-manifest.json"
+    temporary_archive = output_dir / (archive_name + ".tmp")
+
+    try:
+        with tempfile.TemporaryFile() as stderr, temporary_archive.open("wb") as raw:
+            process = subprocess.Popen(
+                ["docker", "image", "save", references["server"], references["client"]],
+                stdout=subprocess.PIPE,
+                stderr=stderr,
+            )
+            if process.stdout is None:
+                raise ExportError("Docker save did not provide an image stream")
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as compressed:
+                shutil.copyfileobj(process.stdout, compressed, length=1024 * 1024)
+            process.stdout.close()
+            return_code = process.wait()
+            if return_code != 0:
+                stderr.seek(0)
+                detail = stderr.read(4096).decode("utf-8", errors="replace").strip()
+                raise ExportError("Docker image save failed" + (f": {detail}" if detail else ""))
+        verify_saved_archive(temporary_archive, images)
+        os.replace(temporary_archive, archive_path)
+    except Exception:
+        temporary_archive.unlink(missing_ok=True)
+        raise
+
+    manifest = {
+        "schema_version": 1,
+        "source_sha": source_sha,
+        "product_version": "3.0",
+        "candidate_tag": candidate_tag,
+        "platform": "linux/amd64",
+        "catalog": {
+            "revision": catalog_revision,
+            "schema_version": catalog_schema_version,
+            "sha256": catalog_sha256,
+        },
+        "images": images,
+        "archive": {
+            "filename": archive_name,
+            "sha256": sha256_file(archive_path),
+            "size_bytes": archive_path.stat().st_size,
+        },
+        "qualification_scope": "Local PR CI images only; not registry-published or production-approved.",
+    }
+    temporary_manifest = manifest_path.with_suffix(".json.tmp")
+    temporary_manifest.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    os.replace(temporary_manifest, manifest_path)
+    return archive_path, manifest_path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source-sha", required=True)
+    parser.add_argument("--catalog-revision", required=True)
+    parser.add_argument("--catalog-schema-version", required=True, type=int)
+    parser.add_argument("--catalog-sha256", required=True)
+    parser.add_argument("--output-dir", required=True, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        archive, manifest = export_images(
+            source_sha=args.source_sha,
+            catalog_revision=args.catalog_revision,
+            catalog_schema_version=args.catalog_schema_version,
+            catalog_sha256=args.catalog_sha256,
+            output_dir=args.output_dir,
+        )
+    except (ExportError, OSError, subprocess.SubprocessError) as exc:
+        print(f"Preview image export failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"PREVIEW_ARCHIVE={archive}")
+    print(f"PREVIEW_ARCHIVE_SHA256={sha256_file(archive)}")
+    print(f"PREVIEW_MANIFEST={manifest}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

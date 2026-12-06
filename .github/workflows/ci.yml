@@ -340,6 +340,28 @@ jobs:
             --catalog-schema-version "$CATALOG_SCHEMA_VERSION" \
             --catalog-sha256 "$CATALOG_SHA256" \
             --runtime-report "$RUNNER_TEMP/hardwarestatus-client-runtime-3.0.1-smoke.json"
+      - name: Export exact qualified local images for isolated Preview
+        env:
+          SOURCE_SHA: ${{ steps.provenance.outputs.vcs_ref }}
+          CATALOG_REVISION: ${{ needs.catalog.outputs.revision }}
+          CATALOG_SCHEMA_VERSION: ${{ needs.catalog.outputs.schema_version }}
+          CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
+          OUTPUT_DIR: ${{ runner.temp }}/hardwarestatus-preview-export
+        run: |
+          set -euo pipefail
+          python3 scripts/export_preview_images.py \
+            --source-sha "$SOURCE_SHA" \
+            --catalog-revision "$CATALOG_REVISION" \
+            --catalog-schema-version "$CATALOG_SCHEMA_VERSION" \
+            --catalog-sha256 "$CATALOG_SHA256" \
+            --output-dir "$OUTPUT_DIR"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
+        if: success()
+        with:
+          name: hardwarestatus-3.2-preview-images-${{ steps.provenance.outputs.vcs_ref }}
+          path: ${{ runner.temp }}/hardwarestatus-preview-export/
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
         if: always()
         with:

@@ -1,14 +1,18 @@
 import copy
+import gzip
+import hashlib
 import importlib.util
 import inspect
+import io
 import json
 import pathlib
 import re
 import sys
+import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, Mock, patch
 
 
 SCRIPT = pathlib.Path(__file__).parents[1] / "validate_image_provenance.py"
@@ -24,6 +28,14 @@ SMOKE_SCRIPT = pathlib.Path(__file__).parents[1] / "client_image_smoke.py"
 SMOKE_SPEC = importlib.util.spec_from_file_location("client_image_smoke", SMOKE_SCRIPT)
 SMOKE = importlib.util.module_from_spec(SMOKE_SPEC)
 SMOKE_SPEC.loader.exec_module(SMOKE)
+
+PREVIEW_EXPORT_SCRIPT = pathlib.Path(__file__).parents[1] / "export_preview_images.py"
+PREVIEW_EXPORT_SPEC = importlib.util.spec_from_file_location(
+    "export_preview_images", PREVIEW_EXPORT_SCRIPT
+)
+PREVIEW_EXPORT = importlib.util.module_from_spec(PREVIEW_EXPORT_SPEC)
+sys.modules[PREVIEW_EXPORT_SPEC.name] = PREVIEW_EXPORT
+PREVIEW_EXPORT_SPEC.loader.exec_module(PREVIEW_EXPORT)
 
 
 REVISION = "a" * 40
@@ -71,6 +83,184 @@ def validate(payload):
 
 
 class ImageProvenanceTests(unittest.TestCase):
+    @staticmethod
+    def _preview_config_bytes(component):
+        return json.dumps(
+            {"architecture": "amd64", "component": component, "os": "linux"},
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+
+    def _preview_inspect(self, component, reference):
+        return [{
+            "Id": "sha256:" + hashlib.sha256(self._preview_config_bytes(component)).hexdigest(),
+            "Os": "linux",
+            "Architecture": "amd64",
+            "RepoTags": [reference],
+            "Config": {
+                "Labels": {
+                    "org.opencontainers.image.title": f"HardwareStatus {component.title()}",
+                    "org.opencontainers.image.version": "3.0",
+                    "org.opencontainers.image.revision": REVISION,
+                    "org.opencontainers.image.source": SOURCE,
+                    "io.hardwarestatus.component": component,
+                    "io.hardwarestatus.unifi.catalog.revision": "b" * 40,
+                    "io.hardwarestatus.unifi.catalog.schema_version": "2",
+                    "io.hardwarestatus.unifi.catalog.sha256": "c" * 64,
+                }
+            },
+        }]
+
+    def test_preview_export_requires_exact_platform_provenance_and_catalog(self):
+        reference = "hardwarestatus-server:3.0-" + REVISION
+        payload = self._preview_inspect("server", reference)
+        verified = PREVIEW_EXPORT.validate_inspect(
+            payload,
+            component="server",
+            reference=reference,
+            source_sha=REVISION,
+            catalog_revision="b" * 40,
+            catalog_schema_version=2,
+            catalog_sha256="c" * 64,
+        )
+        self.assertEqual(
+            verified["config_digest"],
+            "sha256:" + hashlib.sha256(self._preview_config_bytes("server")).hexdigest(),
+        )
+        self.assertEqual(verified["platform"], "linux/amd64")
+
+        mutations = (
+            (lambda item: item.update(Architecture="arm64"), "platform"),
+            (lambda item: item.update(Id="not-a-digest"), "config"),
+            (lambda item: item["Config"]["Labels"].update({
+                "org.opencontainers.image.revision": "f" * 40
+            }), "revision"),
+            (lambda item: item["Config"]["Labels"].update({
+                "io.hardwarestatus.unifi.catalog.sha256": "0" * 64
+            }), "Catalog"),
+            (lambda item: item.update(RepoTags=["hardwarestatus-server:latest"]), "tag"),
+        )
+        for mutate, label in mutations:
+            with self.subTest(invalid=label):
+                changed = copy.deepcopy(payload)
+                mutate(changed[0])
+                with self.assertRaises(PREVIEW_EXPORT.ExportError):
+                    PREVIEW_EXPORT.validate_inspect(
+                        changed,
+                        component="server",
+                        reference=reference,
+                        source_sha=REVISION,
+                        catalog_revision="b" * 40,
+                        catalog_schema_version=2,
+                        catalog_sha256="c" * 64,
+                    )
+
+    def test_preview_export_saves_only_verified_candidate_refs_and_hashes_archive(self):
+        class FakeDockerSave:
+            def __init__(self, command, **kwargs):
+                self.command = command
+                archive_bytes = io.BytesIO()
+                with tarfile.open(fileobj=archive_bytes, mode="w") as archive:
+                    entries = []
+                    for reference in command[3:]:
+                        component = "server" if reference.startswith("hardwarestatus-server:") else "client"
+                        config_name = component + ".json"
+                        config_bytes = self_test._preview_config_bytes(component)
+                        entries.append({"Config": config_name, "RepoTags": [reference], "Layers": []})
+                        member = tarfile.TarInfo(config_name)
+                        member.size = len(config_bytes)
+                        archive.addfile(member, io.BytesIO(config_bytes))
+                    manifest_bytes = json.dumps(entries, separators=(",", ":")).encode("utf-8")
+                    manifest_member = tarfile.TarInfo("manifest.json")
+                    manifest_member.size = len(manifest_bytes)
+                    archive.addfile(manifest_member, io.BytesIO(manifest_bytes))
+                self.stdout = io.BytesIO(archive_bytes.getvalue())
+
+            def wait(self):
+                return 0
+
+        def fake_inspect(command, **kwargs):
+            reference = command[-1]
+            component = "server" if reference.startswith("hardwarestatus-server:") else "client"
+            return SimpleNamespace(
+                stdout=json.dumps(self._preview_inspect(component, reference))
+            )
+
+        self_test = self
+        docker_save = Mock(side_effect=FakeDockerSave)
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(PREVIEW_EXPORT.subprocess, "run", side_effect=fake_inspect), \
+                patch.object(PREVIEW_EXPORT.subprocess, "Popen", docker_save):
+            archive, manifest_path = PREVIEW_EXPORT.export_images(
+                source_sha=REVISION,
+                catalog_revision="b" * 40,
+                catalog_schema_version=2,
+                catalog_sha256="c" * 64,
+                output_dir=pathlib.Path(directory),
+            )
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            with gzip.open(archive, "rb") as stream, tarfile.open(fileobj=stream, mode="r:") as saved:
+                self.assertEqual(set(saved.getnames()), {"server.json", "client.json", "manifest.json"})
+            self.assertEqual(manifest["archive"]["sha256"], PREVIEW_EXPORT.sha256_file(archive))
+            self.assertEqual(
+                manifest["images"]["server"]["config_digest"],
+                "sha256:" + hashlib.sha256(self._preview_config_bytes("server")).hexdigest(),
+            )
+            self.assertEqual(
+                manifest["images"]["client"]["config_digest"],
+                "sha256:" + hashlib.sha256(self._preview_config_bytes("client")).hexdigest(),
+            )
+            docker_save.assert_called_once_with([
+                "docker", "image", "save",
+                "hardwarestatus-server:3.0-" + REVISION,
+                "hardwarestatus-client:3.0-" + REVISION,
+            ], stdout=ANY, stderr=ANY)
+
+            wrong_archive_path = pathlib.Path(directory) / "wrong-config.tar.gz"
+            server_reference = "hardwarestatus-server:3.0-" + REVISION
+            expected_images = {"server": manifest["images"]["server"]}
+            wrong_config = self._preview_config_bytes("client")
+            with wrong_archive_path.open("wb") as raw, gzip.GzipFile(
+                filename="", mode="wb", fileobj=raw, mtime=0
+            ) as compressed, tarfile.open(fileobj=compressed, mode="w|") as saved:
+                wrong_manifest = json.dumps([{
+                    "Config": "server.json",
+                    "RepoTags": [server_reference],
+                    "Layers": [],
+                }]).encode("utf-8")
+                member = tarfile.TarInfo("manifest.json")
+                member.size = len(wrong_manifest)
+                saved.addfile(member, io.BytesIO(wrong_manifest))
+                member = tarfile.TarInfo("server.json")
+                member.size = len(wrong_config)
+                saved.addfile(member, io.BytesIO(wrong_config))
+            with self.assertRaises(PREVIEW_EXPORT.ExportError):
+                PREVIEW_EXPORT.verify_saved_archive(wrong_archive_path, expected_images)
+
+    def test_preview_export_workflow_is_after_qualification_and_uses_read_only_artifact(self):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        workflow = parse_workflow(root / ".github/workflows/ci.yml")
+        image_job = workflow["jobs"]["images"]
+        steps = image_job["steps"]
+        names = {step.get("name"): index for index, step in enumerate(steps) if step.get("name")}
+        export = names["Export exact qualified local images for isolated Preview"]
+        smoke = names["Run authenticated 3.0.1 Physical Client compatibility smoke"]
+        qualify = names["Run shared local image qualification without registry writes"]
+        self.assertGreater(export, smoke)
+        self.assertGreater(export, qualify)
+        self.assertIn("scripts/export_preview_images.py", steps[export]["run"])
+        self.assertIn('"$SOURCE_SHA"', steps[export]["run"])
+        upload = steps[export + 1]
+        self.assertEqual(
+            upload["uses"],
+            "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+        )
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        self.assertEqual(upload["if"], "success()")
+        self.assertEqual(image_job.get("permissions"), None)
+        self.assertEqual(workflow.get("permissions", {}).get("contents"), "read")
+        self.assertNotIn("packages", workflow.get("permissions", {}))
+
     def test_pr_images_job_runs_authenticated_fixed_3_0_1_client_interop_smoke(self):
         root = pathlib.Path(__file__).parents[2]
         workflow = parse_workflow(root / ".github/workflows/ci.yml")
