@@ -507,10 +507,10 @@ func extensionOpenAPISchemas() map[string]any {
 		"transport": map[string]any{"type": "string", "enum": []string{"udp", "tcp", "quic", "wg", "wss", "unknown"}}, "address_family": map[string]any{"type": "string", "enum": []string{"ipv4", "ipv6", "unknown"}}, "port": map[string]any{"type": []string{"integer", "null"}, "minimum": 1, "maximum": 65535}, "status": map[string]any{"type": "string", "enum": []string{"connected", "connecting", "disconnected", "unknown"}},
 	})
 	easyTierReporting := requiredObject([]string{"source_id", "report_id", "received_at", "last_attempt_at", "last_success_at", "last_attempt_status", "stale_after_seconds"}, map[string]any{
-		"source_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
-		"report_id": map[string]any{"type": []string{"string", "null"}, "maxLength": 36},
+		"source_id":   map[string]any{"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
+		"report_id":   map[string]any{"type": []string{"string", "null"}, "maxLength": 36},
 		"received_at": nullableString(MaxTimestampLength, "Reporter receive time"), "last_attempt_at": nullableString(MaxTimestampLength, "Most recent Reporter attempt"),
-		"last_success_at": nullableString(MaxTimestampLength, "Last successful Reporter collection time"),
+		"last_success_at":     nullableString(MaxTimestampLength, "Last successful Reporter collection time"),
 		"last_attempt_status": map[string]any{"type": "string", "enum": []string{"healthy", "degraded", "unavailable", "stale", "unsupported_version", "invalid_data", "never_received", "invalid_state"}},
 		"stale_after_seconds": map[string]any{"type": "integer", "minimum": 60, "maximum": 3600},
 	})
@@ -809,12 +809,12 @@ func extensionOpenAPISchemas() map[string]any {
 		[]string{"name", "type", "location", "extension_version", "received_at"},
 		map[string]any{
 			"name": stringOpenAPISchema(), "type": stringOpenAPISchema(), "host": stringOpenAPISchema(), "location": stringOpenAPISchema(),
-			"client_type": map[string]any{"type": "string", "enum": []string{"physical", "virtual"}},
-			"execution_location": stringOpenAPISchema(),
-			"allowed_collectors": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"client_type":           map[string]any{"type": "string", "enum": []string{"physical", "virtual"}},
+			"execution_location":    stringOpenAPISchema(),
+			"allowed_collectors":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"configured_collectors": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-			"collection_context": map[string]any{"type": "object"},
-			"online4": map[string]any{"type": "boolean"}, "online6": map[string]any{"type": "boolean"},
+			"collection_context":    map[string]any{"type": "object"},
+			"online4":               map[string]any{"type": "boolean"}, "online6": map[string]any{"type": "boolean"},
 			"enabled": map[string]any{"type": "boolean"}, "ingestion_mode": map[string]any{"type": "string", "enum": []string{"legacy", "device_v2", "cutover"}},
 			"uptime": stringOpenAPISchema(), "load_1": numberOpenAPISchema(), "load_5": numberOpenAPISchema(), "load_15": numberOpenAPISchema(),
 			"tcp_count": integerOpenAPISchema(), "udp_count": integerOpenAPISchema(), "process_count": integerOpenAPISchema(), "thread_count": integerOpenAPISchema(),
@@ -840,7 +840,7 @@ func extensionOpenAPISchemas() map[string]any {
 		"if": map[string]any{"properties": map[string]any{"client_type": map[string]any{"const": "virtual"}}, "required": []string{"client_type"}},
 		"then": map[string]any{
 			"required": []string{"execution_location", "allowed_collectors", "configured_collectors", "collection_context"},
-			"anyOf": []any{map[string]any{"required": []string{"unifi"}}, map[string]any{"required": []string{"easytier"}}, map[string]any{"required": []string{"lucky"}}},
+			"anyOf":    []any{map[string]any{"required": []string{"unifi"}}, map[string]any{"required": []string{"easytier"}}, map[string]any{"required": []string{"lucky"}}},
 			"not": map[string]any{"anyOf": []any{
 				map[string]any{"required": []string{"host"}},
 				map[string]any{"required": []string{"online4"}}, map[string]any{"required": []string{"online6"}},
@@ -850,7 +850,7 @@ func extensionOpenAPISchemas() map[string]any {
 			}},
 		},
 	}, map[string]any{
-		"if": map[string]any{"not": map[string]any{"properties": map[string]any{"client_type": map[string]any{"const": "virtual"}}, "required": []string{"client_type"}}},
+		"if":   map[string]any{"not": map[string]any{"properties": map[string]any{"client_type": map[string]any{"const": "virtual"}}, "required": []string{"client_type"}}},
 		"then": map[string]any{"required": []string{"host", "unifi"}},
 	}}
 	statsDocument := requiredObject(
