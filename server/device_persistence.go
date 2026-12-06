@@ -417,11 +417,11 @@ func restorePersistedDeviceFields(node *NodeState, persisted contracts.Persisted
 			validationStats[collector] = json.RawMessage(`{}`)
 		}
 		if err := contracts.ValidateRegisteredCollectionContext(node.RegistryDefinition, &contracts.DeviceUpdateEnvelope{
-			SchemaVersion: 2,
-			Device: contracts.EnvelopeDevice{ID: node.DeviceID},
-			CollectedAt: collectedAt,
+			SchemaVersion:     2,
+			Device:            contracts.EnvelopeDevice{ID: node.DeviceID},
+			CollectedAt:       collectedAt,
 			CollectionContext: &context,
-			Stats: validationStats,
+			Stats:             validationStats,
 		}); err != nil {
 			return errors.New("persisted collection context does not match the registry")
 		}
