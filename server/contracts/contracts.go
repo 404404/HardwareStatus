@@ -163,7 +163,7 @@ type DeviceUpdateEnvelope struct {
 	SchemaVersion     int                        `json:"schema_version"`
 	Device            EnvelopeDevice             `json:"device"`
 	CollectedAt       string                     `json:"collected_at"`
-	CollectionContext *CollectionContext        `json:"collection_context,omitempty"`
+	CollectionContext *CollectionContext         `json:"collection_context,omitempty"`
 	Stats             map[string]json.RawMessage `json:"stats"`
 }
 
