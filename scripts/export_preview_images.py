@@ -217,9 +217,9 @@ def verify_saved_archive(path: Path, images: dict[str, dict]) -> None:
                     or len(layer_paths) != len(expected["rootfs_diff_ids"])
                 ):
                     raise ExportError("Docker save layer list differs from inspected image")
-                for layer_path, expected_diff_id in zip(
+                for layer_index, (layer_path, expected_diff_id) in enumerate(zip(
                     layer_paths, expected["rootfs_diff_ids"], strict=True
-                ):
+                )):
                     if not isinstance(layer_path, str):
                         raise ExportError("Docker save layer path is invalid")
                     safe_layer_path = PurePosixPath(layer_path)
@@ -235,14 +235,29 @@ def verify_saved_archive(path: Path, images: dict[str, dict]) -> None:
                     if layer_stream is None:
                         raise ExportError("Docker save layer cannot be read")
                     layer_digest = hashlib.sha256()
-                    for chunk in iter(lambda: layer_stream.read(1024 * 1024), b""):
-                        layer_digest.update(chunk)
-                    if "sha256:" + layer_digest.hexdigest() != expected_diff_id:
-                        raise ExportError("Docker save layer content differs from inspected image")
+                    prefix = layer_stream.read(4)
+                    layer_stream.seek(0)
+                    compressed_layer = prefix == b"\x1f\x8b"
+                    if compressed_layer:
+                        with gzip.GzipFile(fileobj=layer_stream, mode="rb") as uncompressed:
+                            for chunk in iter(lambda: uncompressed.read(1024 * 1024), b""):
+                                layer_digest.update(chunk)
+                    else:
+                        for chunk in iter(lambda: layer_stream.read(1024 * 1024), b""):
+                            layer_digest.update(chunk)
+                    actual_diff_id = "sha256:" + layer_digest.hexdigest()
+                    if actual_diff_id != expected_diff_id:
+                        layer_format = "gzip" if compressed_layer else "uncompressed"
+                        raise ExportError(
+                            f"Docker save layer {layer_index} ({layer_format}, "
+                            f"size={layer_member.size}, prefix={prefix.hex()}) "
+                            f"DiffID differs from inspect: expected {expected_diff_id}, "
+                            f"archive {actual_diff_id}"
+                        )
                 expected["docker_save_config_digest"] = config_digest
             if seen_references != set(expected_by_reference):
                 raise ExportError("Docker save archive omits a qualified image reference")
-    except (OSError, tarfile.TarError, json.JSONDecodeError) as exc:
+    except (EOFError, OSError, tarfile.TarError, json.JSONDecodeError) as exc:
         raise ExportError("Docker save archive is invalid or incomplete") from exc
 
 
