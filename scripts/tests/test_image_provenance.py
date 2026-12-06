@@ -45,6 +45,7 @@ PRODUCT_VERSION = "3.0"
 CANDIDATE_TAG = "3.0-" + REVISION
 PREVIEW_LAYER_BYTES = b"synthetic Docker layer tar payload"
 PREVIEW_LAYER_DIFF_ID = "sha256:" + hashlib.sha256(PREVIEW_LAYER_BYTES).hexdigest()
+PREVIEW_LAYER_ARCHIVE_BYTES = gzip.compress(PREVIEW_LAYER_BYTES, mtime=0)
 
 
 def valid_inspect():
@@ -198,8 +199,8 @@ class ImageProvenanceTests(unittest.TestCase):
                         member.size = len(config_bytes)
                         archive.addfile(member, io.BytesIO(config_bytes))
                         member = tarfile.TarInfo(layer_name)
-                        member.size = len(PREVIEW_LAYER_BYTES)
-                        archive.addfile(member, io.BytesIO(PREVIEW_LAYER_BYTES))
+                        member.size = len(PREVIEW_LAYER_ARCHIVE_BYTES)
+                        archive.addfile(member, io.BytesIO(PREVIEW_LAYER_ARCHIVE_BYTES))
                     manifest_bytes = json.dumps(entries, separators=(",", ":")).encode("utf-8")
                     manifest_member = tarfile.TarInfo("manifest.json")
                     manifest_member.size = len(manifest_bytes)
@@ -279,8 +280,8 @@ class ImageProvenanceTests(unittest.TestCase):
                 member.size = len(wrong_config)
                 saved.addfile(member, io.BytesIO(wrong_config))
                 member = tarfile.TarInfo("server/layer.tar")
-                member.size = len(PREVIEW_LAYER_BYTES)
-                saved.addfile(member, io.BytesIO(PREVIEW_LAYER_BYTES))
+                member.size = len(PREVIEW_LAYER_ARCHIVE_BYTES)
+                saved.addfile(member, io.BytesIO(PREVIEW_LAYER_ARCHIVE_BYTES))
             with self.assertRaises(PREVIEW_EXPORT.ExportError):
                 PREVIEW_EXPORT.verify_saved_archive(wrong_archive_path, expected_images)
 

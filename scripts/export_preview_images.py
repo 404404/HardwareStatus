@@ -237,7 +237,7 @@ def verify_saved_archive(path: Path, images: dict[str, dict]) -> None:
                     layer_digest = hashlib.sha256()
                     prefix = layer_stream.read(4)
                     layer_stream.seek(0)
-                    compressed_layer = prefix == b"\x1f\x8b"
+                    compressed_layer = prefix.startswith(b"\x1f\x8b")
                     if compressed_layer:
                         with gzip.GzipFile(fileobj=layer_stream, mode="rb") as uncompressed:
                             for chunk in iter(lambda: uncompressed.read(1024 * 1024), b""):
