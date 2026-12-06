@@ -106,10 +106,10 @@ func TestRestoreVirtualContextValidatesEveryRegisteredCollector(t *testing.T) {
 		t.Fatal(err)
 	}
 	persisted := contracts.PersistedDevice{
-		DeviceID: "site-8",
-		CollectedAt: stringPointer(time.Now().UTC().Format(time.RFC3339)),
+		DeviceID:            "site-8",
+		CollectedAt:         stringPointer(time.Now().UTC().Format(time.RFC3339)),
 		RuntimeObservations: map[string]json.RawMessage{"collection_context": raw},
-		Domains: map[string]json.RawMessage{},
+		Domains:             map[string]json.RawMessage{},
 	}
 	node := &NodeState{DeviceID: "site-8", ClientType: "virtual", RegistryDefinition: device}
 	if err := restorePersistedDeviceFields(node, persisted); err != nil {
