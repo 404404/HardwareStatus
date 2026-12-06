@@ -43,6 +43,8 @@ CREATED = "2026-07-21T00:00:00Z"
 SOURCE = "https://github.com/404404/HardwareStatus"
 PRODUCT_VERSION = "3.0"
 CANDIDATE_TAG = "3.0-" + REVISION
+PREVIEW_LAYER_BYTES = b"synthetic Docker layer tar payload"
+PREVIEW_LAYER_DIFF_ID = "sha256:" + hashlib.sha256(PREVIEW_LAYER_BYTES).hexdigest()
 
 
 def valid_inspect():
@@ -84,30 +86,53 @@ def validate(payload):
 
 class ImageProvenanceTests(unittest.TestCase):
     @staticmethod
-    def _preview_config_bytes(component):
+    def _preview_labels(component):
+        return {
+            "org.opencontainers.image.title": f"HardwareStatus {component.title()}",
+            "org.opencontainers.image.version": "3.0",
+            "org.opencontainers.image.revision": REVISION,
+            "org.opencontainers.image.source": SOURCE,
+            "io.hardwarestatus.component": component,
+            "io.hardwarestatus.unifi.catalog.revision": "b" * 40,
+            "io.hardwarestatus.unifi.catalog.schema_version": "2",
+            "io.hardwarestatus.unifi.catalog.sha256": "c" * 64,
+        }
+
+    @classmethod
+    def _preview_config_bytes(cls, component):
         return json.dumps(
-            {"architecture": "amd64", "component": component, "os": "linux"},
+            {
+                "architecture": "amd64",
+                "os": "linux",
+                "created": "2026-07-21T00:00:00Z",
+                "config": {
+                    "Env": ["MODE=" + component],
+                    "Entrypoint": ["/entrypoint"],
+                    "WorkingDir": "/app",
+                    "Labels": cls._preview_labels(component),
+                },
+                "rootfs": {"type": "layers", "diff_ids": [PREVIEW_LAYER_DIFF_ID]},
+                "history": [],
+            },
             sort_keys=True,
             separators=(",", ":"),
         ).encode("utf-8")
 
     def _preview_inspect(self, component, reference):
         return [{
-            "Id": "sha256:" + hashlib.sha256(self._preview_config_bytes(component)).hexdigest(),
+            # The active image-store Id may differ from a Docker-save config
+            # reserialization; the archive is linked by config semantics and RootFS.
+            "Id": "sha256:" + ("d" if component == "server" else "e") * 64,
             "Os": "linux",
             "Architecture": "amd64",
+            "Created": "2026-07-21T00:00:00Z",
             "RepoTags": [reference],
+            "RootFS": {"Type": "layers", "Layers": [PREVIEW_LAYER_DIFF_ID]},
             "Config": {
-                "Labels": {
-                    "org.opencontainers.image.title": f"HardwareStatus {component.title()}",
-                    "org.opencontainers.image.version": "3.0",
-                    "org.opencontainers.image.revision": REVISION,
-                    "org.opencontainers.image.source": SOURCE,
-                    "io.hardwarestatus.component": component,
-                    "io.hardwarestatus.unifi.catalog.revision": "b" * 40,
-                    "io.hardwarestatus.unifi.catalog.schema_version": "2",
-                    "io.hardwarestatus.unifi.catalog.sha256": "c" * 64,
-                }
+                "Env": ["MODE=" + component],
+                "Entrypoint": ["/entrypoint"],
+                "WorkingDir": "/app",
+                "Labels": self._preview_labels(component),
             },
         }]
 
@@ -123,10 +148,7 @@ class ImageProvenanceTests(unittest.TestCase):
             catalog_schema_version=2,
             catalog_sha256="c" * 64,
         )
-        self.assertEqual(
-            verified["config_digest"],
-            "sha256:" + hashlib.sha256(self._preview_config_bytes("server")).hexdigest(),
-        )
+        self.assertEqual(verified["docker_inspect_id"], "sha256:" + "d" * 64)
         self.assertEqual(verified["platform"], "linux/amd64")
 
         mutations = (
@@ -166,10 +188,18 @@ class ImageProvenanceTests(unittest.TestCase):
                         component = "server" if reference.startswith("hardwarestatus-server:") else "client"
                         config_name = component + ".json"
                         config_bytes = self_test._preview_config_bytes(component)
-                        entries.append({"Config": config_name, "RepoTags": [reference], "Layers": []})
+                        layer_name = component + "/layer.tar"
+                        entries.append({
+                            "Config": config_name,
+                            "RepoTags": [reference],
+                            "Layers": [layer_name],
+                        })
                         member = tarfile.TarInfo(config_name)
                         member.size = len(config_bytes)
                         archive.addfile(member, io.BytesIO(config_bytes))
+                        member = tarfile.TarInfo(layer_name)
+                        member.size = len(PREVIEW_LAYER_BYTES)
+                        archive.addfile(member, io.BytesIO(PREVIEW_LAYER_BYTES))
                     manifest_bytes = json.dumps(entries, separators=(",", ":")).encode("utf-8")
                     manifest_member = tarfile.TarInfo("manifest.json")
                     manifest_member.size = len(manifest_bytes)
@@ -200,15 +230,19 @@ class ImageProvenanceTests(unittest.TestCase):
             )
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             with gzip.open(archive, "rb") as stream, tarfile.open(fileobj=stream, mode="r:") as saved:
-                self.assertEqual(set(saved.getnames()), {"server.json", "client.json", "manifest.json"})
+                self.assertEqual(set(saved.getnames()), {
+                    "server.json",
+                    "server/layer.tar",
+                    "client.json",
+                    "client/layer.tar",
+                    "manifest.json",
+                })
             self.assertEqual(manifest["archive"]["sha256"], PREVIEW_EXPORT.sha256_file(archive))
+            self.assertEqual(manifest["images"]["server"]["docker_inspect_id"], "sha256:" + "d" * 64)
+            self.assertEqual(manifest["images"]["client"]["docker_inspect_id"], "sha256:" + "e" * 64)
             self.assertEqual(
-                manifest["images"]["server"]["config_digest"],
+                manifest["images"]["server"]["docker_save_config_digest"],
                 "sha256:" + hashlib.sha256(self._preview_config_bytes("server")).hexdigest(),
-            )
-            self.assertEqual(
-                manifest["images"]["client"]["config_digest"],
-                "sha256:" + hashlib.sha256(self._preview_config_bytes("client")).hexdigest(),
             )
             docker_save.assert_called_once_with([
                 "docker", "image", "save",
@@ -218,7 +252,17 @@ class ImageProvenanceTests(unittest.TestCase):
 
             wrong_archive_path = pathlib.Path(directory) / "wrong-config.tar.gz"
             server_reference = "hardwarestatus-server:3.0-" + REVISION
-            expected_images = {"server": manifest["images"]["server"]}
+            expected_images = {
+                "server": PREVIEW_EXPORT.validate_inspect(
+                    self._preview_inspect("server", server_reference),
+                    component="server",
+                    reference=server_reference,
+                    source_sha=REVISION,
+                    catalog_revision="b" * 40,
+                    catalog_schema_version=2,
+                    catalog_sha256="c" * 64,
+                )
+            }
             wrong_config = self._preview_config_bytes("client")
             with wrong_archive_path.open("wb") as raw, gzip.GzipFile(
                 filename="", mode="wb", fileobj=raw, mtime=0
@@ -226,7 +270,7 @@ class ImageProvenanceTests(unittest.TestCase):
                 wrong_manifest = json.dumps([{
                     "Config": "server.json",
                     "RepoTags": [server_reference],
-                    "Layers": [],
+                    "Layers": ["server/layer.tar"],
                 }]).encode("utf-8")
                 member = tarfile.TarInfo("manifest.json")
                 member.size = len(wrong_manifest)
@@ -234,6 +278,9 @@ class ImageProvenanceTests(unittest.TestCase):
                 member = tarfile.TarInfo("server.json")
                 member.size = len(wrong_config)
                 saved.addfile(member, io.BytesIO(wrong_config))
+                member = tarfile.TarInfo("server/layer.tar")
+                member.size = len(PREVIEW_LAYER_BYTES)
+                saved.addfile(member, io.BytesIO(PREVIEW_LAYER_BYTES))
             with self.assertRaises(PREVIEW_EXPORT.ExportError):
                 PREVIEW_EXPORT.verify_saved_archive(wrong_archive_path, expected_images)
 
