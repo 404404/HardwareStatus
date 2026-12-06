@@ -1,13 +1,22 @@
 import datetime as dt
+import hashlib
+import io
 import json
 import os
+import shutil
+import socket
+import ssl
+import subprocess
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 from easytier_collector import _empty_payload
-from external_report_receiver import EasyTierReportReceiver, _parse_report, receiver_from_config
+import external_report_receiver as receiver_module
+from external_report_receiver import BoundedHeaderReader, EasyTierReportReceiver, _parse_report, receiver_from_config
 
 
 class EasyTierReportReceiverTests(unittest.TestCase):
@@ -22,7 +31,7 @@ class EasyTierReportReceiverTests(unittest.TestCase):
         self.receiver = EasyTierReportReceiver({
             "site_id": "site-68", "source_id": "gk50-easytier", "stale_seconds": 180,
             "state_file": str(self.state_path), "reporter_token_file": str(self.token_path),
-            "listen_host": "192.0.2.10", "listen_port": 19443,
+            "listen_host": "10.68.0.10", "listen_port": 19443,
             "certificate_file": str(Path(self.temp.name) / "cert.pem"),
             "private_key_file": str(Path(self.temp.name) / "key.pem"),
         }, clock=lambda: self.now.timestamp())
@@ -123,6 +132,110 @@ class EasyTierReportReceiverTests(unittest.TestCase):
         damaged = EasyTierReportReceiver({**self.receiver.config}, clock=lambda: self.now.timestamp())
         self.assertIsNone(damaged.collect()["reporting"]["last_success_at"])
         self.assertEqual(damaged.collect()["reporting"]["last_attempt_status"], "invalid_state")
+
+    def test_state_binds_snapshot_to_reporter_credential_generation(self):
+        self.receiver._accept(None, self._body())
+        persisted = self.state_path.read_text(encoding="utf-8")
+        self.assertNotIn("synthetic-reporter-token-value", persisted)
+        self.assertEqual(json.loads(persisted)["credential_generation"], hashlib.sha256(self.receiver._token).hexdigest())
+        self.token_path.write_text("rotated-reporter-token-value-0123456789\n", encoding="ascii")
+        self.token_path.chmod(0o600)
+        rotated = EasyTierReportReceiver({**self.receiver.config}, clock=lambda: self.now.timestamp())
+        self.assertIsNone(rotated.collect()["reporting"]["last_success_at"])
+        self.assertEqual(rotated.collect()["reporting"]["last_attempt_status"], "credential_rotated")
+        self.assertNotIn('"last_good":{', self.state_path.read_text(encoding="utf-8"))
+
+    def test_credential_rotation_persistence_failure_fails_only_receiver_closed(self):
+        self.receiver._accept(None, self._body())
+        self.token_path.write_text("rotated-reporter-token-value-0123456789\n", encoding="ascii")
+        self.token_path.chmod(0o600)
+        with patch.object(EasyTierReportReceiver, "_persist", side_effect=OSError("synthetic disk error")):
+            unavailable = receiver_module.receiver_from_config(self.receiver.config)
+        self.assertIsInstance(unavailable, receiver_module.UnavailableEasyTierReportReceiver)
+        projection = unavailable.collect()
+        self.assertEqual(projection["status"], "unavailable")
+        self.assertEqual(projection["source"], "easytier_reporter")
+        self.assertIsNone(projection.get("updated_at"))
+        self.assertTrue(projection["stale"])
+        self.assertNotIn("last_good", projection)
+        self.assertIn('"last_good":{', self.state_path.read_text(encoding="utf-8"))
+
+    def test_header_reader_rejects_long_and_aggregate_headers(self):
+        long_line = BoundedHeaderReader(io.BytesIO(b"GET / HTTP/1.1\r\n" + b"X" * (receiver_module.MAX_HEADER_LINE_BYTES + 5)))
+        long_line.readline()
+        with self.assertRaises(Exception):
+            long_line.readline()
+        aggregate = BoundedHeaderReader(io.BytesIO((b"GET / HTTP/1.1\r\n" + b"X: y\r\n" * (receiver_module.MAX_HEADER_COUNT + 2) + b"\r\n")))
+        with self.assertRaises(Exception):
+            while aggregate.readline():
+                pass
+
+    def test_tls_handshake_is_bounded_before_request_processing_and_shutdown_closes_sockets(self):
+        openssl = shutil.which("openssl")
+        if not openssl:
+            self.skipTest("openssl command is unavailable")
+        cert = Path(self.temp.name) / "receiver-cert.pem"
+        key = Path(self.temp.name) / "receiver-key.pem"
+        subprocess.run([
+            openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+            "-keyout", str(key), "-out", str(cert),
+        ], check=True, capture_output=True, timeout=20)
+        key.chmod(0o600)
+        config = {**self.receiver.config, "listen_host": "127.0.0.1", "listen_port": 0,
+                  "certificate_file": str(cert), "private_key_file": str(key)}
+        server = EasyTierReportReceiver(config, clock=lambda: self.now.timestamp())
+        with patch.object(receiver_module, "MAX_CONNECTIONS", 1), \
+             patch.object(receiver_module, "TLS_HANDSHAKE_TIMEOUT_SECONDS", 0.15), \
+             patch.object(receiver_module, "REQUEST_IO_TIMEOUT_SECONDS", 0.15), \
+             patch.object(receiver_module, "MAX_CONNECTION_SECONDS", 0.8):
+            server.start()
+            address = server._server.server_address
+            stalled = socket.create_connection(address, timeout=2)
+            time.sleep(0.03)
+            rejected = socket.create_connection(address, timeout=2)
+            rejected.settimeout(1)
+            self.assertEqual(rejected.recv(1), b"")
+            rejected.close()
+            stalled.settimeout(1)
+            self.assertEqual(stalled.recv(1), b"")
+            stalled.close()
+            context = ssl.create_default_context()
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            with context.wrap_socket(socket.create_connection(address, timeout=2), server_hostname="localhost") as client:
+                body = self._body()
+                request = (f"POST {receiver_module.REPORT_PATH} HTTP/1.1\r\nHost: localhost\r\n"
+                           f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+                           f"Authorization: Bearer synthetic-reporter-token-value-0123456789\r\nConnection: close\r\n\r\n").encode() + body
+                client.sendall(request)
+                response = client.recv(2048)
+                self.assertIn(b"200 OK", response)
+            with context.wrap_socket(socket.create_connection(address, timeout=2), server_hostname="localhost") as body_stall:
+                body = self._body()
+                headers = (f"POST {receiver_module.REPORT_PATH} HTTP/1.1\r\nHost: localhost\r\n"
+                           f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+                           "Authorization: Bearer synthetic-reporter-token-value-0123456789\r\n\r\n").encode()
+                body_stall.settimeout(1)
+                body_stall.sendall(headers + body[:1])
+                time.sleep(0.25)
+                response = body_stall.recv(1024)
+                self.assertTrue(not response or b"503" in response)
+            with patch.object(receiver_module, "MAX_CONNECTION_SECONDS", 0.18):
+                with context.wrap_socket(socket.create_connection(address, timeout=2), server_hostname="localhost") as total_stall:
+                    # The accepted socket has a short absolute deadline independent
+                    # of the request-I/O timeout.
+                    total_stall.sendall(b"P")
+                    time.sleep(0.3)
+                    total_stall.settimeout(1)
+                    self.assertEqual(total_stall.recv(1), b"")
+            idle = socket.create_connection(address, timeout=2)
+            time.sleep(0.03)
+            server.stop()
+            idle.settimeout(1)
+            self.assertEqual(idle.recv(1), b"")
+            idle.close()
+            self.assertFalse(server._server)
 
 
 if __name__ == "__main__":

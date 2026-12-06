@@ -8,7 +8,7 @@
 
 Virtual 使用独立的 `VirtualExtensionCollector`，不会实例化 `HostExtensionCollector`，也不会初始化运行容器所在宿主机的 hostname、CPU、内存、负载、uptime、磁盘、文件系统、SMART/RAID、网络/I/O、进程/线程、Docker 或 Hermes 读取器。即使误配置这些 Collector 为启用，配置验证也会拒绝启动；Server 还会以 Registry 为权威拒绝 Virtual 报文中的本地主机字段及未授权域。
 
-MVP 实现远程 UniFi（`remote_api` 和/或 `remote_ssh`）。配置合同允许各模块分别绑定目标和来源：UniFi、Lucky、EasyTier 不共用隐式 `remote_host`。Lucky 支持 local/remote API；EasyTier 支持本地固定 CLI 或经独立 Reporter TLS 接收器 push。其他远端主机、SMART、Docker、EasyTier Peer/路由控制、SSH 隧道及集中式 Multi-site Worker 不属于本 MVP。
+最终 Virtual Client 实机资格范围为 **UniFi Pull + EasyTier Push + Lucky Remote API**。配置合同允许各模块分别绑定目标、认证、超时及来源：UniFi、Lucky、EasyTier 不共用隐式 `remote_host`。Lucky 支持 local/remote API；EasyTier 支持本地固定 CLI 或经独立 Reporter TLS 接收器 push。首轮远程 Collector 实现及现场资格以这三个模块为界；远端主机、SMART、Docker、EasyTier Peer/路由控制、SSH 隧道及集中式 Multi-site Worker 不属于本 MVP。
 
 | 概念 | 权威字段 | 含义 |
 | --- | --- | --- |
@@ -23,13 +23,14 @@ MVP 实现远程 UniFi（`remote_api` 和/或 `remote_ssh`）。配置合同允�
 
 ## 配置与 Registry
 
-- Unified Client 配置示例：[`config/examples/client-virtual-unifi.example.json`](../../../config/examples/client-virtual-unifi.example.json)。将 `mode` 设为 `virtual`、设置 `execution_location`，并显式配置启用 Collector 的 `target_id`。
-- Device Registry 示例：[`config/examples/device-registry-virtual.example.json`](../../../config/examples/device-registry-virtual.example.json)。Registry 必须登记 `client_type`、执行位置、允许/配置的 Collector、允许来源及目标；缺失或不匹配时拒绝报文。
+- UniFi-only 配置/Registry 示例：[`client-virtual-unifi.example.json`](../../../config/examples/client-virtual-unifi.example.json)、[`device-registry-virtual.example.json`](../../../config/examples/device-registry-virtual.example.json)。
+- 三模块完整合成示例：[`client-virtual-mixed.example.json`](../../../config/examples/client-virtual-mixed.example.json)、[`device-registry-virtual-mixed.example.json`](../../../config/examples/device-registry-virtual-mixed.example.json)。示例分别将 UniFi 指向已登记网关、Lucky 指向独立 API 设备、EasyTier Push 绑定独立站点/source；所有地址、身份和凭据均不可用于生产。
+- Registry 必须登记 `client_type`、执行位置、允许/配置的 Collector、来源及精确目标；缺失或不匹配时拒绝报文。
 - JSON Schema：`schemas/client-config.schema.json`、`schemas/client-v2-config.schema.json`、`schemas/device-registry.schema.json`、`schemas/device-update-v2.schema.json`、`schemas/stats-v2.schema.json`、`schemas/persistence-v2.schema.json`。
 - `collection_context` 中每个模块恰好绑定 Registry 授权的目标和来源；Virtual 报文不得带 `device.hostname` 或 Physical 主机统计。
 - 实际零值仍是零；缺失/未观测字段保持缺失或 null，不以 Go 零值伪装为观测。Virtual Dashboard 不显示宿主机资源卡。
 
-配置内的 UniFi SSH/API secret 由现有 loader 在容器私有 tmpfs 上以 0600 文件物化；Device v2 token 单独只读挂载。仅使用 TLS 校验、UniFi TLS pin 和 SSH `known_hosts`；禁止 `verify_tls=false`、未知 Host Key 接受及跳过证书验证。示例中的 synthetic key/secret 必须替换，不得复制到生产。
+Preview 中的信任材料必须分离：Server HTTPS CA、Device v2 token、UniFi API pin/SSH known_hosts/SSH 凭据、Lucky API CA/token、Reporter 服务端证书/私钥/可选客户端 CA、Reporter token 各自独立配置。UniFi SSH/API secret 由现有 loader 在容器私有 tmpfs 上以 0600 文件物化；Device token 和其他文件凭据使用各自只读挂载。仅使用 TLS 校验、UniFi TLS pin 和 SSH `known_hosts`；禁止 `verify_tls=false`、未知 Host Key 接受及跳过证书验证。所有示例凭据均为合成占位符。
 
 ## EasyTier Reporter（按需启用）
 
@@ -37,7 +38,7 @@ EasyTier Reporter 是一条单模块、单向上报通道，不是 Device v2 Cli
 
 Reporter 配置 Schema 与无凭据样例：[`schemas/easytier-reporter.schema.json`](../../../schemas/easytier-reporter.schema.json)、[`config/examples/easytier-reporter.example.json`](../../../config/examples/easytier-reporter.example.json)。运行时还验证 `stale_seconds >= interval_seconds`。Reporter 输出不包含 network secret、token、命令行、stderr 或原始配置。Reporter 与 Client 使用独立身份/secret；不得把生产 Device token 复用于 Reporter。
 
-Virtual Client Compose 示例：[`deploy/compose/client-virtual.example.yml`](../../../deploy/compose/client-virtual.example.yml)。它使用独立 Bridge、只读 rootfs、drop-all capabilities、no-new-privileges、有限 tmpfs 与独立状态目录；不挂 host PID、Docker socket、设备节点或宿主机文件系统，不启用 privileged。EasyTier Reporter 接收端口默认不发布到宿主/LAN；如部署时确需外部 Reporter，应另行评审限制源地址、TLS 及网络策略的最小端口映射。
+Virtual Client Preview Compose 示例：[`deploy/compose/client-virtual.example.yml`](../../../deploy/compose/client-virtual.example.yml)。它使用独立 Bridge、只读 rootfs、drop-all capabilities、no-new-privileges、有限 tmpfs 与独立状态目录；不挂 host PID、Docker socket、设备节点或宿主机文件系统，不启用 privileged。Receiver 在容器内绑定该 Bridge 分配给容器的 `172.30.68.2`，宿主机发布地址由 `REPORTER_HOST_BIND_IP` 单独指定；不得在 Bridge 容器内绑定宿主机 IP。防火墙只允许预期 Reporter 来源访问发布端口。
 
 ## Server、持久化与兼容性
 
@@ -69,12 +70,12 @@ Virtual Client 使用自己的只读配置、独立 token 文件、单独状态�
 
 ## .68 站点隔离预览计划
 
-1. 等待独立 3.2 Preview Server/镜像获得完整 CI 与镜像资格；本功能 PR 不触发正式 Publisher。
+1. 等待精确 PR SHA 的完整 CI 和本地资格任务生成 `3.2-preview-<full-source-sha>` 离线 Server/Client Artifact；此身份仅用于隔离 Preview，不是正式发布或 Publisher 输入。
 2. 在 RS820+ 建立单独目录、Compose 项目、bridge、配置、状态卷、测试 Registry 和测试凭据；不更改现有生产项目/Client。
-3. 将仅有远程 UniFi 的 Virtual Client 配置绑定到合成 `site-68-preview` ID 与合成 Registry 目标；`192.168.68.1` 仅在现场管理员核验后使用，不从历史假设推断。
+3. 使用三模块合成配置：UniFi Pull 指向已登记网关，Lucky Remote API 指向独立已登记目标，EasyTier Push 仅接受 site/source-scoped TLS Reporter。现场目标地址须由管理员核验，不从历史假设推断。
 4. 确认 Client 在线与 UniFi 目标状态分开；TLS pin、SSH Host Key、端口、身份、Catalog SKU、11/20 个端口及 RPS（如确实存在）逐项核验。不接受真实凭据进入 Git、Artifact、日志或报告。
 5. 检查 Virtual Overview 无 RS820 硬件统计，设备列表与导航正确，Global Tokens 不因设备选择改变。
-6. 每项结果标记 PASS/FAIL/NOT_TESTED；真实 .68 连通、浏览器视觉验收及现场状态须在目标环境实际完成。未具备路由/凭据时保持 unavailable，不伪造数据。
+6. 每项结果按 **UniFi Pull、EasyTier Push、Lucky Remote API** 分别标记 PASS/FAIL/NOT_TESTED；真实 .68 连通、浏览器视觉验收及现场状态须在目标环境实际完成。未具备路由/凭据时保持 unavailable，不伪造数据。
 7. 验收结束后由操作员撤销测试凭据、停止独立预览并保留审计结果；不得触碰 GK50 Physical Client。
 
 ## 验证清单

@@ -21,6 +21,7 @@ REQUIRED_LABELS = (
     "org.opencontainers.image.licenses",
 )
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
+PREVIEW_VERSION = "3.2-preview"
 CATALOG_SHA_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 PRODUCT_VERSION_PATTERN = re.compile(r"^(?:2|3)\.[0-9]+(?:\.[0-9]+)?$")
 COMPONENT_LABEL = "io.hardwarestatus.component"
@@ -79,6 +80,26 @@ def validate_candidate_tag(candidate_tag: str, product_version: str, revision: s
         raise ValidationError(str(exc)) from exc
 
 
+def validate_local_preview_identity(candidate_tag: str, product_version: str, revision: str) -> None:
+    """Accept only the non-publishable, full-SHA 3.2 PR preview identity."""
+    if product_version != PREVIEW_VERSION or not SHA_PATTERN.fullmatch(str(revision)):
+        raise ValidationError("local Preview must use version 3.2-preview and a full lowercase source SHA")
+    if candidate_tag != PREVIEW_VERSION + "-" + revision:
+        raise ValidationError("local Preview tag must bind the exact full source SHA")
+
+
+def validate_local_preview_references(
+    *, server_image: str, client_image: str | None, components: str,
+    candidate_tag: str, product_version: str, revision: str,
+) -> None:
+    validate_local_preview_identity(candidate_tag, product_version, revision)
+    if components != "server-client" or client_image is None:
+        raise ValidationError("local Preview provenance requires both paired images")
+    if (server_image != "hardwarestatus-server:" + candidate_tag
+            or client_image != "hardwarestatus-client:" + candidate_tag):
+        raise ValidationError("local Preview provenance accepts only the exact local paired image references")
+
+
 def environment_values(config: dict) -> dict:
     values = {}
     for item in config.get("Env") or []:
@@ -90,6 +111,8 @@ def environment_values(config: dict) -> dict:
 
 
 def _requires_hardwarestatus_only(version: str) -> bool:
+    if version == PREVIEW_VERSION:
+        return True
     try:
         parts = tuple(int(part) for part in version.split("."))
     except (AttributeError, TypeError, ValueError):
@@ -332,6 +355,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--catalog-schema-version", type=int)
     parser.add_argument("--catalog-sha256")
     parser.add_argument("--require-server-catalog-provenance", action="store_true")
+    parser.add_argument(
+        "--local-preview", action="store_true",
+        help="validate only the fixed local 3.2-preview full-SHA identity; never a Publisher input",
+    )
     return parser.parse_args()
 
 
@@ -342,7 +369,17 @@ def main() -> int:
             raise ValidationError("paired image validation requires a Client image")
         if args.components == "server" and args.client_image is not None:
             raise ValidationError("Server-only validation must not accept a candidate Client image")
-        validate_candidate_tag(args.candidate_tag, args.version, args.revision)
+        if args.local_preview:
+            validate_local_preview_references(
+                server_image=args.server_image,
+                client_image=args.client_image,
+                components=args.components,
+                candidate_tag=args.candidate_tag,
+                product_version=args.version,
+                revision=args.revision,
+            )
+        else:
+            validate_candidate_tag(args.candidate_tag, args.version, args.revision)
         server_inspect = inspect_image(args.server_image)
         client_inspect = inspect_image(args.client_image) if args.components == "server-client" else None
         server = validate_inspect(

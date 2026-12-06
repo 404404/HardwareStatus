@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "mode": "virtual",
+  "execution_location": "rs820-preview",
+  "server": {
+    "url": "https://hardwarestatus-preview.example.invalid:21443",
+    "verify_tls": true,
+    "connect_timeout_seconds": 10,
+    "read_timeout_seconds": 30,
+    "ca_file": "/run/secrets/server-ca.crt"
+  },
+  "device": {
+    "id": "site-68-preview",
+    "display_name": "Site 68 Preview",
+    "platform": "linux"
+  },
+  "collection": {"interval_seconds": 60},
+  "collectors": {
+    "hardware": {"enabled": false},
+    "filesystem": {"enabled": false},
+    "smart": {"enabled": false},
+    "docker": {"enabled": false},
+    "hermes": {"enabled": false},
+    "unifi": {
+      "enabled": true,
+      "target_id": "udw-68-preview",
+      "host": "192.0.2.1",
+      "port": 22,
+      "interval_seconds": 60,
+      "ssh": {
+        "enabled": true,
+        "username": "root",
+        "password": "SYNTHETIC_UNIFI_SSH_PASSWORD_NOT_A_CREDENTIAL",
+        "known_hosts": ["192.0.2.1 ssh-ed25519 AAAA_SYNTHETIC_HOST_KEY"],
+        "port": 22
+      },
+      "api": {
+        "enabled": true,
+        "base_url": "https://192.0.2.1",
+        "api_key": "SYNTHETIC_UNIFI_API_KEY_NOT_A_CREDENTIAL",
+        "tls_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "timeout_seconds": 10,
+        "site_id": "default"
+      }
+    },
+    "lucky": {
+      "enabled": true,
+      "source": "remote_api",
+      "target_id": "lucky-device-68-preview",
+      "base_url": "https://192.0.2.2:16601",
+      "auth_mode": "open_token",
+      "open_token": "SYNTHETIC_LUCKY_TOKEN_NOT_A_CREDENTIAL",
+      "verify_tls": true,
+      "ca_file": "/run/secrets/lucky-ca.crt",
+      "timeout_seconds": 8,
+      "warning_days": 30,
+      "version_check_ttl": 21600
+    },
+    "easytier": {
+      "enabled": true,
+      "source": "push",
+      "target_id": "easytier-router-68-preview",
+      "timeout_seconds": 5,
+      "interval_seconds": 60,
+      "administrative_role": "site_router",
+      "receiver": {
+        "enabled": true,
+        "site_id": "site-68-preview",
+        "source_id": "easytier-router-68-preview",
+        "listen_host": "172.30.68.2",
+        "listen_port": 19443,
+        "certificate_file": "/run/secrets/reporter-server.crt",
+        "private_key_file": "/run/secrets/reporter-server.key",
+        "client_ca_file": "/run/secrets/reporter-client-ca.crt",
+        "reporter_token": "SYNTHETIC_EASYTIER_REPORTER_TOKEN_NOT_A_CREDENTIAL",
+        "state_file": "/var/lib/hardwarestatus-client/easytier-reporter.json",
+        "stale_seconds": 180
+      }
+    }
+  }
+}

@@ -23,10 +23,19 @@ services:
     volumes:
       - ./config/client-config.json:/run/secrets/hardwarestatus/client-config.json:ro
       - ./secrets/device-v2-token:/run/secrets/hardwarestatus-device-token:ro
-      - ./secrets/preview-ca.crt:/run/secrets/preview-ca.crt:ro
+      - ./secrets/server-ca.crt:/run/secrets/server-ca.crt:ro
+      - ./secrets/lucky-ca.crt:/run/secrets/lucky-ca.crt:ro
+      - ./secrets/reporter-server.crt:/run/secrets/reporter-server.crt:ro
+      - ./secrets/reporter-server.key:/run/secrets/reporter-server.key:ro
+      - ./secrets/reporter-client-ca.crt:/run/secrets/reporter-client-ca.crt:ro
       - ./state:/var/lib/hardwarestatus-client
+    ports:
+      # Host-side LAN/Overlay address; the container receiver itself binds
+      # 172.30.68.2 inside this bridge, never this host address.
+      - "${REPORTER_HOST_BIND_IP:?set an explicit LAN or overlay host IP}:19443:19443"
     networks:
-      - site-client
+      site-client:
+        ipv4_address: 172.30.68.2
     healthcheck:
       test: ["CMD-SHELL", "pgrep -f 'python3 /app/client-' >/dev/null"]
       interval: 30s
@@ -38,3 +47,7 @@ networks:
   site-client:
     driver: bridge
     internal: false
+    ipam:
+      config:
+        # Check for overlap with existing Docker networks before creating it.
+        - subnet: 172.30.68.0/24

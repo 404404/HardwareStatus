@@ -8,7 +8,7 @@ One logical site uses one independent Client container and one Device v2 identit
 
 Virtual uses a dedicated `VirtualExtensionCollector`; it does not instantiate `HostExtensionCollector` or initialize the execution container's hostname, CPU, memory, load, uptime, disk/filesystem, SMART/RAID, network/I/O, process/thread, Docker, or Hermes readers. The Client rejects local-host Collector configuration; the Server independently enforces Registry scope and rejects host fields and unauthorized domains. Missing measurements stay absent/null rather than being represented as observed zero.
 
-Each Collector has its own configured `target_id` and source in `collection_context`; there is no implicit shared `remote_host`. The MVP implements remote UniFi (`remote_api` and/or `remote_ssh`). The config contract also allows Lucky local/remote API and EasyTier fixed-local-CLI/push sources. Remote host, remote SMART/Docker, EasyTier network control, SSH tunnels, and centralized multi-site workers are out of scope.
+Each Collector has its own configured `target_id` and source in `collection_context`; there is no implicit shared `remote_host`. Final Virtual Client field qualification covers **UniFi Pull + EasyTier Push + Lucky Remote API**. Implementation reuses the existing UniFi transports/collector, EasyTier module-scoped Reporter receiver/cache, and Lucky remote API collector. Remote host, remote SMART/Docker, EasyTier network control, SSH tunnels, and centralized multi-site workers remain out of scope.
 
 | Scope | Authority | Meaning |
 | --- | --- | --- |
@@ -23,8 +23,8 @@ Remote timeout, TLS/SSH identity failure, and authentication failure remain modu
 
 ## Configuration and Registry
 
-- Client sample: `config/examples/client-virtual-unifi.example.json`.
-- Registry sample: `config/examples/device-registry-virtual.example.json`.
+- UniFi-only samples: `config/examples/client-virtual-unifi.example.json` and `config/examples/device-registry-virtual.example.json`.
+- Complete three-module synthetic samples: `config/examples/client-virtual-mixed.example.json` and `config/examples/device-registry-virtual-mixed.example.json`. UniFi, Lucky, and EasyTier each bind independently registered targets and credentials.
 - Contracts: `schemas/client-config.schema.json`, `client-v2-config.schema.json`, `device-registry.schema.json`, `device-update-v2.schema.json`, `stats-v2.schema.json`, and `persistence-v2.schema.json`.
 - Every enabled Virtual Collector needs an explicit target, and the report context must match Registry-authorized collector, target, and source. Virtual reports cannot include `device.hostname` or local host measurements.
 - Existing Physical payloads without `client_type` remain Physical for backward compatibility. Device v2 authentication, generation/replay checks, and 3.1 persistence version remain unchanged.
@@ -35,9 +35,11 @@ UniFi credentials are materialized by the existing loader as 0600 files in the c
 
 The one-shot Reporter is a module-only channel, not a Device v2 Client. It invokes only the fixed read-only EasyTier CLI path and fixed `127.0.0.1:15888` RPC. It has no Device token, SSH, arbitrary CLI/config forwarding, or management endpoint. Its HTTPS receiver is scoped to one site/source, requires a separate Reporter token, enforces bounds and timestamp order/replay checks, and atomically retains last-good data. The receiver exposes no GET or configuration API.
 
-See `schemas/easytier-reporter.schema.json` and the synthetic `config/examples/easytier-reporter.example.json`. Runtime enforces `stale_seconds >= interval_seconds`. Reports omit network secrets, tokens, command lines, stderr, and raw configuration. Never reuse a Device token as a Reporter token.
+See `schemas/easytier-reporter.schema.json` and the synthetic `config/examples/easytier-reporter.example.json`. Runtime enforces `stale_seconds >= interval_seconds`. Reports omit network secrets, tokens, command lines, stderr, and raw configuration. The receiver `listen_host` is an address assigned inside the Client container (the example bridge assigns `172.30.68.2`); Compose publishes it separately on the host using an explicit `REPORTER_HOST_BIND_IP`. Never bind the host-published address from inside a bridge container. Receiver bind validation accepts only RFC1918 or `100.64.0.0/10` IPv4 addresses. Never reuse a Device token as a Reporter token.
 
-`deploy/compose/client-virtual.example.yml` demonstrates a separate bridge, read-only root filesystem, dropped capabilities, no-new-privileges, bounded tmpfs, and a site-local state volume. It does not mount host PID, Docker socket, devices, or host filesystems and does not use privileged mode. The Reporter port is not published by default; any external mapping needs a separate source-address/TLS review.
+`deploy/compose/client-virtual.example.yml` is the three-module Preview Compose example. It demonstrates a dedicated bridge/subnet, fixed container receiver address, explicit host-side port binding, read-only root filesystem, dropped capabilities, no-new-privileges, bounded tmpfs, and a site-local state volume. Check subnet overlap before use. It does not mount host PID, Docker socket, devices, or host filesystems and does not use privileged mode. Limit the host-side publish address and firewall access to the intended Reporter sources.
+
+The synthetic config keeps trust and credentials independent: Device v2 token is a separate read-only secret file; Server HTTPS uses its own CA; UniFi has its own API pin plus SSH `known_hosts`/credential; Lucky has a separate API token and CA; EasyTier Push has a separate Reporter token, receiver server certificate/private key, and optional Reporter client CA. All checked-in values are placeholders, not usable credentials. Never copy a production credential into Preview or reuse one token across these channels.
 
 ## Server projection, persistence, and UI
 
@@ -55,14 +57,14 @@ The global device overview groups Physical and Virtual cards. Virtual detail pag
 
 A Physical-to-Virtual identity transition must stop the old writer and rotate/revoke its credential before activating the Virtual writer. Two processes with the same valid token still constitute concurrent writers; credential rotation is not a distributed lease.
 
-## .68 isolated preview plan
+## Isolated Preview and final field qualification
 
-1. Wait for exact-source CI and image qualification of an independently authorized preview Server; this feature PR does not trigger the formal Publisher.
+1. Wait for exact-source CI and paired local image qualification producing `3.2-preview-<full-source-sha>`; that local Preview identity does not enter the formal Publisher or release-line map.
 2. On RS820+, use a separate directory, Compose project, bridge, Registry, test token, and state volume. Do not alter production projects or Clients.
-3. Configure only the UniFi Collector under a synthetic preview Device ID and Registry target. Verify any real address at the site; do not infer reachability from historical notes.
-4. Keep Client online status separate from UniFi target health. Verify TLS pin/SSH host key, target identity, Catalog SKU, port/RPS facts, and diagnostics without placing credentials in Git, artifacts, logs, or reports.
-5. Confirm no RS820 host metrics appear in the Virtual overview and Global Tokens is unaffected by device selection.
-6. Record PASS/FAIL/NOT_TESTED separately. If routes or authentication are unavailable, preserve an unavailable state rather than fabricating telemetry.
+3. Configure all three modules under a synthetic Preview Device ID and Registry targets. UniFi Pull connects only to its registered gateway; EasyTier Push accepts only the site/source-scoped HTTPS Reporter; Lucky Remote API connects to its separately registered target. Each module retains independent credentials, timeouts, failures, and refresh cadence. Verify addresses and trust material at the site; do not infer reachability from historical notes.
+4. Keep Client online status, network reachability, target reachability, module configuration, and module freshness independent. Verify UniFi TLS pin/SSH host key, Lucky HTTPS CA/identity, Reporter TLS/token scope, target identity, Catalog SKU, port/RPS facts, and diagnostics without putting credentials in Git, artifacts, logs, or reports.
+5. Confirm no RS820 host metrics appear in the Virtual overview and Global Tokens is unaffected by device selection. Exercise Reporter outage/recovery, restart restore, stale labeling, idempotent duplicates, and out-of-order rejection.
+6. Record PASS/FAIL/NOT_TESTED separately for **UniFi Pull**, **EasyTier Push**, and **Lucky Remote API**. If routes or authentication are unavailable, preserve an unavailable state rather than fabricating telemetry.
 7. After operator acceptance, revoke test credentials and stop the isolated preview. Do not touch the GK50 Physical Client.
 
 ## Required checks and rollback

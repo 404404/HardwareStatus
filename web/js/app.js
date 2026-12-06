@@ -27,7 +27,8 @@ const dashboardState = {
   pagehideHandler: null,
   hashchangeHandler: null,
   resizeHandler: null,
-  resizeFrame: null
+  resizeFrame: null,
+  sidebarAutoExpanded: false
 };
 
 const byId = id => document.getElementById(id);
@@ -1143,42 +1144,126 @@ const COLLECTOR_DOMAINS = {
   hardware: 'hardware', filesystem: 'hardware', smart: 'hardware', docker: 'docker',
   hermes: 'hermes', unifi: 'unifi', lucky: 'lucky', easytier: 'easytier'
 };
+const COMPONENT_DIAGNOSTIC_MATCHES = {
+  hardware: item => item?.domain === 'hardware' && !String(item?.component || '').startsWith('storage.' ) && item?.component !== 'storage',
+  filesystem: item => item?.domain === 'hardware' && ['storage', 'storage.filesystems'].includes(item?.component),
+  smart: item => item?.domain === 'hardware' && ['storage', 'storage.physical_disks'].includes(item?.component),
+  docker: item => item?.domain === 'docker' && item?.component === 'docker',
+  hermes: item => item?.domain === 'hermes',
+  unifi: item => item?.domain === 'unifi',
+  lucky: item => item?.domain === 'lucky',
+  easytier: item => item?.domain === 'easytier'
+};
+
+function componentEvidenceObject(device, name){
+  const hardware = safeObject(device?.hardware);
+  const storage = safeObject(hardware.storage);
+  if(name === 'filesystem') return storage;
+  if(name === 'smart') return storage;
+  return safeObject(device?.[COLLECTOR_DOMAINS[name]]);
+}
+
+function componentDiagnostics(device, name){
+  const matches = COMPONENT_DIAGNOSTIC_MATCHES[name];
+  return (Array.isArray(device?.collection_diagnostics) ? device.collection_diagnostics : [])
+    .filter(item => typeof matches === 'function' && matches(item));
+}
+
+function collectorConfigurationState(device, name){
+  if(Array.isArray(device?.configured_collectors)) {
+    if(device.configured_collectors.includes(name)) return 'enabled';
+    if(device?.client_type === 'virtual') {
+      return Array.isArray(device?.allowed_collectors) && device.allowed_collectors.includes(name)
+        ? 'disabled' : 'not_applicable';
+    }
+    return 'disabled';
+  }
+  if(device?.client_type === 'virtual') {
+    return Array.isArray(device?.allowed_collectors) && device.allowed_collectors.includes(name)
+      ? 'disabled' : 'not_applicable';
+  }
+  return 'not_observed';
+}
+
+function legacyObservedCollectors(device){
+  if(device?.client_type === 'virtual' || Array.isArray(device?.configured_collectors)) return [];
+  const diagnostics = Array.isArray(device?.collection_diagnostics) ? device.collection_diagnostics : [];
+  return Object.keys(COLLECTOR_LABELS).filter(name => {
+    const domain = componentEvidenceObject(device, name);
+    const diagnostic = componentDiagnostics(device, name).some(item => !['not_reported', 'not_configured', 'not_installed', 'not_observed'].includes(String(item?.status || '').toLowerCase()));
+    const explicit = typeof domain.status === 'string' && Boolean(domain.status.trim())
+      || typeof domain.updated_at === 'string' && Number.isFinite(Date.parse(domain.updated_at))
+      || domain.error !== undefined && domain.error !== null;
+    return diagnostic || explicit;
+  });
+}
 
 function deviceConfiguredCollectors(device){
   if(Array.isArray(device?.configured_collectors)){
     return [...new Set(device.configured_collectors.filter(name => Object.hasOwn(COLLECTOR_LABELS, name)))];
   }
-  // Older Physical registries did not publish collector settings; use observed
-  // domains only as a compatibility hint and never infer host data for Virtual.
-  if(device?.client_type === 'virtual') return [];
-  const enabled = [];
-  for(const [name, key] of Object.entries(COLLECTOR_DOMAINS)){
-    if(device?.[key] && typeof device[key] === 'object') enabled.push(name);
-  }
-  return [...new Set(enabled)];
+  // Registry configuration is never inferred. This list only supports an
+  // explicit legacy display of domains carrying their own timestamp/status
+  // or diagnostics; empty extension objects provide no evidence.
+  return legacyObservedCollectors(device);
 }
 
 function collectorRuntimeState(device, name){
-  const domain = safeObject(device?.[COLLECTOR_DOMAINS[name]]);
+  const configuration = collectorConfigurationState(device, name);
+  if(configuration === 'disabled') return 'disabled';
+  if(configuration === 'not_applicable') return 'not_applicable';
+  const domain = componentEvidenceObject(device, name);
   const explicit = domain.service?.status || domain.runtime_status || domain.service_status;
-  if(typeof explicit === 'string' && explicit.trim()) return explicit;
+  if(typeof explicit === 'string' && explicit.trim()) {
+    const status = explicit.trim().toLowerCase();
+    if(['running', 'healthy', 'ok', 'active', 'online'].includes(status)) return 'running';
+    if(['failed', 'error', 'stopped', 'offline', 'unavailable', 'down'].includes(status)) return 'failed';
+    if(['not_configured', 'disabled'].includes(status)) return 'disabled';
+    return 'not_observed';
+  }
   if(name === 'unifi'){
     const state = device?.unifi?.api?.controller?.state || device?.unifi?.controller?.state;
-    if(typeof state === 'string' && state.trim()) return state;
+    if(typeof state === 'string' && state.trim()) {
+      const normalized = state.trim().toLowerCase();
+      if(['online', 'connected', 'adopted', 'running'].includes(normalized)) return 'running';
+      if(['offline', 'disconnected', 'down'].includes(normalized)) return 'failed';
+    }
   }
   return 'not_observed';
 }
 
+function collectorDataEvidence(device, name){
+  const configuration = collectorConfigurationState(device, name);
+  if(configuration === 'disabled') return {state: 'disabled', stale: false};
+  if(configuration === 'not_applicable') return {state: 'not_applicable', stale: false};
+  const domain = componentEvidenceObject(device, name);
+  const diagnostics = componentDiagnostics(device, name);
+  const statuses = diagnostics.map(item => String(item?.status || '').toLowerCase());
+  const hasTimestamp = typeof domain.updated_at === 'string' && Number.isFinite(Date.parse(domain.updated_at));
+  const timestamp = name === 'filesystem'
+    ? hasTimestamp && Array.isArray(domain.filesystems)
+    : name === 'smart'
+      ? hasTimestamp && Array.isArray(domain.physical_disks)
+      : hasTimestamp;
+  const stale = domain.stale === true || statuses.includes('stale');
+  const moduleError = domain.error !== undefined && domain.error !== null;
+  const domainStatus = String(domain.status || '').toLowerCase();
+  const failures = statuses.some(value => ['unavailable', 'degraded', 'error', 'failed'].includes(value))
+    || ['unavailable', 'error', 'failed'].includes(domainStatus) || moduleError;
+  const partial = statuses.includes('partial') || ['partial', 'degraded'].includes(domainStatus) || domain.completeness === 'partial';
+  const successes = statuses.some(value => ['available', 'ok', 'healthy'].includes(value))
+    || ['available', 'healthy', 'ok'].includes(domainStatus) || timestamp;
+  if(failures) return {state: successes || partial ? 'partial' : 'failed', stale};
+  if(partial) return {state: 'partial', stale};
+  if(stale || domain.status === 'stale') return {state: 'stale', stale: true};
+  if(domain.status === 'not_configured' || statuses.includes('not_configured')) return {state: 'disabled', stale: false};
+  if(domain.status === 'not_installed' || statuses.includes('not_installed') || domain.status === 'unsupported' || statuses.includes('unsupported')) return {state: 'not_applicable', stale: false};
+  if(successes) return {state: 'available', stale: false};
+  return {state: 'not_observed', stale: false};
+}
+
 function collectorDataState(device, name){
-  const domainName = COLLECTOR_DOMAINS[name];
-  const diagnostic = (Array.isArray(device?.collection_diagnostics) ? device.collection_diagnostics : [])
-    .find(item => item?.domain === domainName);
-  const domain = safeObject(device?.[domainName]);
-  if(domain.stale === true || diagnostic?.status === 'stale') return 'stale';
-  if(domain.error || diagnostic?.status === 'error' || diagnostic?.status === 'failed') return 'failed';
-  if(domain.status === 'partial' || diagnostic?.status === 'partial' || domain.completeness === 'partial') return 'partial';
-  if(domain.updated_at || device?.received_at || diagnostic?.status === 'available' || diagnostic?.status === 'ok') return 'available';
-  return 'not_observed';
+  return collectorDataEvidence(device, name).state;
 }
 
 function compactStatusMarkup(value, label){
@@ -1189,12 +1274,15 @@ function compactStatusMarkup(value, label){
 function globalComponentRows(device){
   const names = deviceConfiguredCollectors(device);
   if(!names.length) return '<div class="table-empty">未观测已启用组件</div>';
-  return `<div class="global-component-list"><strong>组件</strong><strong>运行状态</strong><strong>采集状态</strong>${names.map(name => {
+  const legacy = !Array.isArray(device?.configured_collectors);
+  return `${legacy ? '<p class="global-component-compat">旧客户端未报告组件配置；仅显示带有独立状态或诊断证据的模块。</p>' : ''}<div class="global-component-list"><strong>组件</strong><strong>运行状态</strong><strong>采集状态</strong>${names.map(name => {
     const runtime = collectorRuntimeState(device, name);
-    const runtimeLabel = runtime === 'not_observed' ? '未观测' : statusText(runtime);
-    const collection = collectorDataState(device, name);
-    const collectionLabel = ({available: '成功', failed: '失败', partial: '部分可用', stale: '已过期', not_observed: '未观测'})[collection] || statusText(collection);
-    return `<span class="global-component-cell">${escapeHtml(COLLECTOR_LABELS[name])}</span>${compactStatusMarkup(runtime, runtimeLabel)}${compactStatusMarkup(collection, collectionLabel)}`;
+    const runtimeLabel = runtime === 'not_observed' ? '运行状态未观测' : statusText(runtime);
+    const evidence = collectorDataEvidence(device, name);
+    const collection = evidence.state;
+    const collectionLabel = ({available: '采集成功', failed: '采集失败', partial: '部分可用', stale: '数据过期', not_observed: '等待首次上报', disabled: '已关闭', not_applicable: '不适用'})[collection] || statusText(collection);
+    const finalCollectionLabel = evidence.stale && collection !== 'stale' ? `${collectionLabel} · 另有过期数据` : collectionLabel;
+    return `<span class="global-component-cell">${escapeHtml(COLLECTOR_LABELS[name])}</span>${compactStatusMarkup(runtime, runtimeLabel)}${compactStatusMarkup(collection, finalCollectionLabel)}`;
   }).join('')}</div>`;
 }
 
@@ -1222,6 +1310,7 @@ function globalDeviceCardMarkup(device){
 }
 
 function tokensOverviewMarkup(state){
+  const collector = safeObject(state?.collector);
   const snapshot = safeObject(state?.last_good_snapshot);
   const daily = Array.isArray(snapshot.daily_records) ? snapshot.daily_records : [];
   const end = safeObject(safeObject(snapshot.upstream_ranges).chart_range).end;
@@ -1230,7 +1319,11 @@ function tokensOverviewMarkup(state){
   const display = safeObject(state?.display_options);
   const costs = display.show_cost_estimates !== false;
   const rank = display.show_rank !== false;
+  const status = tokensStatusText(state);
+  const statusTime = collector.last_success_at ? formatDateTime(collector.last_success_at) : '尚无成功采集';
+  const stale = (collector.status === 'stale' || snapshot.upstream_is_stale === true) && collector.status !== 'stale';
   return `<h2>Tokens.ci</h2><div class="tokens-summary-metrics">
+    <div class="tokens-summary-metric tokens-overview-state"><span>采集状态</span><strong>${escapeHtml(status)}${stale ? ' · 已过期' : ''}</strong><small>本地最近成功：${escapeHtml(statusTime)}</small></div>
     <div class="tokens-summary-metric"><span>账号</span><strong>${escapeHtml(textOrDash(snapshot.account?.username))}</strong></div>
     <div class="tokens-summary-metric"><span>今日 Tokens</span><strong title="${escapeHtml(tokensInteger(today?.total_tokens))}">${escapeHtml(tokensCompactCount(today?.total_tokens))}</strong></div>
     <div class="tokens-summary-metric"><span>累计 Tokens</span><strong title="${escapeHtml(tokensInteger(totals.total_tokens))}">${escapeHtml(tokensCompactCount(totals.total_tokens))}</strong></div>
@@ -2355,6 +2448,52 @@ function deviceDisplayName(device){
   return [...label].slice(0, 128).join('');
 }
 
+function sidebarCompactIds(devices){
+  const ids = devices.map(device => String(device?.device_id || 'device'));
+  return ids.map(id => {
+    for(let length = 3; length <= id.length; length++){
+      const candidate = id.slice(0, length);
+      if(ids.filter(other => other.startsWith(candidate)).length === 1) return candidate;
+    }
+    return id;
+  });
+}
+
+function sidebarLayoutPreferences(storage, compactViewport, mobileViewport, autoExpanded){
+  const width = Number(storage?.getItem?.('hardwarestatus.sidebarWidth'));
+  const validWidth = Number.isFinite(width) && width >= 180 && width <= 360 ? width : null;
+  const manuallyCollapsed = storage?.getItem?.('hardwarestatus.sidebarCollapsed') === 'true';
+  const autoCollapsed = compactViewport && !manuallyCollapsed && !autoExpanded;
+  const collapsed = manuallyCollapsed || autoCollapsed;
+  return {
+    width: validWidth,
+    manuallyCollapsed,
+    autoCollapsed,
+    collapsed,
+    visuallyCollapsed: collapsed && !mobileViewport
+  };
+}
+
+function applySidebarLayout(layout){
+  if(!layout) return;
+  const storage = browserStorage();
+  const compactViewport = window.matchMedia?.('(min-width: 721px) and (max-width: 1024px)').matches === true;
+  const mobileViewport = window.matchMedia?.('(max-width: 720px)').matches === true;
+  if(!compactViewport) dashboardState.sidebarAutoExpanded = false;
+  const preferences = sidebarLayoutPreferences(
+    storage, compactViewport, mobileViewport, dashboardState.sidebarAutoExpanded
+  );
+  if(preferences.width !== null) layout.style.setProperty('--device-sidebar-width', `${preferences.width}px`);
+  layout.classList.toggle('sidebar-collapsed', preferences.collapsed);
+  layout.classList.toggle('sidebar-auto-collapsed', preferences.autoCollapsed);
+  const button = byId('sidebarCollapseButton');
+  if(button){
+    button.setAttribute('aria-label', preferences.visuallyCollapsed ? '展开设备列表' : '折叠设备列表');
+    button.setAttribute('aria-expanded', String(!preferences.visuallyCollapsed));
+    button.title = preferences.visuallyCollapsed ? '展开设备列表' : '折叠设备列表';
+  }
+}
+
 function renderDeviceSelector(view){
   const selector = byId('deviceSelector');
   const physical = byId('physicalDeviceButtons');
@@ -2370,13 +2509,9 @@ function renderDeviceSelector(view){
   const devices = view.devices || [];
   selector.hidden = devices.length === 0;
   const layout = document.querySelector('.dashboard-layout');
-  if(layout){
-    const storage = browserStorage();
-    const storedWidth = Number(storage?.getItem?.('hardwarestatus.sidebarWidth'));
-    if(Number.isFinite(storedWidth) && storedWidth >= 180 && storedWidth <= 360) layout.style.setProperty('--device-sidebar-width', `${storedWidth}px`);
-    layout.classList.toggle('sidebar-collapsed', storage?.getItem?.('hardwarestatus.sidebarCollapsed') === 'true');
-  }
-  for(const device of devices){
+  applySidebarLayout(layout);
+  const compactIds = sidebarCompactIds(devices);
+  for(const [deviceIndex, device] of devices.entries()){
     const active = device.device_id === dashboardState.selectedDeviceId && !['devices', 'tokens'].includes(dashboardState.activePage);
     const label = deviceDisplayName(device);
     const status = normalizedDeviceStatus(device);
@@ -2385,7 +2520,9 @@ function renderDeviceSelector(view){
     button.className = 'device-button';
     button.dataset.deviceId = device.device_id;
     button.dataset.status = status;
+    button.dataset.deviceShort = compactIds[deviceIndex];
     button.setAttribute('aria-pressed', String(active));
+    button.setAttribute('aria-label', `${label}，设备编号 ${device.device_id}，${statusText(status)}`);
     button.title = `${label} (${device.device_id})`;
     const name = document.createElement('span');
     name.className = 'device-button-name';
@@ -3008,10 +3145,33 @@ function bindInteractions(){
   byId('sidebarCollapseButton').addEventListener('click', () => {
     const layout = document.querySelector('.dashboard-layout');
     if(!layout) return;
-    const collapsed = layout.classList.toggle('sidebar-collapsed');
-    browserStorage()?.setItem?.('hardwarestatus.sidebarCollapsed', String(collapsed));
-    byId('sidebarCollapseButton').setAttribute('aria-label', collapsed ? '展开设备列表' : '折叠设备列表');
+    const storage = browserStorage();
+    const compactViewport = window.matchMedia?.('(min-width: 721px) and (max-width: 1024px)').matches === true;
+    if(compactViewport){
+      const collapsed = layout.classList.contains('sidebar-collapsed');
+      if(collapsed){
+        if(storage?.getItem?.('hardwarestatus.sidebarCollapsed') === 'true') storage?.setItem?.('hardwarestatus.sidebarCollapsed', 'false');
+        dashboardState.sidebarAutoExpanded = true;
+      } else {
+        dashboardState.sidebarAutoExpanded = false;
+      }
+    } else {
+      const collapsed = !layout.classList.contains('sidebar-collapsed');
+      storage?.setItem?.('hardwarestatus.sidebarCollapsed', String(collapsed));
+      dashboardState.sidebarAutoExpanded = false;
+    }
+    applySidebarLayout(layout);
   });
+  if(!dashboardState.resizeHandler){
+    dashboardState.resizeHandler = () => {
+      if(dashboardState.resizeFrame !== null) return;
+      dashboardState.resizeFrame = requestAnimationFrame(() => {
+        dashboardState.resizeFrame = null;
+        applySidebarLayout(document.querySelector('.dashboard-layout'));
+      });
+    };
+    window.addEventListener('resize', dashboardState.resizeHandler, {passive: true});
+  }
   const resizeHandle = byId('sidebarResizeHandle');
   resizeHandle.addEventListener('pointerdown', event => {
     if(event.button !== 0) return;
@@ -3160,8 +3320,12 @@ const exported = {
 	globalDeviceCardMarkup,
 	globalComponentRows,
 	deviceConfiguredCollectors,
+  collectorConfigurationState,
 	collectorRuntimeState,
+  collectorDataEvidence,
 	collectorDataState,
+	sidebarCompactIds,
+	sidebarLayoutPreferences,
 	tokensOverviewMarkup,
   canonicalDashboardHash,
   cleanCpuModel,

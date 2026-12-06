@@ -76,6 +76,19 @@ func TestHTTPStatsAndOpenAPIExposeOnlyStructuredExtensions(t *testing.T) {
 	if _, ok := statsServer["properties"].(map[string]any)["easytier_expectation"]; !ok {
 		t.Fatalf("StatsServer is missing the emitted easytier_expectation property: %#v", statsServer)
 	}
+	easyTier := schemas["EasyTierStats"].(map[string]any)
+	reporting := easyTier["properties"].(map[string]any)["reporting"].(map[string]any)
+	lastAttemptStatus := reporting["properties"].(map[string]any)["last_attempt_status"].(map[string]any)
+	credentialRotatedAllowed := false
+	for _, value := range lastAttemptStatus["enum"].([]any) {
+		if value == "credential_rotated" {
+			credentialRotatedAllowed = true
+			break
+		}
+	}
+	if !credentialRotatedAllowed {
+		t.Fatalf("EasyTier Reporter schema omits credential rotation state: %#v", lastAttemptStatus)
+	}
 	cpuDetails := schemas["CPUDetails"].(map[string]any)
 	required := cpuDetails["required"].([]any)
 	for _, value := range required {

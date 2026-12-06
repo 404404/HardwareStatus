@@ -511,7 +511,7 @@ func extensionOpenAPISchemas() map[string]any {
 		"report_id":   map[string]any{"type": []string{"string", "null"}, "maxLength": 36},
 		"received_at": nullableString(MaxTimestampLength, "Reporter receive time"), "last_attempt_at": nullableString(MaxTimestampLength, "Most recent Reporter attempt"),
 		"last_success_at":     nullableString(MaxTimestampLength, "Last successful Reporter collection time"),
-		"last_attempt_status": map[string]any{"type": "string", "enum": []string{"healthy", "degraded", "unavailable", "stale", "unsupported_version", "invalid_data", "never_received", "invalid_state"}},
+		"last_attempt_status": map[string]any{"type": "string", "enum": []string{"healthy", "degraded", "unavailable", "stale", "unsupported_version", "invalid_data", "never_received", "invalid_state", "credential_rotated"}},
 		"stale_after_seconds": map[string]any{"type": "integer", "minimum": 60, "maximum": 3600},
 	})
 	easyTierStats := requiredObject([]string{"status", "source", "node", "peers", "routes", "connectors", "traffic", "command_status", "updated_at", "stale", "error"}, map[string]any{

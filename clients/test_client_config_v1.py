@@ -22,6 +22,7 @@ from client_config_v1 import (
     default_device_token_path,
     default_private_runtime_dir,
     materialize_unified_collectors,
+    _validate_easytier_receiver,
 )
 from multi_device_contracts import ClientContractError, parse_config_json, resolve_client_config
 
@@ -63,6 +64,20 @@ def document():
 
 
 class UnifiedClientConfigTests(unittest.TestCase):
+    def test_reporter_receiver_bind_must_be_private_lan_or_overlay_address(self):
+        value = {
+            "enabled": True, "site_id": "site-68", "source_id": "site-68-easytier",
+            "listen_host": "172.30.68.2", "listen_port": 19443,
+            "certificate_file": "/run/secrets/reporter.crt", "private_key_file": "/run/secrets/reporter.key",
+            "reporter_token": "synthetic-reporter-token-value-0123456789",
+            "state_file": "/var/lib/client/reporter.json", "stale_seconds": 180,
+        }
+        for host in ("10.68.0.2", "172.30.68.2", "192.168.8.2", "100.96.0.2"):
+            self.assertEqual(_validate_easytier_receiver({**value, "listen_host": host})["listen_host"], host)
+        for host in ("8.8.8.8", "192.0.2.10", "0.0.0.0", "127.0.0.1", "169.254.1.1", "224.0.0.1", "fd00::1"):
+            with self.subTest(host=host), self.assertRaises(ClientContractError):
+                _validate_easytier_receiver({**value, "listen_host": host})
+
     def test_strict_schema_and_mapping(self):
         with patch("client_config_v1.os.path.isfile", return_value=False):
             config = resolve_client_config(file_values=parse_config_json(json.dumps(document())))

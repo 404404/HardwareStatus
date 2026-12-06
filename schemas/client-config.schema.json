@@ -146,7 +146,7 @@
           "receiver": {"type": "object", "required": ["enabled", "site_id", "source_id", "listen_host", "listen_port", "certificate_file", "private_key_file", "reporter_token", "state_file", "stale_seconds"], "properties": {
             "enabled": {"const": true}, "site_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
             "source_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
-            "listen_host": {"type": "string", "format": "ipv4"}, "listen_port": {"type": "integer", "minimum": 1024, "maximum": 65535},
+            "listen_host": {"type": "string", "format": "ipv4", "description": "Receiver container interface address in RFC1918 LAN or 100.64.0.0/10 overlay space; never bind a host-published address inside a bridge container."}, "listen_port": {"type": "integer", "minimum": 1024, "maximum": 65535},
             "certificate_file": {"type": "string", "pattern": "^/[^\\u0000]*$"}, "private_key_file": {"type": "string", "pattern": "^/[^\\u0000]*$"},
             "reporter_token": {"type": "string", "minLength": 32, "maxLength": 4096}, "state_file": {"type": "string", "pattern": "^/[^\\u0000]*$"},
             "stale_seconds": {"type": "integer", "minimum": 60, "maximum": 3600}, "client_ca_file": {"type": "string", "pattern": "^/[^\\u0000]*$"}

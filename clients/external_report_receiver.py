@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import hashlib
+import http.client
 import hmac
 import http.server
 import json
@@ -31,6 +32,13 @@ from secure_file import SecureFileError, secure_read_bounded_regular_file
 REPORT_PATH = "/api/v1/reports/easytier"
 MAX_BODY_BYTES = 64 * 1024
 MAX_STATE_BYTES = 1024 * 1024
+MAX_HEADER_LINE_BYTES = 8192
+MAX_HEADER_BYTES = 16 * 1024
+MAX_HEADER_COUNT = 48
+TLS_HANDSHAKE_TIMEOUT_SECONDS = 5
+REQUEST_IO_TIMEOUT_SECONDS = 5
+MAX_CONNECTION_SECONDS = 20
+MAX_CONNECTIONS = 4
 MAX_FUTURE_SKEW_SECONDS = 30
 MAX_REPORT_AGE_SECONDS = 3600
 MAX_TREE_NODES = 5000
@@ -52,6 +60,57 @@ _ALLOWED_KEYS = {
     "node_info", "peer_list", "route_list", "connector_list", "stats_show", "last_success_at", "collected_at", "duration_ms", "code", "message", "retryable", "http_status",
     "schema_version", "module", "site_id", "source_id", "report_id", "received_at", "last_attempt_at", "last_success_at", "last_attempt_status", "stale_after_seconds",
 }
+
+
+class BoundedHeaderReader:
+    """Limit HTTP header line/count/aggregate bytes before parsing values."""
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._header_bytes = 0
+        self._header_lines = 0
+        self._in_headers = True
+
+    def readline(self, size=-1):
+        if self._in_headers:
+            limit = MAX_HEADER_LINE_BYTES + 1
+            if isinstance(size, int) and size >= 0:
+                limit = min(limit, size)
+            line = self._stream.readline(limit)
+            self._header_bytes += len(line)
+            self._header_lines += 1
+            if len(line) > MAX_HEADER_LINE_BYTES:
+                raise http.client.LineTooLong("Reporter header line exceeds limit")
+            if self._header_bytes > MAX_HEADER_BYTES or self._header_lines > MAX_HEADER_COUNT:
+                raise http.client.HTTPException("Reporter headers exceed limits")
+            if line in (b"\r\n", b"\n", b""):
+                self._in_headers = False
+            return line
+        return self._stream.readline(size)
+
+    def read(self, size=-1):
+        return self._stream.read(size)
+
+    def close(self):
+        return self._stream.close()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+class CredentialRevocationPersistenceError(RuntimeError):
+    """Credential rotation could not be durably separated from an old cache."""
+
+
+def _close_connection(connection):
+    try:
+        connection.shutdown(2)
+    except OSError:
+        pass
+    try:
+        connection.close()
+    except OSError:
+        pass
 
 
 def _strict_object(pairs):
@@ -196,6 +255,7 @@ class EasyTierReportReceiver:
         self.stale_seconds = self.config["stale_seconds"]
         self.state_file = self.config["state_file"]
         self._token = _read_token(self.config["reporter_token_file"])
+        self._credential_generation = hashlib.sha256(self._token).hexdigest()
         self._lock = threading.RLock()
         self._request_times: list[float] = []
         self._auth_failures: list[float] = []
@@ -209,17 +269,38 @@ class EasyTierReportReceiver:
         return cls(config)
 
     def _load_state(self):
+        def empty(status):
+            return {
+                "schema_version": 1, "site_id": self.site_id, "source_id": self.source_id,
+                "credential_generation": self._credential_generation,
+                "last_good": None, "last_attempt_at": None,
+                "last_attempt_collected_at": None, "last_attempt_status": status,
+                "seen_reports": [],
+            }
         try:
             os.lstat(self.state_file)
         except FileNotFoundError:
-            return {"schema_version": 1, "site_id": self.site_id, "source_id": self.source_id, "last_good": None, "last_attempt_at": None, "last_attempt_collected_at": None, "last_attempt_status": "never_received", "seen_reports": []}
+            return empty("never_received")
         except OSError:
-            return {"schema_version": 1, "site_id": self.site_id, "source_id": self.source_id, "last_good": None, "last_attempt_at": None, "last_attempt_collected_at": None, "last_attempt_status": "invalid_state", "seen_reports": []}
+            return empty("invalid_state")
         try:
             raw = secure_read_bounded_regular_file(self.state_file, MAX_STATE_BYTES)
             state = json.loads(raw.decode("utf-8"), object_pairs_hook=_strict_object, parse_constant=_reject_constant)
             if not isinstance(state, dict) or state.get("schema_version") != 1 or state.get("site_id") != self.site_id or state.get("source_id") != self.source_id:
-                return {"schema_version": 1, "site_id": self.site_id, "source_id": self.source_id, "last_good": None, "last_attempt_at": None, "last_attempt_collected_at": None, "last_attempt_status": "invalid_state", "seen_reports": []}
+                return empty("invalid_state")
+            if not isinstance(state.get("credential_generation"), str) or not hmac.compare_digest(state["credential_generation"], self._credential_generation):
+                # Persist the empty generation now so a later credential rollback
+                # cannot resurrect the snapshot associated with an older secret.
+                revoked = empty("credential_rotated")
+                try:
+                    self._persist(revoked)
+                except OSError as exc:
+                    # Do not start a receiver while an older durable snapshot can
+                    # be revived by restoring the previous Reporter credential.
+                    raise CredentialRevocationPersistenceError(
+                        "Reporter credential rotation could not be persisted"
+                    ) from exc
+                return revoked
             good = state.get("last_good")
             if good is not None:
                 if not isinstance(good, dict) or good.get("source_id") != self.source_id or good.get("site_id") != self.site_id:
@@ -236,16 +317,17 @@ class EasyTierReportReceiver:
                 _timestamp(state["last_attempt_collected_at"])
             if state.get("last_attempt_at") is not None:
                 _timestamp(state["last_attempt_at"])
-            if state.get("last_attempt_status") not in STATUSES | {"never_received", "invalid_state"}:
+            if state.get("last_attempt_status") not in STATUSES | {"never_received", "invalid_state", "credential_rotated"}:
                 raise ValueError("persisted Reporter status is invalid")
+            state["credential_generation"] = self._credential_generation
             return state
         except FileNotFoundError:
             pass
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, SecureFileError):
             # Damaged state never becomes telemetry. A later valid report may
             # safely replace it atomically while the error remains observable.
-            return {"schema_version": 1, "site_id": self.site_id, "source_id": self.source_id, "last_good": None, "last_attempt_at": None, "last_attempt_collected_at": None, "last_attempt_status": "invalid_state", "seen_reports": []}
-        return {"schema_version": 1, "site_id": self.site_id, "source_id": self.source_id, "last_good": None, "last_attempt_at": None, "last_attempt_collected_at": None, "last_attempt_status": "never_received", "seen_reports": []}
+            return empty("invalid_state")
+        return empty("never_received")
 
     def _persist(self, state):
         path = Path(self.state_file)
@@ -345,6 +427,10 @@ class EasyTierReportReceiver:
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
+            def setup(self):
+                super().setup()
+                self.rfile = BoundedHeaderReader(self.rfile)
+
             def log_message(self, _format, *args):
                 return
 
@@ -370,6 +456,9 @@ class EasyTierReportReceiver:
                         self._reply(429)
                         return
                 if self.headers.get("Transfer-Encoding") or self.headers.get_content_type() != "application/json":
+                    self._reply(400)
+                    return
+                if len(self.headers.get_all("Content-Length", [])) != 1:
                     self._reply(400)
                     return
                 try:
@@ -420,35 +509,75 @@ class EasyTierReportReceiver:
                 self._reply(405)
 
         class BoundedServer(http.server.ThreadingHTTPServer):
-            daemon_threads = True
+            daemon_threads = False
             request_queue_size = 8
 
             def __init__(self, address, handler):
-                self._slots = threading.BoundedSemaphore(4)
+                self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+                self._active_lock = threading.Lock()
+                self._active_sockets = set()
+                self._context = receiver._tls_context()
                 super().__init__(address, handler)
 
             def process_request(self, request, client_address):
                 if not self._slots.acquire(blocking=False):
-                    try:
-                        request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
-                    except OSError:
-                        pass
                     self.shutdown_request(request)
                     return
+                with self._active_lock:
+                    self._active_sockets.add(request)
                 try:
                     super().process_request(request, client_address)
                 except Exception:
+                    with self._active_lock:
+                        self._active_sockets.discard(request)
                     self._slots.release()
+                    self.shutdown_request(request)
                     raise
 
             def process_request_thread(self, request, client_address):
+                started = time.monotonic()
+                wrapped = None
+                timer = None
                 try:
-                    super().process_request_thread(request, client_address)
+                    request.settimeout(TLS_HANDSHAKE_TIMEOUT_SECONDS)
+                    wrapped = self._context.wrap_socket(
+                        request, server_side=True, do_handshake_on_connect=False
+                    )
+                    with self._active_lock:
+                        self._active_sockets.discard(request)
+                        self._active_sockets.add(wrapped)
+                    remaining = max(0.001, MAX_CONNECTION_SECONDS - (time.monotonic() - started))
+                    timer = threading.Timer(remaining, _close_connection, (wrapped,))
+                    timer.daemon = True
+                    timer.start()
+                    wrapped.settimeout(TLS_HANDSHAKE_TIMEOUT_SECONDS)
+                    wrapped.do_handshake()
+                    if time.monotonic() - started >= MAX_CONNECTION_SECONDS:
+                        raise TimeoutError("Reporter connection deadline exceeded")
+                    wrapped.settimeout(REQUEST_IO_TIMEOUT_SECONDS)
+                    super().process_request_thread(wrapped, client_address)
+                    wrapped = None  # ThreadingMixIn's base method has closed it.
+                except (OSError, ssl.SSLError, TimeoutError):
+                    # If TLS wrapping itself failed, `request` is still the only
+                    # owned socket; otherwise close the SSLSocket wrapper.
+                    self.shutdown_request(wrapped if wrapped is not None else request)
                 finally:
+                    if timer is not None:
+                        timer.cancel()
+                    with self._active_lock:
+                        self._active_sockets.discard(request)
+                        if wrapped is not None:
+                            self._active_sockets.discard(wrapped)
                     self._slots.release()
 
+            def close_active_connections(self):
+                with self._active_lock:
+                    sockets = tuple(self._active_sockets)
+                    self._active_sockets.clear()
+                for active in sockets:
+                    _close_connection(active)
+
         server = BoundedServer((self.config["listen_host"], self.config["listen_port"]), Handler)
-        server.socket = self._tls_context().wrap_socket(server.socket, server_side=True)
         self._server = server
         self._thread = threading.Thread(target=server.serve_forever, name="easytier-reporter-receiver", daemon=True)
         self._thread.start()
@@ -458,6 +587,7 @@ class EasyTierReportReceiver:
         if server is None:
             return
         server.shutdown()
+        server.close_active_connections()
         server.server_close()
         if thread is not None:
             thread.join(timeout=5)
@@ -523,6 +653,9 @@ class UnavailableEasyTierReportReceiver:
 def receiver_from_config(config):
     try:
         return EasyTierReportReceiver.from_config(config)
+    except CredentialRevocationPersistenceError:
+        # Fail only this optional data source closed; other Client domains keep running.
+        return UnavailableEasyTierReportReceiver()
     except (OSError, ValueError, SecureFileError):
         # Invalid/missing Reporter material is a module-level unavailable
         # state, not a reason to stop the site's independent Client domains.

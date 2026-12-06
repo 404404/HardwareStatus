@@ -53,6 +53,8 @@ class VirtualClientSchemaTests(unittest.TestCase):
         for validator, path in (
             (client_validator, ROOT / "config/examples/client-virtual-unifi.example.json"),
             (registry_validator, ROOT / "config/examples/device-registry-virtual.example.json"),
+            (client_validator, ROOT / "config/examples/client-virtual-mixed.example.json"),
+            (registry_validator, ROOT / "config/examples/device-registry-virtual-mixed.example.json"),
             (reporter_validator, ROOT / "config/examples/easytier-reporter.example.json"),
         ):
             with self.subTest(example=path.name):

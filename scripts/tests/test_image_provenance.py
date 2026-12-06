@@ -29,6 +29,14 @@ SMOKE_SPEC = importlib.util.spec_from_file_location("client_image_smoke", SMOKE_
 SMOKE = importlib.util.module_from_spec(SMOKE_SPEC)
 SMOKE_SPEC.loader.exec_module(SMOKE)
 
+QUALIFICATION_SCRIPT = pathlib.Path(__file__).parents[1] / "validate_candidate_images.py"
+QUALIFICATION_SPEC = importlib.util.spec_from_file_location(
+    "validate_candidate_images_for_preview_tests", QUALIFICATION_SCRIPT
+)
+QUALIFICATION = importlib.util.module_from_spec(QUALIFICATION_SPEC)
+sys.modules[QUALIFICATION_SPEC.name] = QUALIFICATION
+QUALIFICATION_SPEC.loader.exec_module(QUALIFICATION)
+
 PREVIEW_EXPORT_SCRIPT = pathlib.Path(__file__).parents[1] / "export_preview_images.py"
 PREVIEW_EXPORT_SPEC = importlib.util.spec_from_file_location(
     "export_preview_images", PREVIEW_EXPORT_SCRIPT
@@ -87,10 +95,10 @@ def validate(payload):
 
 class ImageProvenanceTests(unittest.TestCase):
     @staticmethod
-    def _preview_labels(component):
+    def _preview_labels(component, version=PRODUCT_VERSION):
         return {
             "org.opencontainers.image.title": f"HardwareStatus {component.title()}",
-            "org.opencontainers.image.version": "3.0",
+            "org.opencontainers.image.version": version,
             "org.opencontainers.image.revision": REVISION,
             "org.opencontainers.image.source": SOURCE,
             "io.hardwarestatus.component": component,
@@ -100,7 +108,7 @@ class ImageProvenanceTests(unittest.TestCase):
         }
 
     @classmethod
-    def _preview_config_bytes(cls, component):
+    def _preview_config_bytes(cls, component, version=PRODUCT_VERSION):
         return json.dumps(
             {
                 "architecture": "amd64",
@@ -110,7 +118,7 @@ class ImageProvenanceTests(unittest.TestCase):
                     "Env": ["MODE=" + component],
                     "Entrypoint": ["/entrypoint"],
                     "WorkingDir": "/app",
-                    "Labels": cls._preview_labels(component),
+                    "Labels": cls._preview_labels(component, version),
                 },
                 "rootfs": {"type": "layers", "diff_ids": [PREVIEW_LAYER_DIFF_ID]},
                 "history": [],
@@ -119,7 +127,7 @@ class ImageProvenanceTests(unittest.TestCase):
             separators=(",", ":"),
         ).encode("utf-8")
 
-    def _preview_inspect(self, component, reference):
+    def _preview_inspect(self, component, reference, version=PRODUCT_VERSION):
         return [{
             # The active image-store Id may differ from a Docker-save config
             # reserialization; the archive is linked by config semantics and RootFS.
@@ -133,7 +141,7 @@ class ImageProvenanceTests(unittest.TestCase):
                 "Env": ["MODE=" + component],
                 "Entrypoint": ["/entrypoint"],
                 "WorkingDir": "/app",
-                "Labels": self._preview_labels(component),
+                "Labels": self._preview_labels(component, version),
             },
         }]
 
@@ -178,6 +186,57 @@ class ImageProvenanceTests(unittest.TestCase):
                         catalog_sha256="c" * 64,
                     )
 
+    def test_3_2_preview_identity_is_strictly_local_and_full_sha(self):
+        tag = "3.2-preview-" + REVISION
+        MODULE.validate_local_preview_identity(tag, "3.2-preview", REVISION)
+        MODULE.validate_local_preview_references(
+            server_image="hardwarestatus-server:" + tag,
+            client_image="hardwarestatus-client:" + tag,
+            components="server-client",
+            candidate_tag=tag,
+            product_version="3.2-preview",
+            revision=REVISION,
+        )
+        with self.assertRaises(MODULE.ValidationError):
+            MODULE.validate_candidate_tag(tag, "3.2-preview", REVISION)
+        with self.assertRaises(MODULE.ValidationError):
+            MODULE.validate_local_preview_identity("3.2-preview-" + REVISION[:12], "3.2-preview", REVISION)
+        for invalid in (
+            {"server_image": "ghcr.io/404404/hardwarestatus-server:" + tag,
+             "client_image": "hardwarestatus-client:" + tag, "components": "server-client"},
+            {"server_image": "hardwarestatus-server:" + tag,
+             "client_image": None, "components": "server"},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(MODULE.ValidationError):
+                MODULE.validate_local_preview_references(
+                    **invalid, candidate_tag=tag, product_version="3.2-preview", revision=REVISION
+                )
+
+    def test_3_2_preview_qualification_is_not_a_formal_release_line(self):
+        with self.assertRaises(QUALIFICATION.QualificationError):
+            QUALIFICATION.validate_component_scope("3.2-preview", "server-client")
+        sha = REVISION
+        tag = "3.2-preview-" + sha
+        args = SimpleNamespace(
+            version="3.2-preview", components="server-client", reference_mode="local",
+            revision=sha, candidate_tag=tag,
+            server_image="hardwarestatus-server:" + tag,
+            client_image="hardwarestatus-client:" + tag,
+            rc3_client_image=QUALIFICATION.RC3_CLIENT_IMAGE,
+        )
+        self.assertEqual(QUALIFICATION.validate_local_preview_contract(args), ("server", "client"))
+        for field, value in (
+            ("reference_mode", "registry-digest"),
+            ("components", "server"),
+            ("candidate_tag", "3.2-preview-" + sha[:12]),
+            ("server_image", "hardwarestatus-server:latest"),
+            ("rc3_client_image", "ghcr.io/example/client:fake"),
+        ):
+            mutated = copy.copy(args)
+            setattr(mutated, field, value)
+            with self.subTest(field=field), self.assertRaises(QUALIFICATION.QualificationError):
+                QUALIFICATION.validate_local_preview_contract(mutated)
+
     def test_preview_export_saves_only_verified_candidate_refs_and_hashes_archive(self):
         class FakeDockerSave:
             def __init__(self, command, **kwargs):
@@ -187,8 +246,9 @@ class ImageProvenanceTests(unittest.TestCase):
                     entries = []
                     for reference in command[3:]:
                         component = "server" if reference.startswith("hardwarestatus-server:") else "client"
+                        version = "3.2-preview" if ":3.2-preview-" in reference else "3.0"
                         config_name = component + ".json"
-                        config_bytes = self_test._preview_config_bytes(component)
+                        config_bytes = self_test._preview_config_bytes(component, version)
                         layer_name = component + "/layer.tar"
                         entries.append({
                             "Config": config_name,
@@ -213,8 +273,9 @@ class ImageProvenanceTests(unittest.TestCase):
         def fake_inspect(command, **kwargs):
             reference = command[-1]
             component = "server" if reference.startswith("hardwarestatus-server:") else "client"
+            version = "3.2-preview" if ":3.2-preview-" in reference else "3.0"
             return SimpleNamespace(
-                stdout=json.dumps(self._preview_inspect(component, reference))
+                stdout=json.dumps(self._preview_inspect(component, reference, version))
             )
 
         self_test = self
@@ -250,6 +311,39 @@ class ImageProvenanceTests(unittest.TestCase):
                 "hardwarestatus-server:3.0-" + REVISION,
                 "hardwarestatus-client:3.0-" + REVISION,
             ], stdout=ANY, stderr=ANY)
+
+            preview32_archive, preview32_manifest_path = PREVIEW_EXPORT.export_images(
+                source_sha=REVISION,
+                catalog_revision="b" * 40,
+                catalog_schema_version=2,
+                catalog_sha256="c" * 64,
+                output_dir=pathlib.Path(directory) / "preview32",
+                product_version="3.2-preview",
+            )
+            preview32_manifest = json.loads(preview32_manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(preview32_manifest["product_version"], "3.2-preview")
+            self.assertEqual(preview32_manifest["candidate_tag"], "3.2-preview-" + REVISION)
+            self.assertEqual(
+                preview32_archive.name,
+                "hardwarestatus-3.2-preview-images-" + REVISION + ".tar.gz",
+            )
+            self.assertEqual(preview32_manifest["images"]["server"]["version"], "3.2-preview")
+            self.assertEqual(
+                [command[3:] for command in docker_save.call_args_list[-1].args],
+                [[
+                    "hardwarestatus-server:3.2-preview-" + REVISION,
+                    "hardwarestatus-client:3.2-preview-" + REVISION,
+                ]],
+            )
+            with self.assertRaises(PREVIEW_EXPORT.ExportError):
+                PREVIEW_EXPORT.export_images(
+                    source_sha=REVISION,
+                    catalog_revision="b" * 40,
+                    catalog_schema_version=2,
+                    catalog_sha256="c" * 64,
+                    output_dir=pathlib.Path(directory) / "unsupported",
+                    product_version="3.1",
+                )
 
             wrong_archive_path = pathlib.Path(directory) / "wrong-config.tar.gz"
             server_reference = "hardwarestatus-server:3.0-" + REVISION
@@ -292,12 +386,13 @@ class ImageProvenanceTests(unittest.TestCase):
         steps = image_job["steps"]
         names = {step.get("name"): index for index, step in enumerate(steps) if step.get("name")}
         export = names["Export exact qualified local images for isolated Preview"]
-        smoke = names["Run authenticated 3.0.1 Physical Client compatibility smoke"]
+        smoke = names["Run authenticated 3.0.1 Physical Client compatibility smoke against 3.2 Preview"]
         qualify = names["Run shared local image qualification without registry writes"]
         self.assertGreater(export, smoke)
         self.assertGreater(export, qualify)
         self.assertIn("scripts/export_preview_images.py", steps[export]["run"])
         self.assertIn('"$SOURCE_SHA"', steps[export]["run"])
+        self.assertIn("--product-version 3.2-preview", steps[export]["run"])
         upload = steps[export + 1]
         self.assertEqual(
             upload["uses"],
@@ -314,13 +409,15 @@ class ImageProvenanceTests(unittest.TestCase):
         workflow = parse_workflow(root / ".github/workflows/ci.yml")
         steps = workflow["jobs"]["images"]["steps"]
         names = {step.get("name"): step for step in steps}
-        smoke = names["Run authenticated 3.0.1 Physical Client compatibility smoke"]
+        smoke = names["Run authenticated 3.0.1 Physical Client compatibility smoke against 3.2 Preview"]
 
         self.assertEqual(
             smoke["env"]["CLIENT_3_0_1_IMAGE"], CLIENT_3_0_1["image"]
         )
         self.assertIn("--client-baseline-3-0-1", smoke["run"])
         self.assertIn("--client-version 3.0.1", smoke["run"])
+        self.assertIn('hardwarestatus-server:3.2-preview-${SOURCE_SHA}', smoke["run"])
+        self.assertIn("--version 3.2-preview", smoke["run"])
         self.assertIn(
             "--client-source-sha " + CLIENT_3_0_1["revision"], smoke["run"]
         )
@@ -613,17 +710,20 @@ class ImageProvenanceTests(unittest.TestCase):
         workflow = (
             pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
         ).read_text(encoding="utf-8")
-        self.assertIn("scripts/candidate_tag_contract.py --version 3.0 --revision", workflow)
+        self.assertNotIn("scripts/candidate_tag_contract.py --version 3.0 --revision", workflow)
         self.assertNotIn("GITHUB_SHA::12", workflow)
         self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", workflow)
         self.assertIn('test "$SOURCE_SHA" = "$(git rev-parse HEAD)"', workflow)
-        self.assertIn('echo "product_version=3.0"', workflow)
+        self.assertIn('candidate_tag="3.2-preview-${SOURCE_SHA}"', workflow)
+        self.assertIn('echo "product_version=3.2-preview"', workflow)
         self.assertIn("VERSION=${{ steps.provenance.outputs.product_version }}", workflow)
         self.assertIn("hardwarestatus-server:${{ steps.provenance.outputs.candidate_tag }}", workflow)
         self.assertIn("hardwarestatus-client:${{ steps.provenance.outputs.candidate_tag }}", workflow)
         self.assertIn("CATALOG_SCHEMA_VERSION=${{ needs.catalog.outputs.schema_version }}", workflow)
         self.assertIn("python3 scripts/validate_candidate_images.py", workflow)
         self.assertIn("--reference-mode local", workflow)
+        self.assertIn("--local-preview", workflow)
+        self.assertIn("hardwarestatus-3.2-preview-images-${{ steps.provenance.outputs.vcs_ref }}", workflow)
 
     def test_3_0_candidate_tag_uses_exact_full_source_sha(self):
         from candidate_publish_state import candidate_tag

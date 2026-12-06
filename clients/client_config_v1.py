@@ -312,7 +312,13 @@ def _validate_easytier_receiver(value: Any) -> dict[str, Any]:
         address = ipaddress.ip_address(host)
     except ValueError:
         _error("receiver listen_host must be a literal IP address")
-    if address.is_unspecified or address.is_multicast or address.is_loopback or address.is_link_local:
+    scoped_networks = (
+        ipaddress.ip_network("10.0.0.0/8"),
+        ipaddress.ip_network("172.16.0.0/12"),
+        ipaddress.ip_network("192.168.0.0/16"),
+        ipaddress.ip_network("100.64.0.0/10"),
+    )
+    if not isinstance(address, ipaddress.IPv4Address) or not any(address in network for network in scoped_networks):
         _error("receiver listen_host must be an explicitly scoped LAN or overlay IP")
     result = {
         "enabled": True,

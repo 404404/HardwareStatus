@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export already-qualified local 3.0 images for isolated Preview use."""
+"""Export already-qualified local PR Preview images for isolated use."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 
 SOURCE_URL = "https://github.com/404404/HardwareStatus"
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
+ALLOWED_PREVIEW_VERSIONS = ("3.0", "3.2-preview")
 HEX256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 IMAGE_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 RUNTIME_CONFIG_KEYS = (
@@ -49,6 +50,7 @@ def validate_inspect(
     catalog_revision: str,
     catalog_schema_version: int,
     catalog_sha256: str,
+    product_version: str = "3.0",
 ) -> dict:
     if not isinstance(payload, list) or len(payload) != 1 or not isinstance(payload[0], dict):
         raise ExportError("Docker inspect did not return exactly one image")
@@ -67,7 +69,7 @@ def validate_inspect(
         raise ExportError("local image labels are missing")
     expected = {
         "org.opencontainers.image.title": f"HardwareStatus {component.title()}",
-        "org.opencontainers.image.version": "3.0",
+        "org.opencontainers.image.version": product_version,
         "org.opencontainers.image.revision": source_sha,
         "org.opencontainers.image.source": SOURCE_URL,
         "io.hardwarestatus.component": component,
@@ -96,7 +98,7 @@ def validate_inspect(
         "reference": reference,
         "platform": "linux/amd64",
         "docker_inspect_id": digest,
-        "version": "3.0",
+        "version": product_version,
         "revision": source_sha,
         "component": component,
         "catalog": {
@@ -268,6 +270,7 @@ def export_images(
     catalog_schema_version: int,
     catalog_sha256: str,
     output_dir: Path,
+    product_version: str = "3.0",
 ) -> tuple[Path, Path]:
     if not SHA_PATTERN.fullmatch(source_sha):
         raise ExportError("source SHA must be a full lowercase Git SHA")
@@ -281,8 +284,13 @@ def export_images(
         raise ExportError("Preview export requires Catalog schema 2")
     if not HEX256_PATTERN.fullmatch(catalog_sha256):
         raise ExportError("Catalog checksum must be a lowercase SHA-256")
+    if product_version not in ALLOWED_PREVIEW_VERSIONS:
+        raise ExportError("Preview export version is not an explicitly supported local identity")
+    if product_version == "3.2-preview":
+        candidate_tag = f"3.2-preview-{source_sha}"
+    else:
+        candidate_tag = f"3.0-{source_sha}"
 
-    candidate_tag = f"3.0-{source_sha}"
     references = {
         component: f"hardwarestatus-{component}:{candidate_tag}"
         for component in ("server", "client")
@@ -292,6 +300,7 @@ def export_images(
         "catalog_revision": catalog_revision,
         "catalog_schema_version": catalog_schema_version,
         "catalog_sha256": catalog_sha256,
+        "product_version": product_version,
     }
     images = {
         component: inspect_image(reference, component=component, **identity)
@@ -299,7 +308,8 @@ def export_images(
     }
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    archive_name = f"hardwarestatus-preview-images-{source_sha}.tar.gz"
+    archive_label = "preview" if product_version == "3.0" else product_version
+    archive_name = f"hardwarestatus-{archive_label}-images-{source_sha}.tar.gz"
     archive_path = output_dir / archive_name
     manifest_path = output_dir / "hardwarestatus-preview-image-manifest.json"
     temporary_archive = output_dir / (archive_name + ".tmp")
@@ -330,7 +340,7 @@ def export_images(
     manifest = {
         "schema_version": 1,
         "source_sha": source_sha,
-        "product_version": "3.0",
+        "product_version": product_version,
         "candidate_tag": candidate_tag,
         "platform": "linux/amd64",
         "catalog": {
@@ -368,6 +378,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--catalog-schema-version", required=True, type=int)
     parser.add_argument("--catalog-sha256", required=True)
     parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument("--product-version", choices=ALLOWED_PREVIEW_VERSIONS, default="3.0")
     args = parser.parse_args(argv)
     try:
         archive, manifest = export_images(
@@ -376,6 +387,7 @@ def main(argv: list[str] | None = None) -> int:
             catalog_schema_version=args.catalog_schema_version,
             catalog_sha256=args.catalog_sha256,
             output_dir=args.output_dir,
+            product_version=args.product_version,
         )
     except (ExportError, OSError, subprocess.SubprocessError) as exc:
         print(f"Preview image export failed: {exc}", file=sys.stderr)
