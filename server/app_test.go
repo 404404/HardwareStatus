@@ -97,7 +97,7 @@ func TestVirtualStatsProjectionNeverFabricatesExecutionHostTelemetry(t *testing.
 	device.AllowedTargets = map[string][]string{"unifi": {"udw-site-68"}}
 	registry := testRegistry(device)
 	app := newMultiDeviceTestApp(t, minimalTestConfig(), registry, contracts.LegacyMappingDocument{
-		Version: 1,
+		Version:  1,
 		Mappings: []contracts.LegacyDeviceMapping{{Username: "s01", DeviceID: "site-68"}},
 	})
 
