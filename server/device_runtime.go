@@ -127,12 +127,14 @@ func (a *App) rebuildNodesLocked(
 			Enabled:        enabled,
 			Order:          device.Order,
 			Ownership:      device.Ingestion,
+			ClientType:     device.ClientType,
+			RegistryDefinition: device,
 			Config:         server,
 			Extension:      newNotReportedExtensionSnapshot(now),
 			IdentityStatus: "unknown",
 			ProtocolMode:   "none",
 		}
-		if old := oldNodes[device.ID]; old != nil {
+		if old := oldNodes[device.ID]; old != nil && old.ClientType == device.ClientType {
 			copyNodeRuntime(node, old, disconnect)
 		}
 		nodes[device.ID] = node
@@ -185,6 +187,7 @@ func copyNodeRuntime(target, source *NodeState, disconnect bool) {
 	target.ReportedName = cloneStringPointer(source.ReportedName)
 	target.ReportedFQDN = cloneStringPointer(source.ReportedFQDN)
 	target.ReportedHostname = cloneStringPointer(source.ReportedHostname)
+	target.CollectionContext = cloneCollectionContext(source.CollectionContext)
 	target.LastSeen = source.LastSeen
 	target.CollectedAt = source.CollectedAt
 	target.LastAcceptedGeneration = source.LastAcceptedGeneration

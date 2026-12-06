@@ -311,3 +311,15 @@ func TestEasyTierMetricSamplesPreserveLabelIdentityAndRejectSecrets(t *testing.T
 		t.Fatalf("secret-like node value was not redacted: %#v", decoded.Node.Hostname)
 	}
 }
+
+func TestEasyTierValidationAcceptsOnlyRegisteredReporterSource(t *testing.T) {
+	stats := validEasyTierFixture()
+	stats.Source = EasyTierSourceReporter
+	if err := ValidateEasyTierStats(&stats); err != nil {
+		t.Fatalf("valid Reporter-backed EasyTier snapshot rejected: %v", err)
+	}
+	stats.Source = EasyTierSource("unexpected-source")
+	if err := ValidateEasyTierStats(&stats); err == nil {
+		t.Fatal("unregistered EasyTier source was accepted")
+	}
+}

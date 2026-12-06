@@ -202,7 +202,7 @@ func validEasyTierStatus(value EasyTierStatus) bool {
 }
 
 func validEasyTierSource(value EasyTierSource) bool {
-	return value == EasyTierSourceCLI || value == EasyTierSourceUnavailable
+	return value == EasyTierSourceCLI || value == EasyTierSourceReporter || value == EasyTierSourceUnavailable
 }
 
 func markEmbeddedEasyTierCountMetadataPresence(data []byte, stats *EasyTierStats) error {

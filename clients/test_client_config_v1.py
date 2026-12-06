@@ -72,6 +72,73 @@ class UnifiedClientConfigTests(unittest.TestCase):
         self.assertEqual(config.filesystem_probes[0].probe_path, "/home/hermes")
         self.assertTrue(config.unified_collectors["lucky"]["enabled"])
 
+    def test_omitted_mode_remains_physical(self):
+        config = resolve_client_config(file_values=parse_config_json(json.dumps(document())))
+        self.assertEqual(config.mode, "physical")
+
+    def test_virtual_site_config_is_uni_only_and_builds_explicit_source_context(self):
+        value = document()
+        value["mode"] = "virtual"
+        value["execution_location"] = "synthetic-runner"
+        for name in ("hardware", "filesystem", "smart", "docker", "hermes", "lucky", "easytier"):
+            value["collectors"][name] = {"enabled": False}
+        value["collectors"]["filesystem"] = {"enabled": False}
+        value["collectors"]["unifi"] = {
+            "enabled": True, "target_id": "udw-test", "host": "192.0.2.10",
+            "port": 22, "interval_seconds": 60,
+            "ssh": {
+                "enabled": True, "username": "root", "password": "synthetic-secret",
+                "known_hosts": ["192.0.2.10 ssh-ed25519 AAAATEST"], "port": 22,
+            },
+            "api": {"enabled": False},
+        }
+        config = resolve_client_config(file_values=parse_config_json(json.dumps(value)))
+        self.assertEqual((config.mode, config.execution_location), ("virtual", "synthetic-runner"))
+        from multi_device_contracts import build_envelope
+        envelope = build_envelope(
+            config,
+            collected_at="2026-12-06T00:00:00Z",
+            stats={"extension_version": "1.0-draft", "unifi": {"synthetic": True}},
+        )
+        self.assertNotIn("hostname", envelope["device"])
+        self.assertEqual(envelope["collection_context"], {
+            "client_type": "virtual",
+            "execution_location": "synthetic-runner",
+            "collectors": {"unifi": {"target_id": "udw-test", "sources": ["remote_ssh"]}},
+        })
+
+    def test_virtual_config_rejects_host_collectors_and_missing_target_identity(self):
+        value = document()
+        value["mode"] = "virtual"
+        value["execution_location"] = "synthetic-runner"
+        value["collectors"]["unifi"] = {
+            "enabled": True, "host": "192.0.2.10", "port": 22, "interval_seconds": 60,
+            "ssh": {"enabled": True, "username": "root", "password": "synthetic-secret",
+                    "known_hosts": ["192.0.2.10 ssh-ed25519 AAAATEST"], "port": 22},
+            "api": {"enabled": False},
+        }
+        with self.assertRaises(ClientContractError):
+            resolve_client_config(file_values=parse_config_json(json.dumps(value)))
+
+    def test_virtual_lucky_may_use_an_explicit_local_target(self):
+        value = document()
+        value["mode"] = "virtual"
+        value["execution_location"] = "synthetic-runner"
+        for name in ("hardware", "filesystem", "smart", "docker", "hermes", "unifi", "easytier"):
+            value["collectors"][name] = {"enabled": False}
+        value["collectors"]["filesystem"] = {"enabled": False}
+        value["collectors"]["lucky"] = {
+            "enabled": True, "source": "local", "target_id": "lucky-site-local",
+            "base_url": "https://127.0.0.1:16601", "auth_mode": "none",
+            "verify_tls": True, "timeout_seconds": 5, "warning_days": 30,
+            "version_check_ttl": 21600,
+        }
+        config = resolve_client_config(file_values=parse_config_json(json.dumps(value)))
+        self.assertEqual(config.unified_collectors["lucky"]["source"], "local")
+        value["collectors"]["unifi"]["target_id"] = "udw-test"
+        with self.assertRaises(ClientContractError):
+            resolve_client_config(file_values=parse_config_json(json.dumps(value)))
+
     def test_unknown_fields_and_version_fail_closed(self):
         value = document()
         value["unexpected"] = True

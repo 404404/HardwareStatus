@@ -26,5 +26,6 @@
 | [Client 运行时兼容性](design/CLIENT_RUNTIME_COMPATIBILITY.md) | 2.8 历史 Python 3.8 合同、拟议的 3.0 Python 3.14/Alpine 3.24 基线及群晖资格边界。 |
 | [UniFi 设计](UNIFI_MONITORING.md) | Catalog 权威性、运行时身份、WAN/端口归属与只读传输。 |
 | [Tokens.ci 全局模块](TOKENSCI_GLOBAL_MODULE.md) | Server-only 公开 Profile 采集、隐私边界、缓存 API 与全局页面作用域。 |
+| [Virtual Client 3.2 设计](design/VIRTUAL_CLIENT_3.2.md) | Draft 站点级 Client、独立采集目标、Registry 权威性、Dashboard、持久化与预览资格。 |
 
 同一次文档更新中应保持中英文语义同步。

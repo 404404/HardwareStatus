@@ -126,7 +126,7 @@ jobs:
       - name: Install schema test dependency
         run: python3 -m pip install --disable-pip-version-check --no-input "jsonschema==4.25.1"
       - run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
-      - run: python3 -m py_compile clients/client-linux.py clients/client-psutil.py clients/host_collector.py scripts/export-hermes-status.py scripts/hermes_config_summary.py
+      - run: python3 -m py_compile clients/client-linux.py clients/client-psutil.py clients/runtime_sampling.py clients/multi_device_contracts.py clients/client_config_v1.py clients/device_client_transport.py clients/host_collector.py clients/lucky_collector.py clients/easytier_reporter.py clients/external_report_receiver.py scripts/export-hermes-status.py scripts/hermes_config_summary.py
       - run: sh -n clients/entrypoint.sh && bash -n status.sh && bash -n scripts/install_trivy.sh
 
   client-runtime:
@@ -151,6 +151,7 @@ jobs:
           python3 -m py_compile
           clients/client-linux.py
           clients/client-psutil.py
+          clients/runtime_sampling.py
           clients/multi_device_contracts.py
           clients/client_config_v1.py
           clients/secure_file.py
@@ -158,6 +159,8 @@ jobs:
           clients/device_client_transport.py
           clients/host_collector.py
           clients/lucky_collector.py
+          clients/easytier_reporter.py
+          clients/external_report_receiver.py
           clients/easytier_collector.py
           clients/unifi_collector.py
           clients/unifi_model_catalog.py
@@ -193,6 +196,7 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
       - run: ADMIN_TOKEN=ci-placeholder docker compose -f docker-compose-server.yml config --quiet
       - run: SERVER=192.0.2.10 SERVERSTATUS_USER=ci-node PASSWORD=ci-placeholder CLIENT_PRIVILEGED=false HERMES_ROOT_HOST=/tmp/hermes CLIENT_STATUS_DIR_HOST=/tmp/client-status docker compose -f docker-compose-client.yml config --quiet
+      - run: HARDWARESTATUS_CLIENT_DIGEST=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa docker compose -f deploy/compose/client-virtual.example.yml config --quiet
 
   images:
     needs: [catalog, contracts, go, python, client-runtime, frontend, compose, security]

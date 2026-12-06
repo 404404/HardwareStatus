@@ -6,7 +6,7 @@
     <meta name="description" content="HardwareStatus 多设备云监控面板" />
     <title>HardwareStatus</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-    <link rel="stylesheet" href="css/app.css?v=20261202-1" />
+    <link rel="stylesheet" href="css/app.css?v=20261206-1" />
 </head>
 <body>
     <header class="topbar">
@@ -19,7 +19,8 @@
             <span class="logo-text">HardwareStatus</span>
         </div>
         <nav class="nav" aria-label="主导航" role="tablist">
-            <button id="homeTab" type="button" class="active" role="tab" aria-selected="true" aria-controls="homePage" aria-current="page" data-page-target="home">主页</button>
+            <button id="devicesTab" type="button" class="active" role="tab" aria-selected="true" aria-controls="devicesPage" aria-current="page" data-page-target="devices">设备总览</button>
+            <button id="homeTab" type="button" role="tab" aria-selected="false" aria-controls="homePage" tabindex="-1" data-page-target="home">主页</button>
             <button id="hardwareTab" type="button" role="tab" aria-selected="false" aria-controls="hardwarePage" tabindex="-1" data-page-target="hardware">硬件信息</button>
             <button id="unifiTab" type="button" role="tab" aria-selected="false" aria-controls="unifiPage" tabindex="-1" data-page-target="unifi">UniFi</button>
             <button id="dockerTab" type="button" role="tab" aria-selected="false" aria-controls="dockerPage" tabindex="-1" data-page-target="docker">Docker</button>
@@ -38,21 +39,30 @@
     </header>
 
     <main class="wrapper">
-        <section id="deviceSelector" class="device-selector" aria-labelledby="deviceSelectorLabel" hidden>
+      <div class="dashboard-layout">
+        <aside id="deviceSelector" class="device-selector" aria-labelledby="deviceSelectorLabel" hidden>
             <div class="device-selector-heading">
-                <strong id="deviceSelectorLabel">设备</strong>
+                <button id="allDevicesButton" type="button" class="all-devices-button" aria-current="page">全部设备</button>
                 <div class="device-selector-tools">
                     <span id="deviceSelectionNotice" class="device-selection-notice" role="status" aria-live="polite" hidden></span>
-                    <button id="deviceDiagnosticsButton" type="button" class="tool-button device-diagnostics-button" aria-haspopup="dialog">设备信息</button>
+                    <button id="sidebarCollapseButton" type="button" class="tool-button sidebar-collapse-button" aria-label="折叠设备列表" title="折叠设备列表">‹</button>
                 </div>
             </div>
-            <div id="deviceButtons" class="device-buttons" role="group" aria-labelledby="deviceSelectorLabel"></div>
+            <div id="deviceGroups" class="device-groups" aria-labelledby="deviceSelectorLabel">
+                <h2 id="deviceSelectorLabel">物理客户端</h2>
+                <div id="physicalDeviceButtons" class="device-buttons" role="group" aria-label="物理客户端"></div>
+                <h2 id="virtualDeviceHeading">虚拟客户端</h2>
+                <div id="virtualDeviceButtons" class="device-buttons" role="group" aria-label="虚拟客户端"></div>
+            </div>
+            <div id="deviceButtons" class="sr-only" aria-hidden="true"></div>
             <label class="device-select-label" for="deviceSelect">
                 <span class="sr-only">选择设备</span>
                 <select id="deviceSelect" class="device-select" aria-labelledby="deviceSelectorLabel"></select>
             </label>
-        </section>
+            <button id="sidebarResizeHandle" type="button" class="sidebar-resize-handle" aria-label="调整设备侧栏宽度" title="拖动调整宽度"></button>
+        </aside>
 
+        <section id="dashboardMain" class="dashboard-main">
         <section id="pageState" class="page-state" data-state="loading" role="status" aria-live="polite">
             <span id="pageStateIcon" class="page-state-icon" aria-hidden="true">&#8635;</span>
             <div class="page-state-copy">
@@ -62,6 +72,23 @@
         </section>
 
         <div id="dashboard" class="dashboard" hidden>
+            <section id="deviceHeader" class="device-header" hidden aria-label="当前设备">
+                <strong id="deviceHeaderName"></strong>
+                <span id="deviceHeaderStatus" class="device-header-status"></span>
+                <button id="deviceDiagnosticsButton" type="button" class="tool-button device-diagnostics-button" aria-haspopup="dialog">设备信息</button>
+            </section>
+            <section id="devicesPage" class="page-panel global-devices-page" role="tabpanel" aria-labelledby="devicesTab" data-page="devices">
+                <div id="globalPhysicalDevices" class="global-device-section" hidden>
+                    <h1>物理客户端</h1>
+                    <div id="globalPhysicalCards" class="global-device-grid"></div>
+                </div>
+                <div id="globalVirtualDevices" class="global-device-section" hidden>
+                    <h1>虚拟客户端</h1>
+                    <div id="globalVirtualCards" class="global-device-grid"></div>
+                </div>
+                <section id="globalTokensSummary" class="tokens-summary-card" role="button" tabindex="0" aria-label="打开 Tokens.ci 详情" hidden></section>
+                <p id="globalDevicesEmpty" class="global-empty-state" hidden>暂无已登记设备</p>
+            </section>
             <div id="homePage" class="page-panel" role="tabpanel" aria-labelledby="homeTab" data-page="home">
                 <section id="overviewCards" class="overview-grid" aria-label="运行概览"></section>
                 <section id="hardwareHealth" class="health-grid" aria-label="硬件健康"></section>
@@ -110,6 +137,7 @@
             </div>
 
             <div id="hardwarePage" class="page-panel" role="tabpanel" aria-labelledby="hardwareTab" data-page="hardware" hidden>
+                <div id="hardwareDisabled" class="component-disabled" hidden>该部分功能已在配置文件关闭</div>
                 <section class="data-section" aria-label="CPU 信息与使用率">
                     <div class="hardware-cpu-columns">
                         <div class="hardware-cpu-column">
@@ -155,6 +183,7 @@
             </div>
 
             <div id="dockerPage" class="page-panel" role="tabpanel" aria-labelledby="dockerTab" data-page="docker" hidden>
+                <div id="dockerDisabled" class="component-disabled" hidden>该部分功能已在配置文件关闭</div>
                 <section class="data-section" aria-labelledby="containersTitle">
                     <div class="section-head">
                         <h2 id="containersTitle">Docker Containers</h2>
@@ -177,6 +206,7 @@
             </div>
 
             <div id="luckyPage" class="page-panel" role="tabpanel" aria-labelledby="luckyTab" data-page="lucky" hidden>
+                <div id="luckyDisabled" class="component-disabled" hidden>该部分功能已在配置文件关闭</div>
                 <section class="data-section" aria-labelledby="luckyServiceTitle">
                     <div class="section-head"><h2 id="luckyServiceTitle">Lucky 服务状态</h2></div>
                     <dl id="luckyServiceSummary" class="detail-list hardware-system-info hardware-three-column-info"></dl>
@@ -213,6 +243,7 @@
             </div>
 
             <div id="easytierPage" class="page-panel" role="tabpanel" aria-labelledby="easytierTab" data-page="easytier" hidden>
+                <div id="easytierDisabled" class="component-disabled" hidden>该部分功能已在配置文件关闭</div>
                 <section class="data-section" aria-labelledby="easytierSummaryTitle">
                     <div class="section-head"><h2 id="easytierSummaryTitle">EasyTier 状态</h2><span id="easytierMeta" class="section-meta"></span></div>
                     <dl id="easytierSummary" class="detail-list easytier-summary"></dl>
@@ -236,6 +267,7 @@
             </div>
 
             <div id="unifiPage" class="page-panel" role="tabpanel" aria-labelledby="unifiTab" data-page="unifi" hidden>
+                <div id="unifiDisabled" class="component-disabled" hidden>该部分功能已在配置文件关闭</div>
                 <div id="unifiEmptyState" class="unifi-page-empty" role="status" hidden></div>
                 <section class="unifi-system-section" aria-label="UniFi 摘要">
                     <div id="unifiSystem" class="unifi-system"></div>
@@ -269,6 +301,8 @@
                 </section>
             </div>
         </div>
+        </section>
+      </div>
     </main>
 
     <div id="profileModal" class="modal-backdrop" hidden>
@@ -290,20 +324,10 @@
         </section>
     </div>
 
-    <div id="aboutModal" class="modal-backdrop" hidden>
-        <section class="modal-box diagnostic-modal-box" role="dialog" aria-modal="true" aria-labelledby="aboutTitle" aria-describedby="aboutContent">
-            <button id="aboutClose" type="button" class="modal-close" title="关闭" aria-label="关闭">×</button>
-            <div class="modal-heading"><h2 id="aboutTitle">关于 / 构建信息</h2></div>
-            <dl id="aboutContent" class="detail-list diagnostic-details"></dl>
-        </section>
-    </div>
-
     <footer class="footer">
-        <a href="https://github.com/404404/HardwareStatus" target="_blank" rel="noopener">HardwareStatus</a>
-        <span aria-hidden="true">·</span>
-        <button id="aboutButton" type="button" class="footer-button" aria-haspopup="dialog">关于 / 构建信息</button>
+        <span id="serverBuildFooter">HardwareStatus · 服务端版本未观测</span>
     </footer>
 
-    <script src="js/app.js?v=20261204-1" defer></script>
+    <script src="js/app.js?v=20261206-1" defer></script>
 </body>
 </html>

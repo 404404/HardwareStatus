@@ -13,6 +13,11 @@
     "version": {
       "const": 1
     },
+    "mode": {
+      "const": "physical",
+      "default": "physical",
+      "description": "Legacy Client configuration remains Physical; Virtual mode requires unified config"
+    },
     "server": {
       "type": "object",
       "required": [

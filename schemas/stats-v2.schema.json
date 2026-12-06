@@ -53,6 +53,40 @@
       "format": "date-time",
       "maxLength": 40
     },
+    "collectionContext": {
+      "type": "object",
+      "required": ["client_type", "execution_location", "collectors"],
+      "properties": {
+        "client_type": {"const": "virtual"},
+        "execution_location": {"type": "string", "minLength": 1, "maxLength": 128},
+        "collectors": {
+          "type": "object",
+          "properties": {
+            "unifi": {
+              "type": "object",
+              "required": ["target_id", "sources"],
+              "properties": {
+                "target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
+                "sources": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["remote_api", "remote_ssh"]}}
+              },
+              "additionalProperties": false
+            },
+            "easytier": {
+              "type": "object", "required": ["target_id", "sources"],
+              "properties": {"target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"}, "sources": {"type": "array", "minItems": 1, "maxItems": 1, "uniqueItems": true, "items": {"enum": ["local", "push"]}}},
+              "additionalProperties": false
+            },
+            "lucky": {
+              "type": "object", "required": ["target_id", "sources"],
+              "properties": {"target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"}, "sources": {"type": "array", "minItems": 1, "maxItems": 1, "uniqueItems": true, "items": {"enum": ["local", "remote_api"]}}},
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "server": {
       "type": "object",
       "required": [
@@ -68,16 +102,9 @@
         "reported_fqdn",
         "name",
         "type",
-        "host",
         "location",
-        "online4",
-        "online6",
         "extension_version",
-        "received_at",
-        "hardware",
-        "docker",
-        "hermes",
-        "lucky"
+        "received_at"
       ],
       "properties": {
         "device_id": {
@@ -85,6 +112,11 @@
           "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"
         },
         "display_name": {"type": "string", "minLength": 1, "maxLength": 128},
+        "client_type": {"enum": ["physical", "virtual"]},
+        "execution_location": {"type": "string", "minLength": 1, "maxLength": 128},
+        "allowed_collectors": {"type": "array", "uniqueItems": true, "items": {"enum": ["unifi", "easytier", "lucky"]}},
+        "configured_collectors": {"type": "array", "uniqueItems": true, "items": {"enum": ["unifi", "hardware", "filesystem", "smart", "docker", "hermes", "lucky", "easytier"]}},
+        "collection_context": {"$ref": "#/$defs/collectionContext"},
         "enabled": {"type": "boolean"},
         "ingestion_mode": {"enum": ["legacy", "device_v2", "cutover"]},
         "status": {
@@ -154,6 +186,27 @@
         "docker_json": {"type": "string", "maxLength": 262144},
         "hermes_json": {"type": "string", "maxLength": 262144}
       },
+      "allOf": [
+        {
+          "if": {"properties": {"client_type": {"const": "virtual"}}, "required": ["client_type"]},
+          "then": {
+            "required": ["execution_location", "allowed_collectors", "configured_collectors", "collection_context"],
+            "anyOf": [{"required": ["unifi"]}, {"required": ["easytier"]}, {"required": ["lucky"]}],
+            "not": {"anyOf": [
+              {"required": ["host"]},
+              {"required": ["online4"]}, {"required": ["online6"]}, {"required": ["uptime"]},
+              {"required": ["load_1"]}, {"required": ["cpu"]}, {"required": ["cpu_model"]},
+              {"required": ["memory_total"]}, {"required": ["memory_used"]}, {"required": ["hdd_total"]},
+              {"required": ["hdd_used"]}, {"required": ["hardware"]}, {"required": ["docker"]},
+              {"required": ["hermes"]}
+            ]}
+          }
+        },
+        {
+          "if": {"not": {"properties": {"client_type": {"const": "virtual"}}, "required": ["client_type"]}},
+          "then": {"required": ["host", "unifi"]}
+        }
+      ],
       "additionalProperties": false
     },
     "collectionDiagnostic": {

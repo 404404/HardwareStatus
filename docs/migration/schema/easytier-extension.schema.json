@@ -7,7 +7,7 @@
   "required": ["status", "source", "node", "peers", "routes", "connectors", "traffic", "command_status", "updated_at", "stale", "error"],
   "properties": {
     "status": {"enum": ["healthy", "degraded", "unavailable", "stale", "not_configured", "unsupported_version", "invalid_data"]},
-    "source": {"enum": ["easytier_cli", "unavailable"]},
+    "source": {"enum": ["easytier_cli", "easytier_reporter", "unavailable"]},
     "node": {"$ref": "#/$defs/node"},
     "peers": {"$ref": "#/$defs/peers"},
     "routes": {"$ref": "#/$defs/routes"},
@@ -16,12 +16,27 @@
     "command_status": {"$ref": "#/$defs/commandStatus"},
     "updated_at": {"$ref": "#/$defs/nullableDateTime"},
     "stale": {"type": "boolean"},
-    "error": {"$ref": "agent-update-extension.schema.json#/$defs/error"}
+    "error": {"$ref": "agent-update-extension.schema.json#/$defs/error"},
+    "reporting": {"$ref": "#/$defs/reporting"}
   },
   "additionalProperties": false,
   "$defs": {
     "nullableDateTime": {"type": ["string", "null"], "format": "date-time", "maxLength": 40},
     "nullableText": {"type": ["string", "null"], "maxLength": 128},
+    "reporting": {
+      "type": "object",
+      "required": ["source_id", "report_id", "received_at", "last_attempt_at", "last_success_at", "last_attempt_status", "stale_after_seconds"],
+      "properties": {
+        "source_id": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
+        "report_id": {"type": ["string", "null"], "maxLength": 36, "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+        "received_at": {"$ref": "#/$defs/nullableDateTime"},
+        "last_attempt_at": {"$ref": "#/$defs/nullableDateTime"},
+        "last_success_at": {"$ref": "#/$defs/nullableDateTime"},
+        "last_attempt_status": {"type": "string", "enum": ["healthy", "degraded", "unavailable", "stale", "unsupported_version", "invalid_data", "never_received", "invalid_state"]},
+        "stale_after_seconds": {"type": "integer", "minimum": 60, "maximum": 3600}
+      },
+      "additionalProperties": false
+    },
     "counter": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
     "node": {
       "type": "object",

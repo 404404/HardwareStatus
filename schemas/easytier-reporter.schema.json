@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.invalid/hardwarestatus/easytier-reporter.schema.json",
+  "title": "HardwareStatus EasyTier one-shot Reporter configuration",
+  "type": "object",
+  "required": [
+    "schema_version", "site_id", "source_id", "receiver_url", "reporter_token_file",
+    "cli_path", "rpc_portal", "timeout_seconds", "interval_seconds", "stale_seconds"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "site_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
+    "source_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
+    "receiver_url": {"type": "string", "maxLength": 2048, "pattern": "^https://[^/?#]+(?::[0-9]{1,5})?/api/v1/reports/easytier$"},
+    "reporter_token_file": {"type": "string", "pattern": "^/(?!.*(?:^|/)\\.\\.(?:/|$))[^\\u0000]*$"},
+    "tls_ca_file": {"type": "string", "pattern": "^/(?!.*(?:^|/)\\.\\.(?:/|$))[^\\u0000]*$"},
+    "cli_path": {"enum": ["/usr/local/bin/easytier-cli", "/usr/local/libexec/hermesstatus/easytier-cli"]},
+    "rpc_portal": {"const": "127.0.0.1:15888"},
+    "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 30},
+    "interval_seconds": {"type": "integer", "minimum": 10, "maximum": 3600, "description": "Reporter polling cadence; stale_seconds must be at least this value."},
+    "stale_seconds": {"type": "integer", "minimum": 60, "maximum": 3600, "description": "Runtime also enforces stale_seconds >= interval_seconds."},
+    "administrative_role": {"enum": ["site_router", "endpoint", "bootstrap_listener", "relay_capable", "observer"]}
+  },
+  "additionalProperties": false
+}

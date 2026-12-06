@@ -70,9 +70,12 @@ type NodeState struct {
 
 	IdentityStatus             string
 	ProtocolMode               string
+	ClientType                 string
+	RegistryDefinition          contracts.RegistryDevice
 	ReportedName               *string
 	ReportedFQDN               *string
 	ReportedHostname           *string
+	CollectionContext          *contracts.CollectionContext
 	LastSeen                   time.Time
 	CollectedAt                time.Time
 	LastAcceptedGeneration     uint64
@@ -409,9 +412,24 @@ func (a *App) snapshotStatsAt(consumeReload bool, now time.Time) map[string]any 
 			continue
 		}
 		server := node.Config
+		clientType := node.ClientType
+		if clientType == "" {
+			clientType = "physical"
+		}
+		var registered contracts.RegistryDevice
+		if a.registry != nil {
+			registered, _ = a.registryDevice(deviceID)
+		}
 		base := map[string]any{
 			"name": server.Name, "type": server.Type, "host": server.Host, "location": server.Location,
 			"online4": false, "online6": false,
+		}
+		if clientType == "virtual" {
+			delete(base, "online4")
+			delete(base, "online6")
+			// Runtime host identity belongs to the Client process, not the
+			// logical site represented by a Virtual device.
+			delete(base, "host")
 		}
 		extension := snapshotExtension(node.Extension, now)
 		if node.Restored {
@@ -419,13 +437,36 @@ func (a *App) snapshotStatsAt(consumeReload bool, now time.Time) map[string]any 
 		}
 		base["extension_version"] = extension.ExtensionVersion
 		base["received_at"] = extension.ReceivedAt
-		base["hardware"] = extension.Hardware
-		base["docker"] = extension.Docker
-		base["hermes"] = extension.Hermes
-		base["lucky"] = extension.Lucky
-		base["easytier"] = extension.EasyTier
-		base["unifi"] = extension.UniFi
-		base["client_build"] = extension.ClientBuild
+		base["client_type"] = clientType
+		if clientType == "virtual" {
+			base["execution_location"] = registered.ExecutionLocation
+			base["allowed_collectors"] = registered.AllowedCollectors
+			base["configured_collectors"] = registered.ConfiguredCollectors
+			if node.CollectionContext != nil {
+				base["collection_context"] = node.CollectionContext
+			}
+			for _, collector := range registered.ConfiguredCollectors {
+				switch collector {
+				case "unifi":
+					base["unifi"] = extension.UniFi
+				case "easytier":
+					base["easytier"] = extension.EasyTier
+				case "lucky":
+					base["lucky"] = extension.Lucky
+				}
+			}
+			if extension.ClientBuild != nil {
+				base["client_build"] = extension.ClientBuild
+			}
+		} else {
+			base["unifi"] = extension.UniFi
+			base["hardware"] = extension.Hardware
+			base["docker"] = extension.Docker
+			base["hermes"] = extension.Hermes
+			base["lucky"] = extension.Lucky
+			base["easytier"] = extension.EasyTier
+			base["client_build"] = extension.ClientBuild
+		}
 		// Freshness and diagnostic status use the same projection instant.
 		// Decode evidence is retained separately so field/reason details survive.
 		diagnostics := buildCollectionDiagnostics(ExtensionStats{
@@ -434,9 +475,25 @@ func (a *App) snapshotStatsAt(consumeReload bool, now time.Time) map[string]any 
 			Lucky: extension.Lucky, EasyTier: extension.EasyTier, UniFi: extension.UniFi,
 			ClientBuild: extension.ClientBuild,
 		}, node.CollectionDiagnosticIssues)
-		base["collection_diagnostics"] = diagnostics
+		if clientType == "virtual" {
+			configured := make(map[string]bool, len(registered.ConfiguredCollectors))
+			for _, collector := range registered.ConfiguredCollectors {
+				configured[collector] = true
+			}
+			filtered := make([]CollectionDiagnostic, 0, len(configured))
+			for _, diagnostic := range diagnostics {
+				if configured[diagnostic.Domain] {
+					filtered = append(filtered, diagnostic)
+				}
+			}
+			base["collection_diagnostics"] = filtered
+		} else {
+			base["collection_diagnostics"] = diagnostics
+		}
 		if a.registry != nil {
-			device, _ := a.registryDevice(deviceID)
+			if clientType == "physical" && len(registered.ConfiguredCollectors) > 0 {
+				base["configured_collectors"] = registered.ConfiguredCollectors
+			}
 			status := a.deviceStatusAt(node, now)
 			identityStatus := node.IdentityStatus
 			protocolMode := node.ProtocolMode
@@ -456,9 +513,15 @@ func (a *App) snapshotStatsAt(consumeReload bool, now time.Time) map[string]any 
 			base["stale"] = a.deviceIsStaleAt(node, now)
 			base["expected_fqdn"] = nil
 			base["reported_fqdn"] = nil
-			base["easytier_expectation"] = projectEasyTierExpectation(device.EasyTierExpectation, extension.EasyTier)
+			if clientType != "virtual" {
+				base["easytier_expectation"] = projectEasyTierExpectation(registered.EasyTierExpectation, extension.EasyTier)
+			}
 		}
-		if node.HasUpdate && (a.registry != nil || node.Connected) {
+		if clientType == "virtual" {
+			// Virtual devices report remote domains only. Do not fall through to
+			// the Physical offline fallback: zero-valued host counters and host
+			// identity would turn missing telemetry into fabricated observations.
+		} else if node.HasUpdate && (a.registry != nil || node.Connected) {
 			s := node.Stats
 			updateTrafficBaselines(node, s.NetworkIn, s.NetworkOut, monthResetWindow(now, server.MonthStart))
 			base["online4"] = node.Online4
@@ -680,6 +743,10 @@ func (a *App) ResetTraffic(username string) (map[string]any, *APIError) {
 	if node == nil {
 		a.nodeMu.Unlock()
 		return nil, &APIError{Status: 404, Message: "server was not found", Details: map[string]any{"username": username}}
+	}
+	if node.ClientType == "virtual" {
+		a.nodeMu.Unlock()
+		return nil, &APIError{Status: 409, Message: "traffic counters are not applicable to a Virtual device", Details: map[string]any{"username": username}}
 	}
 	if !node.Connected || !node.HasUpdate {
 		a.nodeMu.Unlock()

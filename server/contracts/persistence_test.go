@@ -111,6 +111,29 @@ func TestPersistenceAllowsUniFiDomainAndRejectsUnknownDomains(t *testing.T) {
 	}
 }
 
+func TestPersistenceAcceptsVirtualContextWithIndependentCollectors(t *testing.T) {
+	snapshot, err := DecodePersistenceV2(fixture(t, "valid", "persistence-v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	context := CollectionContext{
+		ClientType: "virtual", ExecutionLocation: "rs820-preview",
+		Collectors: map[string]CollectionSourceContext{
+			"unifi":    {TargetID: "udm-site-8", Sources: []string{"remote_api"}},
+			"lucky":    {TargetID: "lucky-site-8", Sources: []string{"remote_api"}},
+			"easytier": {TargetID: "pc-site-8", Sources: []string{"push"}},
+		},
+	}
+	raw, err := json.Marshal(context)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Devices[0].RuntimeObservations["collection_context"] = raw
+	if err := ValidatePersistenceV2(snapshot); err != nil {
+		t.Fatalf("multi-collector Virtual context was rejected from persistence: %v", err)
+	}
+}
+
 func TestPersistenceRequestDigestIsCanonicalAndBounded(t *testing.T) {
 	snapshot, err := DecodePersistenceV2(fixture(t, "valid", "persistence-v2.json"))
 	if err != nil {

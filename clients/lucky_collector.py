@@ -125,10 +125,10 @@ def not_configured_lucky():
 
 
 def unavailable_lucky(code="connection_refused", http_status=None,
-                      process_running=None, process_pid=None):
+                      process_running=None, process_pid=None, source="local_api"):
     result = not_configured_lucky()
     error = _error(code, _error_message(code), "lucky", True, http_status)
-    result.update({"status": "unavailable", "source": "local_api", "error": error})
+    result.update({"status": "unavailable", "source": source, "error": error})
     result["service"].update({
         "state": "running" if process_running is True else "stopped" if process_running is False else "unknown",
         "process_running": process_running,
@@ -228,10 +228,15 @@ class LuckyClient(object):
     }
 
     def __init__(self, base_url, auth_mode="open_token", token_file=None, timeout=5,
-                 verify_tls=True, request_func=None):
+                 verify_tls=True, request_func=None, allow_remote=False, ca_file=None):
         parsed = urllib.parse.urlsplit(base_url)
-        if parsed.scheme not in ("http", "https") or parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
-            raise ValueError("Lucky base URL must use loopback HTTP or HTTPS")
+        is_loopback = parsed.hostname in ("127.0.0.1", "localhost", "::1")
+        if parsed.scheme not in ("http", "https") or (not is_loopback and not allow_remote):
+            raise ValueError("Lucky base URL is outside the configured target policy")
+        if allow_remote and (parsed.scheme != "https" or not verify_tls):
+            raise ValueError("remote Lucky API requires verified HTTPS")
+        if parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ("", "/"):
+            raise ValueError("Lucky base URL contains unsupported URL components")
         self.base_url = base_url.rstrip("/")
         self.auth_mode = str(auth_mode or "none").strip().lower()
         if self.auth_mode not in LUCKY_AUTH_MODES:
@@ -239,6 +244,8 @@ class LuckyClient(object):
         self.token_file = token_file
         self.timeout = max(1, min(int(timeout), 30))
         self.verify_tls = bool(verify_tls)
+        self.allow_remote = bool(allow_remote)
+        self.ca_file = ca_file
         self.request_func = request_func
 
     def _token(self):
@@ -271,8 +278,12 @@ class LuckyClient(object):
             return self._unwrap(self.request_func(path, dict(headers)))
         request = urllib.request.Request(self.base_url + path, headers=headers, method="GET")
         handlers = [_NoRedirect()]
-        if request.full_url.startswith("https://") and not self.verify_tls:
-            handlers.append(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+        if request.full_url.startswith("https://") and (not self.verify_tls or self.ca_file):
+            context = (
+                ssl.create_default_context(cafile=self.ca_file)
+                if self.verify_tls else ssl._create_unverified_context()
+            )
+            handlers.append(urllib.request.HTTPSHandler(context=context))
         opener = urllib.request.build_opener(*handlers)
         try:
             with opener.open(request, timeout=self.timeout) as response:
@@ -716,20 +727,23 @@ def _certificate(row, index, now, warning_days, local_timezone=None):
 class LuckyCollector(object):
     def __init__(self, enabled=False, base_url=DEFAULT_LUCKY_BASE_URL, auth_mode="none",
                  token_file=None, timeout=5, warning_days=30, version_check_ttl=21600,
-                 verify_tls=True, request_func=None, local_timezone=None, process_state_func=None):
+                 verify_tls=True, request_func=None, local_timezone=None, process_state_func=None,
+                 source="local", ca_file=None):
         self.enabled = bool(enabled)
         self.warning_days = _bounded_config_int(warning_days, 30, 1, 365)
         self.version_check_ttl = _bounded_config_int(version_check_ttl, 21600, 3600, 86400)
         self._latest_cache = None
         self.local_timezone = local_timezone or _local_timezone()
-        self.process_state_func = process_state_func or lucky_process_state
+        self.source = "remote_api" if source == "remote_api" else "local_api"
+        self.process_state_func = process_state_func or (lambda: (None, None) if self.source == "remote_api" else lucky_process_state())
         self.client = None
         self.configuration_error = None
         if self.enabled:
             try:
                 request_timeout = _bounded_config_int(timeout, 5, 1, 30)
                 self.client = LuckyClient(
-                    base_url, auth_mode, token_file, request_timeout, verify_tls, request_func
+                    base_url, auth_mode, token_file, request_timeout, verify_tls, request_func,
+                    allow_remote=self.source == "remote_api", ca_file=ca_file,
                 )
             except (TypeError, ValueError):
                 self.configuration_error = _error(
@@ -817,7 +831,7 @@ class LuckyCollector(object):
         if not self.enabled:
             return not_configured_lucky()
         if self.configuration_error is not None:
-            return unavailable_lucky("invalid_configuration")
+            return unavailable_lucky("invalid_configuration", source=self.source)
         now_dt = now or datetime.datetime.now(datetime.timezone.utc)
         collected_at = _timestamp(now_dt)
         try:
@@ -838,7 +852,7 @@ class LuckyCollector(object):
                 except LuckyAPIError as diagnostic_error:
                     exc = diagnostic_error
             return unavailable_lucky(
-                exc.code, exc.http_status, process_running, process_pid
+                exc.code, exc.http_status, process_running, process_pid, self.source
             )
 
         current = _safe_text(_pick(version_payload, "version", "Version"), 64)
@@ -859,8 +873,9 @@ class LuckyCollector(object):
             "stale": False, "error": None,
         }
         service_error = source_errors.get("status")
+        service_state = "unknown" if process_running is None else ("running" if process_running else "stopped")
         service = {
-            "state": "running" if process_running is not False else "stopped",
+            "state": service_state,
             "process_running": process_running,
             "process_pid": process_pid or _safe_int(_pick(status_payload, "PID", "pid")),
             "uptime_seconds": _safe_int(_pick(status_payload, "Uptime", "uptime", "uptime_seconds")),
@@ -908,7 +923,7 @@ class LuckyCollector(object):
         failed = sum(1 for module in modules if module["error"] is not None)
         overall = "ok" if failed == 0 and not source_errors else "degraded"
         return {
-            "status": overall, "source": "local_api", "service": service, "version": version,
+            "status": overall, "source": self.source, "service": service, "version": version,
             "ip_resolution": ip_resolution, "dynamic_dns": ddns, "web_services": web,
             "port_forwards": forward, "certificates": certificates,
             "updated_at": collected_at, "stale": False, "error": None,

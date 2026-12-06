@@ -65,6 +65,8 @@ COPY clients/device_client_transport.py /app/device_client_transport.py
 COPY clients/host_collector.py /app/host_collector.py
 COPY clients/lucky_collector.py /app/lucky_collector.py
 COPY clients/easytier_collector.py /app/easytier_collector.py
+COPY clients/external_report_receiver.py /app/external_report_receiver.py
+COPY clients/easytier_reporter.py /app/easytier_reporter.py
 COPY clients/unifi_collector.py /app/unifi_collector.py
 COPY clients/unifi_model_catalog.py /app/unifi_model_catalog.py
 COPY clients/unifi_api.py /app/unifi_api.py

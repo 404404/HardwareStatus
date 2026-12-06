@@ -33,6 +33,7 @@ type deviceIngestRequest struct {
 	ReportedName       *string
 	ReportedFQDN       *string
 	ReportedHostname   *string
+	CollectionContext  *contracts.CollectionContext
 	RequestDigest      [32]byte
 	HasRequestDigest   bool
 	IdentityClass      string
@@ -164,6 +165,7 @@ func (a *App) ingestDeviceUpdateAt(
 	node.ReportedName = cloneStringPointer(request.ReportedName)
 	node.ReportedFQDN = cloneStringPointer(request.ReportedFQDN)
 	node.ReportedHostname = cloneStringPointer(request.ReportedHostname)
+	node.CollectionContext = cloneCollectionContext(request.CollectionContext)
 	node.Restored = false
 	node.IdentityError = false
 	node.Degraded = len(issues) > 0 || extensionHasBusinessError(extension)
@@ -184,6 +186,24 @@ func (a *App) ingestDeviceUpdateAt(
 	a.nodeMu.Unlock()
 	a.wakeStatsWriter()
 	return issues, nil
+}
+
+func cloneCollectionContext(source *contracts.CollectionContext) *contracts.CollectionContext {
+	if source == nil {
+		return nil
+	}
+	result := &contracts.CollectionContext{
+		ClientType:        source.ClientType,
+		ExecutionLocation: source.ExecutionLocation,
+		Collectors:        make(map[string]contracts.CollectionSourceContext, len(source.Collectors)),
+	}
+	for name, collector := range source.Collectors {
+		result.Collectors[name] = contracts.CollectionSourceContext{
+			TargetID: collector.TargetID,
+			Sources:  append([]string(nil), collector.Sources...),
+		}
+	}
+	return result
 }
 
 func (a *App) deviceIngestLock(deviceID string) *sync.Mutex {

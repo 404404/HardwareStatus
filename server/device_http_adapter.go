@@ -124,6 +124,10 @@ func (a *App) deviceUpdateHandler(c *gin.Context) {
 		a.writeDeviceError(c, &audit, http.StatusForbidden, "identity_mismatch", 0)
 		return
 	}
+	if err := contracts.ValidateRegisteredCollectionContext(registryDevice, envelope); err != nil {
+		a.writeDeviceError(c, &audit, http.StatusForbidden, "collection_scope_mismatch", 0)
+		return
+	}
 	collectedAt, err := time.Parse(time.RFC3339, envelope.CollectedAt)
 	if err != nil || validateDeviceCollectedAt(collectedAt, now) != nil {
 		a.writeDeviceError(c, &audit, http.StatusBadRequest, "invalid_envelope", 0)
@@ -168,6 +172,7 @@ func (a *App) deviceUpdateHandler(c *gin.Context) {
 		ReportedName:       envelope.Device.ReportedName,
 		ReportedFQDN:       envelope.Device.ReportedFQDN,
 		ReportedHostname:   envelope.Device.Hostname,
+		CollectionContext:  envelope.CollectionContext,
 		RequestDigest:      requestDigest,
 		HasRequestDigest:   true,
 		IdentityClass:      identityClass,

@@ -16,6 +16,7 @@ type EasyTierSource string
 
 const (
 	EasyTierSourceCLI         EasyTierSource = "easytier_cli"
+	EasyTierSourceReporter    EasyTierSource = "easytier_reporter"
 	EasyTierSourceUnavailable EasyTierSource = "unavailable"
 )
 
