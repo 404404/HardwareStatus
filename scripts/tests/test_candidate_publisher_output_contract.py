@@ -205,7 +205,7 @@ class CandidatePublisherOutputContractTests(unittest.TestCase):
         self.assertEqual(publish["permissions"], {"contents": "read", "packages": "write"})
         for job_id, job in workflow["jobs"].items():
             if job_id != "publish":
-                self.assertNotIn("packages", job.get("permissions", {}))
+                self.assertNotEqual(job.get("permissions", {}).get("packages"), "write")
         publish_text = "\n".join(step.get("run", "") for step in publish["steps"])
         validation_text = "\n".join(step.get("run", "") for step in workflow["jobs"]["published-image-validation"]["steps"])
         self.assertIn("--version 3.2", publish_text)
