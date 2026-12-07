@@ -660,4 +660,3 @@ def receiver_from_config(config):
         # Invalid/missing Reporter material is a module-level unavailable
         # state, not a reason to stop the site's independent Client domains.
         return UnavailableEasyTierReportReceiver()
-
