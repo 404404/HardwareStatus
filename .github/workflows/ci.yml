@@ -195,15 +195,18 @@ jobs:
       - run: node --test web/js/app.test.js
       - name: Validate the isolated six-Physical/six-Virtual preview fixture
         run: python3 -m unittest scripts.tests.test_preview_dashboard_fixtures -v
-      - name: Install pinned Playwright and Chromium for real browser layout tests
+      - name: Install pinned Playwright and Chromium outside the source tree
+        env:
+          PLAYWRIGHT_DIR: ${{ runner.temp }}/hardwarestatus-playwright
         run: |
-          npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.0
-          npx playwright install --with-deps chromium
+          npm install --prefix "$PLAYWRIGHT_DIR" --no-save --package-lock=false --no-audit --no-fund playwright@1.65.0
+          "$PLAYWRIGHT_DIR/node_modules/.bin/playwright" install --with-deps chromium
       - name: Generate synthetic-only preview bundle and run Chromium qualification
         env:
           PREVIEW_DASHBOARD_ROOT: ${{ runner.temp }}/hardwarestatus-dashboard-preview
           PREVIEW_QA_ARTIFACT_DIR: ${{ runner.temp }}/hardwarestatus-dashboard-qa
           PREVIEW_SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          PLAYWRIGHT_MODULE: ${{ runner.temp }}/hardwarestatus-playwright/node_modules/playwright/index.mjs
         run: |
           python3 scripts/preview_dashboard_fixtures.py --output-dir "$PREVIEW_DASHBOARD_ROOT" --revision "$PREVIEW_SOURCE_REVISION"
           node scripts/browser_dashboard_qualification.mjs
