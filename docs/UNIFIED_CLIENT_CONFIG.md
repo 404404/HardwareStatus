@@ -14,6 +14,16 @@ existing config documents; host-side source paths are unchanged.
 unknown symbolic sources, arbitrary commands, and arbitrary host/probe paths
 are rejected.
 
+If `mode` is omitted, the Client remains Physical. Virtual mode requires an
+`execution_location`, keeps `hardware`, `filesystem`, `smart`, `docker`, and
+`hermes` disabled, and requires an independent `target_id` for each enabled
+UniFi, Lucky, or EasyTier Collector. Virtual Collector sources are fixed
+allowlist values (`remote_api`/`remote_ssh`, `remote_api`, and `push`,
+respectively). The matching Server Registry is authoritative for client type,
+allowed/configured collectors, targets, and sources; it rejects mismatched
+context and local host telemetry. See the [Virtual Client 3.2 contract](design/VIRTUAL_CLIENT_3.2.md)
+and [synthetic config/Registry examples](CONFIGURATION.md#schemas-and-examples).
+
 The root-owned configuration may reference collector secret files. At startup
 the Client materializes only the required values into its private
 `/run/hardwarestatus` tmpfs (`0700`, `nosuid,nodev,noexec`); it never puts them in
@@ -30,6 +40,13 @@ static capabilities; without API, generic SSH observations remain available.
 A profile is not a remote shell, arbitrary path, or hardware identity.
 Lucky and EasyTier remain fixed-policy collectors. The legacy `client-v2.json`
 schema remains a rollback input, not a reason to loosen the unified schema.
+
+For Virtual mode, UniFi Pull reuses the existing fixed API/SSH collector,
+Lucky Remote API uses its own verified HTTPS target and credential, and
+EasyTier Push uses a separate TLS Reporter receiver/token. These targets do
+not share an implicit remote host. The sample uses synthetic credentials and
+does not prove network reachability or real-target qualification. A schema
+enum accepted for `macos`/`windows` does not imply full collector support.
 
 Hardware entries are allowlists: specify each approved SMART device and each
 fixed filesystem probe. Explicit SMART transport configuration wins over auto

@@ -1,38 +1,27 @@
-# HardwareStatus 3.0.1 security-maintenance candidate (proposed)
+# Historical HardwareStatus 3.0.1 security qualification
 
-This document records the proposed scope for a paired 3.0.1 maintenance
-candidate. It is not a release announcement and does not authorize production
-deployment.
+This is the completed 3.0.1 field-qualification record, not a 3.2 release announcement. It records candidate source `f1c968be3eda7fb932197acf1e7b86d9f01bfbf9`, trusted Publisher revision `7239c33c18ccc2a1d67bbc437e66e8cab6b9804a`, and Publisher run [47064249422](https://github.com/404404/HardwareStatus/actions/runs/47064249422) (five qualification jobs). The 3.0.1 production dashboard was operator-accepted; this historical result does not qualify the 3.2 candidate.
 
-## Scope and source boundary
+## Paired image identity
 
-- Build Server and Client from the same reviewed full source SHA.
-- Use the already reviewed non-Tokens 3.0 baseline; do not include the
-  Tokens.ci 3.1 feature.
-- Keep the Alpine 3.24.4, Go 1.27.4, Python 3.14.10, Catalog V2, Device v2,
-  and persistence contracts unchanged.
-- The candidate must use a new immutable `3.0.1-<full-source-sha>` tag. It must
-  not overwrite prior images or move `stable`, `latest`, or formal-release
-  tags.
+| Component | OCI index digest | linux/amd64 manifest | config |
+| --- | --- | --- | --- |
+| Server | `sha256:2c56da3e0965885a5ac20e1793bac3ccbf4a0d7b59aa4f8814d9aa887e2baaf0` | see the exact Publisher qualification artifact | `sha256:2a4e0abbfe6ad9d41cede62ec7e0b4b55e595ab8f6be7d946ef8741e2d73383e` |
+| Client | `sha256:b56ed25cb1fff2ba99d872fad2f9788fcdf654b17dced24cb7cd985f175c390c` | `sha256:c4befdb1dbf21c7976a79ffa8a092614650b01030fd058bdb531975622609e8f` | `sha256:dd7f91327bb53dce730468002584b8eb3c748e0bc69c714db57b80577605b881` |
 
-## Security qualification
+Candidate source remains the actual OCI revision. A later PR/archive merge SHA must not be substituted as the revision of these already-built images. The exact Publisher artifact and Registry chain remain the authority for full manifest evidence.
 
-Both Dockerfiles request `busybox`, `busybox-binsh`, and `ssl_client` at
-`1.37.0-r32` or newer. Candidate qualification must inspect the installed APK
-database inside each actual image and use Alpine's `apk version` comparison;
-reading the Dockerfile or a package-manager cache alone is insufficient.
+## Security and runtime evidence
 
-The Server and Client each require digest-pinned registry validation, OCI
-source/revision/Catalog provenance, runtime checks, SPDX SBOM generation, and
-the HIGH/CRITICAL Trivy gate. The existing OpenSSL package-version checks,
-authenticated Device v2 smoke, prior-Client compatibility, and persistence
-checks remain required. A failure in either component blocks the paired
-candidate.
+- `busybox`, `busybox-binsh`, and `ssl_client` passed the required installed-package floor `1.37.0-r32` or newer using Alpine package-version comparison.
+- `libcrypto3` and `libssl3` were recorded as `3.5.10-r0` in both images; CVE-2026-124709 and CVE-2026-140044 were not present in the final scan reports.
+- Server and Client each passed published-image provenance, runtime, SPDX SBOM and Trivy HIGH/CRITICAL gates. Publisher run 47064249422 is the source for the per-image scan artifacts and database metadata.
+- The release record and source preserve Alpine 3.24.4, Go 1.27.4 Server, Python 3.14.10 Client, Device v2 authentication, persistence, and prior-client compatibility contracts.
 
-## Deployment boundary
+## Field qualification
 
-Only after the trusted publisher's five stages succeed may a separate
-controlled deployment qualification be considered. Preserve the current
-production images, configuration, state, credentials, and rollback points.
-This document records no candidate digest and makes no claim that a 3.0.1
-candidate has been built, published, or deployed.
+The 3.0.1 Server-first deployment was accepted on GK50/RS820+. The RS820 Client was verified at the Client index/config identity above, with the Docker-scope single-writer check and operator Dashboard acceptance. The user recorded production browser validation as 6/6. These facts are historical 3.0.1 evidence and must not be reused as 3.2 field qualification.
+
+## Scope boundary
+
+This maintenance candidate did not contain Tokens.ci feature code, did not change the UniFi Catalog, and did not authorize moving `stable`/`latest`. Keep this record and its digests immutable; use the exact 3.2 candidate source and its own qualification artifacts for any later release decision.

@@ -1,58 +1,38 @@
 # 设备配置
 
-Device v2 配置用于建立身份和最小权限采集，不是远程控制配置格式。新部署的产品身份与
-容器内路径统一使用 HardwareStatus；已有 `hermesstatus` 容器路径仍作为兼容别名支持。
+设备配置定义身份和最小权限观测，不提供远程控制。严格 Client Schema 为 [`schemas/client-config.schema.json`](../../schemas/client-config.schema.json)；Server 管理的 Registry 为 [`schemas/device-registry.schema.json`](../../schemas/device-registry.schema.json)。仓库示例中的 ID 和凭据均为合成值。
 
-## 路径与挂载
+## 身份与兼容性
 
-统一 Client 配置的标准路径：
+Registry 管理 Device ID、显示名称、启用状态、Physical/Virtual 模式、采集器范围及（Virtual）target/source 授权。每个 ID 只能有一个活动 Device v2 writer。上报 hostname 只是观测，不能重命名 Registry 记录。缺少显式 `client_type` 的旧 Physical 报文仍按 Physical 兼容处理。
 
-| 主机 | 主机路径 | 容器路径 |
-| --- | --- | --- |
-| Linux/GK50 | `/home/hermes/status/config/client-config.json` | `/run/secrets/hardwarestatus/client-config.json` |
-| Synology DSM | `/volume1/docker/status/config/client-config.json` | `/run/secrets/hardwarestatus/client-config.json` |
+新 Client 配置使用 `HARDWARESTATUS_CONFIG_FILE`（旧 alias `HERMESSTATUS_CONFIG_FILE`），Schema 版本为 1。省略 `mode` 保持 Physical 行为。Virtual Registry 记录必须明确声明允许/已配置 Collector、执行位置、允许来源和 target；Client 配置中每个启用的 Virtual Collector 都要使用自己的 `target_id` 并与 Registry 匹配。Server 会拒绝范围不符和本地主机字段，不信任 Client 自报授权。
 
-Device v2 token 必须单独挂载到 `/run/secrets/hardwarestatus-device-token`。显式引用旧 token
-路径的现有配置仍通过兼容 mount 生效。配置、token、CA、
-UniFi password/API-key/known_hosts 和 Lucky token 都应为 root-owned、权限受限的常规文件并
-只读挂载；诊断时不得输出文件内容。
+示例：
 
-## 身份与传输
+- [Physical Client](../../config/examples/client-config.example.json) 与 [Physical Registry](../../config/examples/device-registry.example.json)
+- [Virtual UniFi Client](../../config/examples/client-virtual-unifi.example.json) 与 [Registry](../../config/examples/device-registry-virtual.example.json)
+- [三模块 Virtual Client](../../config/examples/client-virtual-mixed.example.json)、[Registry](../../config/examples/device-registry-virtual-mixed.example.json) 和 [Compose](../../deploy/compose/client-virtual.example.yml)
 
-Server Registry 拥有 device ID、浏览器 display name、启用状态和 credential digest。每个活动
-Client 使用一个 identity/token；配置 HTTPS Server URL、TLS verification、必要时的 CA 文件和
-有界 connect/read timeout。hostname、Client 配置 display string 或远端观测名称都不能覆盖
-Registry display name。
+三模块示例使用相互独立的目标/来源：UniFi Pull（`remote_api`/`remote_ssh`）、Lucky Remote API（`remote_api`）和 EasyTier Reporter Push（`push`）。它只证明配置合同示例存在，不证明真实站点的网络或凭据可用。
 
-严格 unified schema 是首选格式。Legacy 配置只应作为准确的 rollback 材料保留；不得启动两个
-配置或两个容器来上报同一设备。
+## 受保护文件与传输
 
-## 已审核的硬件访问
+Client JSON 只读挂载至 `/run/secrets/hardwarestatus/client-config.json`，Device Token 挂载至 `/run/secrets/hardwarestatus-device-token`；CA/SSH/API/Reporter trust material 使用审核过的固定路径。文件应为 root 所有的普通文件，权限 `0600`（或更严格）。排障时不要打印 secret 内容。既有 `/run/secrets/hermesstatus` 输入路径仍兼容。
 
-每个物理 SMART 设备和 filesystem probe 都必须显式授权。磁盘需要相应的只读 `devices:`
-mapping；文件系统 probe 只需要它实际使用的窄范围只读 host path。禁止挂载所有磁盘、宿主机
-根目录、广泛 `/proc` 或任意数据目录。
+使用 `verify_tls: true` 的 HTTPS，并按需配置获准 CA。UniFi API 还使用固定 TLS pin；UniFi SSH 必须严格校验 `known_hosts`。Lucky Remote API 使用独立 TLS/CA 和 token。参考 EasyTier Reporter 使用服务端证书验证的 HTTPS 与独立 bearer token，不发送客户端证书。不能通过关闭验证来解决连通性，也不能在集成之间复用 Device Token。
 
-显式 SMART device 条目始终优先。自动发现有界并使用合格 transport 证据，不硬编码 Synology、
-磁盘型号或 transport。不能在真实字段非法或 health failed 后重试其他 transport 来寻找 passed。
+## Physical 主机访问
 
-## 可选集成
+Physical 主机指标来自 Client 执行主机，仅 Physical 模式允许。SMART 和文件系统来源均为显式 allowlist。只读映射单个获准磁盘；仅在审核后的 SMART 路径需要时授予 `SYS_RAWIO`。禁止 privileged、完整 `/dev`、宽泛宿主机根目录挂载；host PID 只可由单独审核过的 Physical 部署合同要求。
 
-每个 collector 必须显式启用。禁用 collector 在组件诊断中显示“未配置”，不是采集错误。
-Hermes/Lucky/EasyTier/UniFi 的可选故障仅属于各自 domain，不会重命名、去认证或让宿主 Device
-v2 Client 离线。
+Virtual 模式不得挂载 host PID、Docker socket、SMART 设备或宿主机文件系统，也不得把 Client 容器/宿主机 hostname、CPU、内存、磁盘、Docker 等执行端遥测归属到远端站点。
 
-UniFi 的 profile 是可选有界配置提示，省略表示 `auto`；旧 `udw`、`ucg-max` 与安全格式的
-未来机型 slug 均复用固定通用采集。提示不建立身份、不选择文件/命令，也不授予静态能力。目标需由
-API Gateway 角色或 verified Catalog alias 唯一确认；静态能力只由 runtime Catalog 身份投影。
-target、credential file、严格 `known_hosts`、可选 API-key file 和 TLS pin 仍严格校验。任何字段都
-不能增加远程命令、任意路径或任意 controller URL。使用新提示前先升级 Server，旧 Server 只接受
-历史两个 profile 值。
+## 部署前检查
 
-## 预检清单
-
-1. 部署前验证 Registry 与 Client JSON。
-2. 不读取秘密内容，核对 owner、mode、regular-file 状态和只读 mount。
-3. 核对每个 identity 只有一个 Device v2 writer。
-4. 固定已批准的 Server/Client digest，并记录 OCI revision。
-5. 确认下一次自然 report 已接受、fresh 且归属正确的 Registry 设备。
+1. 按当前 Schema 和跨记录校验规则验证 Client 与 Registry JSON。
+2. 审查每个启用 Collector 的模式、目标、source、凭据、信任根、timeout 和采集周期。
+3. 在不打印 secret 的前提下确认文件类型、所有者、权限和只读挂载。
+4. 渲染 Compose，并在启动前检查网络/子网/端口冲突。
+5. 固定已批准 Server/Client digest 并核对 OCI revision。
+6. 身份切换前先停止旧 writer 并确认进程退出；严禁旧、新 Client 使用同一 ID/token 并行运行。

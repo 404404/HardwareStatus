@@ -1,9 +1,16 @@
-# HardwareStatus 3.0 integration status
+# Historical record: HardwareStatus 3.0 integration candidate
 
-This document describes the proposed 3.0 integration on PR #40. It is not a
-release announcement: PR #40 remains subject to review, complete CI, protected
-candidate publication, and field qualification. The 2.8 RC1–RC3 records and
-images remain historical and unchanged.
+> **Historical snapshot:** the candidate statuses and open gates below were
+> recorded during the 3.0 pre-release period. They do not describe current
+> 3.2 PR status. The 3.0/3.0.1/3.1 production qualification history was later
+> completed separately; current candidate and release gates are documented in
+> [Deployment](DEPLOYMENT.md) and the [3.2 Release Notes draft](RELEASE_NOTES_3.2.md).
+
+The following paragraphs preserve wording and evidence from the PR #40
+pre-release period. At that time PR #40 was still subject to review, complete
+CI, protected candidate publication, and field qualification. Those statements
+are historical and do not describe the current 3.2 candidate. The 2.8
+RC1–RC3 records and images remain historical and unchanged.
 
 ## Runtime modernization status
 

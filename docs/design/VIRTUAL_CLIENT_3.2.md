@@ -1,6 +1,6 @@
-# HardwareStatus 3.2 Virtual Client MVP
+# HardwareStatus 3.2 Virtual Client: implementation and qualification guide
 
-This is a proposal for the isolated 3.2 development branch, not a production release qualification. All example identifiers, credentials, addresses, and keys are synthetic.
+This guide documents the implemented Virtual Client contract on the 3.2 candidate branch; it is not a production release or real-target qualification. All example identifiers, credentials, addresses, and keys are synthetic.
 
 ## Scope and identity model
 
@@ -41,15 +41,13 @@ See `schemas/easytier-reporter.schema.json` and the synthetic `config/examples/e
 
 The synthetic config keeps trust and credentials independent: Device v2 token is a separate read-only secret file; Server HTTPS uses its own CA; UniFi has its own API pin plus SSH `known_hosts`/credential; Lucky has a separate API token and CA; EasyTier Push uses verified server-side HTTPS plus a separate Reporter token. The default reference Reporter does not present a client certificate. Receiver-side `client_ca_file` is an optional mTLS mode only for a separately implemented Reporter that supports client certificates; do not enable it with the reference Reporter. All checked-in values are placeholders, not usable credentials. Never copy a production credential into Preview or reuse one token across these channels.
 
-## Server projection, persistence, and UI
+## Server projection, persistence, and compatibility
 
 Registry is authoritative for Client type, display name, execution location, configured/allowed collectors, targets, and sources. Ingestion and dashboard projection reject unknown identities, mismatched contexts, host data, and unauthorized domains. Virtual browser-facing stats omit `host`, local interfaces, and Physical resource telemetry. Restore validates every configured Virtual collector; restored devices remain offline/stale until a fresh report arrives. Existing device identities and orphan records are retained.
 
-The global device overview groups Physical and Virtual cards. Virtual detail pages show the logical site, Client freshness, execution location, and per-Collector target/source/status but no execution-host hardware/RAID cards. Existing UniFi/RPS panels are reused. Tokens remains Global scope and independent of selected Device. Static frontend tests do not constitute browser rendering or .68 field acceptance.
-
 | Compatibility | Qualification status |
 | --- | --- |
-| 3.0.1 Physical Client → 3.2 Server | Legacy Physical contract preserved; exact image interop still requires final CI |
+| 3.0.1 Physical Client → 3.2 Server | Legacy Physical contract preserved; PR CI runs a pinned-image authenticated smoke, while the exact release candidate still needs its own CI and image qualification |
 | 3.2 Physical Client → 3.2 Server | Same-version authenticated Device v2 and persistence tests |
 | 3.2 Virtual Client → 3.2 Server | Registry scope, source context, host-telemetry rejection, projection and restore tests |
 | Mixed Collector targets/sources | Config/Registry/restore contracts; real endpoint authentication still needs isolated field testing |
@@ -57,17 +55,27 @@ The global device overview groups Physical and Virtual cards. Virtual detail pag
 
 A Physical-to-Virtual identity transition must stop the old writer and rotate/revoke its credential before activating the Virtual writer. Two processes with the same valid token still constitute concurrent writers; credential rotation is not a distributed lease.
 
+## Dashboard
+
+The overview groups Physical and Virtual device cards. Virtual detail pages show logical site identity, Client freshness, execution location, and per-Collector target/source/status, but no execution-host hardware or RAID cards. Existing UniFi, port, and RPS projections are reused. Tokens remains Global scope and independent of the selected Device. Static frontend tests do not constitute real browser rendering or .68 field acceptance.
+
+## State, upgrade, and rollback
+
+Each Virtual Client has its own read-only config, separate token file, local state volume, and Compose project. Upgrade by immutable image digest after backing up config, relevant Registry changes, and state. A Virtual Client rollback must not delete the Server's Device v2 state. If a local Reporter cache schema changes, use its own schema and backup procedure.
+
+Before switching an identity back to Physical, stop the Virtual writer and revoke/rotate its credential before restoring the Physical writer. Never let both write the same Device ID concurrently. First-time Preview uses a dedicated test Device ID/token, synthetic integration credentials, and independent Registry/persistence; it must not contact production 21443 or report under a production identity. Revoke Preview credentials and stop the isolated Preview before removing its test data.
+
 ## Isolated Preview and final field qualification
 
-1. Wait for exact-source CI and paired local image qualification producing `3.2-preview-<full-source-sha>`; that local Preview identity does not enter the formal Publisher or release-line map.
-2. On RS820+, use a separate directory, Compose project, bridge, Registry, test token, and state volume. Do not alter production projects or Clients.
-3. Configure all three modules under a synthetic Preview Device ID and Registry targets. UniFi Pull connects only to its registered gateway; EasyTier Push accepts only the site/source-scoped HTTPS Reporter; Lucky Remote API connects to its separately registered target. Each module retains independent credentials, timeouts, failures, and refresh cadence. Verify addresses and trust material at the site; do not infer reachability from historical notes.
-4. Keep Client online status, network reachability, target reachability, module configuration, and module freshness independent. Verify UniFi TLS pin/SSH host key, Lucky HTTPS CA/identity, Reporter TLS/token scope, target identity, Catalog SKU, port/RPS facts, and diagnostics without putting credentials in Git, artifacts, logs, or reports.
-5. Confirm no RS820 host metrics appear in the Virtual overview and Global Tokens is unaffected by device selection. Exercise Reporter outage/recovery, restart restore, stale labeling, idempotent duplicates, and out-of-order rejection.
-6. Record PASS/FAIL/NOT_TESTED separately for **UniFi Pull**, **EasyTier Push**, and **Lucky Remote API**. If routes or authentication are unavailable, preserve an unavailable state rather than fabricating telemetry.
-7. After operator acceptance, revoke test credentials and stop the isolated preview. Do not touch the GK50 Physical Client.
+1. Wait for exact-source CI and isolated image qualification to produce `3.2-preview-<full-source-sha>` Server/Client artifacts. This identity is for Preview only and is not a formal Publisher input or release tag.
+2. On RS820+, use a separate directory, Compose project, bridge, config, state volume, test Registry, and test credentials. Do not alter production projects or Clients.
+3. Configure the three modules under a synthetic Preview Device ID: UniFi Pull to its registered gateway, Lucky Remote API to its separately registered target, and EasyTier Push to the site/source-scoped TLS Reporter. Verify target addresses and trust material at the site; do not infer reachability from historical notes.
+4. Keep Client online status separate from UniFi target status. Verify TLS pin, SSH host key, ports, identity, Catalog SKU, the relevant 11/20-port projection, and RPS only if observed. Never place real credentials in Git, artifacts, logs, or reports.
+5. Confirm the Virtual overview shows no RS820 host hardware metrics, device navigation behaves correctly, and Global Tokens is unaffected by device selection.
+6. Record PASS/FAIL/NOT_TESTED separately for **UniFi Pull**, **EasyTier Push**, and **Lucky Remote API**. Perform actual .68 connectivity, browser visual acceptance, and status checks in the target environment. If routing or credentials are unavailable, preserve `unavailable`; do not fabricate data.
+7. After operator acceptance, revoke test credentials, stop the isolated Preview, retain the qualification record, and do not touch the GK50 Physical Client.
 
-## Required checks and rollback
+## Qualification checklist
 
 Test Physical-default compatibility; absence of host reads/reports; missing-vs-zero semantics; Registry authorization; independent targets; TLS pin and SSH host-key enforcement; credential separation; Reporter bounds, replay, last-good and restart restore; old state/orphan preservation; dashboard Physical/Virtual/Global scopes; Tokens regression; and independent Client restart behavior. Run gofmt, Go test/race/vet/build, govulncheck, Python, JSON Schema, frontend, Compose, image, and security checks against the exact PR head. Local tests do not replace remote CI, actual containers, or browser/field acceptance.
 

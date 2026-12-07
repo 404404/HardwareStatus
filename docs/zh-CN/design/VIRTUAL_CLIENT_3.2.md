@@ -1,6 +1,6 @@
 # HardwareStatus 3.2 Virtual Client（MVP）设计与运维说明
 
-本文件描述当前 3.2 开发分支的 Virtual Client 合同。此功能仍是 Draft/预览能力；示例中的地址、设备 ID、用户名、SSH key 与路径均为合成值。未经独立发布和现场授权，不得用于生产切换。
+本文件描述 3.2 候选分支已实现的 Virtual Client 合同及资格边界，不代表正式发布或真实目标现场资格。示例中的地址、设备 ID、用户名、SSH key 与路径均为合成值。未经独立发布和现场授权，不得用于生产切换。
 
 ## 目标与边界
 
@@ -48,7 +48,7 @@ Device v2 的 HTTP endpoint、每设备认证和 generation/replay 保护保持�
 
 | 方向 | 支持/证据 |
 | --- | --- |
-| 3.0.1 Physical Client → 3.2 Server | 向后兼容合同及现有旧报文回归；必须由最终 CI 镜像互操作测试确认 |
+| 3.0.1 Physical Client → 3.2 Server | 保留旧 Physical 合同；PR CI 使用固定镜像执行认证 smoke，精确正式候选仍须通过自身 CI 和镜像资格验证 |
 | 3.2 Physical Client → 3.2 Server | 同版本认证 Device v2 CI 与持久化回归 |
 | 3.2 Virtual Client → 3.2 Server | Registry 精确授权、来源上下文、禁止宿主遥测及投影/持久化回归 |
 | 多 Collector 混合目标/来源 | 配置/Registry/恢复合同测试；每目标真实认证资格仍待隔离实机 |

@@ -1,8 +1,14 @@
 # Client Runtime Compatibility
 
+> **Historical release-line record:** this file contains the original 2.8 and
+> proposed-3.0 runtime evidence. The 3.0.1 candidate was subsequently
+> published and field-qualified; see [the 3.0.1 record](../RELEASE_3_0_1_SECURITY.md).
+> These historical checks do not qualify the current 3.2 candidate or establish
+> DSM ACL restore compatibility.
+
 ## Historical 2.8 runtime contract
 
-The 2.8 Client image remains based on `alpine:3.13`, whose packaged Python
+The 2.8 Client image remained based on `alpine:3.13`, whose packaged Python
 runtime is Python 3.8. The first repository commit that introduced this base
 was `d1ad6b0` (2026-02-27, “client alpine images”). Its Dockerfile diff
 replaced `python:3.11-slim` plus apt/pip-installed tools with Alpine and
@@ -41,10 +47,10 @@ The 2.8 candidate source gate requires both `client-runtime` and `images` to
 succeed for the exact PR head SHA. Candidate publication remains protected by
 the `hardwarestatus-2.8-candidate-publish` GitHub Environment approval.
 
-## Proposed 3.0 runtime baseline
+## 3.0 / 3.0.1 runtime baseline (historical)
 
-HardwareStatus 3.0 intentionally moves to pinned `alpine:3.24.4` for both
-images. The Client uses Alpine's stable `v3.24/main` and `v3.24/community`
+The 3.0 candidate moved to pinned `alpine:3.24.4` for both images. The Client
+used Alpine's stable `v3.24/main` and `v3.24/community`
 repositories, Python 3.14, and distribution packages for psutil, PyYAML,
 smartmontools, util-linux, OpenSSH, iproute2, procps, and CA certificates.
 No `edge`, `testing`, or third-party APK repository is permitted. The base
@@ -52,7 +58,7 @@ image digest and package inventory are checked into the image metadata or
 emitted as a CI artifact; each candidate's immutable image digest remains the
 final record of the resolved package set.
 
-The Server is built with the official Go 1.27.4 Alpine 3.24 builder, pinned by
+The Server was built with the official Go 1.27.4 Alpine 3.24 builder, pinned by
 its multi-platform index digest. `server/go.mod` requires `go 1.26.0` and
 declares `toolchain go1.27.4`. Production
 builds remain `CGO_ENABLED=0`, `linux/amd64`, and `GOAMD64=v1`; the Docker build
@@ -66,7 +72,7 @@ The Go CI job also runs the official, version-pinned `govulncheck` analysis
 against reachable code in the Server module; image-layer vulnerability scans
 remain a separate check.
 
-The 3.0 `python` and `client-runtime` jobs use Python 3.14.10 explicitly. The
+The 3.0 `python` and `client-runtime` jobs used Python 3.14.10 explicitly. The
 actual linux/amd64 Client image smoke records Alpine, Python, psutil, PyYAML,
 smartmontools, OpenSSH, TLS, package versions, and stable repository policy.
 It also runs the normal Client entrypoint and submits an authenticated Device

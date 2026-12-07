@@ -1,5 +1,10 @@
 # GitHub Actions Node.js 24 migration
 
+> **Historical migration record:** the workflow inventory below describes the
+> Node 24 migration period on the 3.0 line. It is not a current inventory of
+> 3.2 publication policy; see [Candidate publication and qualification](COMPONENT_CANDIDATE_PUBLISHING.md)
+> and the active workflow files for current behavior.
+
 This document distinguishes the JavaScript runtime used by GitHub Actions from
 the runtimes shipped by HardwareStatus. The active CI and HardwareStatus 3.0
 candidate path use Node 24 actions; the frontend test process remains Node 22.

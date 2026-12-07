@@ -1,43 +1,78 @@
-# Component-aware candidate release contract
+# Candidate publication and qualification
 
-The component-aware Publisher is dispatch-only from the trusted `3.0` branch.
-Its release line and image component set come from trusted Publisher code, not
-from candidate-controlled files or a dispatch component override. The source,
-Catalog, validation, publish, and published-image-validation jobs use
-qualification tools checked out at the exact workflow SHA. Candidate source is
-used as the product build context and for its own tests; it does not supply the
-source-trust, Catalog acquisition, registry-state, provenance, or image
-qualification tools.
+This page summarizes the release-line contracts implemented in this source.
+The exact workflows and trusted scripts are authoritative. This page does
+not prove GitHub Environment settings, approve a deployment, or publish a
+release.
 
-## 3.0.1 security maintenance
+## Release-line map
 
-`3.0.1` is a paired Server/Client rebuild based on the fixed non-Tokens 3.0
-baseline `49a7d0246cd8f37fa22a937ae938ce37a815a4f6`. The trusted source policy
-requires ancestry from that commit and permits only the explicit changelog,
-security-note, and BusyBox floor regression-test paths. Runtime code,
-Dockerfiles, CI workflows, and Tokens.ci paths are outside the allowlist. The
-existing Dockerfiles already request BusyBox, busybox-binsh, and ssl_client at
-or above `1.37.0-r32`; trusted published-image qualification probes the actual
-installed package database using Alpine's `apk version` comparison for all
-three packages in both candidate images. SPDX and HIGH/CRITICAL Trivy gates
-also run separately for Server and Client.
+| Line | Images published | Contract |
+| --- | --- | --- |
+| 2.8 | Server + Client | Historical paired publisher; retained for its original immutable candidates. |
+| 3.0 | Server + Client | Historical paired publisher and trusted baseline. |
+| 3.0.1 | Server + Client | Component-aware, allowlisted security-maintenance source; both images are required. |
+| 3.1 | Server only | Component-aware Server-only line; fixed 3.0.1, 3.0, and RC3 Client compatibility checks. |
+| 3.2 | Server + Client | Dedicated paired publisher; both images are required for a complete candidate. |
 
-The candidate requires both components. A missing or partial registry pair is
-not a successful release. It receives a new immutable `3.0.1-<full-source-sha>`
-tag and does not move stable/latest. This is a candidate qualification path,
-not a formal release or a production deployment.
+The component map is enforced by trusted workflow code, not by a candidate
+source file or caller-supplied component list. Candidate tags use the full
+lowercase 40-character source SHA. Existing candidate images are immutable;
+publication does not move `stable` or `latest`.
 
-## 3.1 Server-only compatibility
+## 3.2 paired candidate
 
-`3.1` publishes Server only. Its qualification currently uses the exact fixed
-3.0 Client digest and the exact RC3 Client digest; users cannot supply an
-arbitrary compatibility image. After a `3.0.1` Client has passed its own
-published-image qualification and controlled deployment, a separate reviewed
-change to the trusted 3.0 branch must add that exact immutable Client digest,
-revision, and Catalog provenance to the compatibility contract and smoke
-matrix. Do not add a tag, mutable reference, or unverified digest, and do not
-publish a new Client for 3.1.
+The current 3.2 path is
+[`publish-hardwarestatus-3.2-candidate.yml`](../.github/workflows/publish-hardwarestatus-3.2-candidate.yml),
+dispatched from trusted branch `3.0` for a merged source SHA. Its source gate
+checks the exact source and successful full PR CI. Catalog handling validates
+the locked schema-v2 revision, checksum, and reachability from the Catalog
+default branch.
 
-All candidate runs retain the protected Environment approval, read/write
-permission separation, immutable registry state machine, digest-pinned
-post-publication validation, SBOM, and vulnerability gates.
+The five qualification jobs are `source`, `catalog`, `validate`, `publish`,
+and `published-image-validation`. The exact-source PR CI includes a pinned
+3.0.1 Physical Client authenticated smoke. Candidate image qualification
+builds/tests both components for `linux/amd64`, checks the fixed 3.0 and RC3
+Client compatibility paths, and records runtime, persistence, SBOM, and
+HIGH/CRITICAL scan evidence. Publication references the
+`hardwarestatus-3.0-candidate-publish` GitHub Environment; the actual reviewer
+and deployment-branch rules must be read from repository settings before a
+dispatch because a workflow's `environment:` declaration does not prove those
+settings. Only the publish job receives package-write permission. The final
+job pulls the exact Server and Client digests and repeats provenance, runtime,
+Device v2, persistence, SBOM, and vulnerability qualification against the
+published images.
+
+The 3.2 path is paired: a missing image, unknown registry state,
+source/Catalog/provenance mismatch, invalid digest, or failed security gate
+blocks completion. No 3.2 candidate has been published by this documentation
+change. The exact candidate workflow run and qualification Artifact—not this
+summary—must supply final image index, platform manifest, config, and scan
+identities.
+
+## Historical component-aware lines
+
+The separate
+[`publish-hardwarestatus-component-candidate.yml`](../.github/workflows/publish-hardwarestatus-component-candidate.yml)
+handles the historical 3.0.1 paired maintenance and 3.1 Server-only lines.
+Its 3.0.1 source contract is pinned to a pre-Tokens baseline and an explicit
+file allowlist. Its 3.1 Server-only validation uses fixed Client identities;
+the 3.0.1 Client identity is pinned in
+[`client_compatibility_contract.py`](../scripts/client_compatibility_contract.py),
+along with the prior 3.0 and RC3 contracts. Arbitrary Client references are
+not accepted. Full source CI still exercises Client code even when a release
+line publishes only Server.
+
+The older 3.0 and component-aware workflow descriptions are not interchangeable
+with the 3.2 workflow. Do not rerun an old workflow to qualify a newer
+workflow revision, and do not treat a PR merge SHA as the source revision of an
+already-published image.
+
+## Deployment boundary
+
+Candidate qualification is separate from production deployment. Use only the
+exact immutable digests in the successful qualification record, preserve the
+matching source revision and Catalog identity, and follow the
+[deployment/recovery guide](DEPLOYMENT.md). Human Environment approval,
+production change authorization, formal release tagging, and stable-channel
+moves are separate decisions.

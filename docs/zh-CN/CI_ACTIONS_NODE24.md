@@ -1,5 +1,9 @@
 # GitHub Actions Node.js 24 迁移
 
+> **历史迁移记录：** 下方 Workflow 清单描述 3.0 线的 Node 24 迁移阶段，
+> 不是当前 3.2 发布策略清单。当前行为见[候选发布与资格验证](../COMPONENT_CANDIDATE_PUBLISHING.md)
+> 及仓库中的活跃 Workflow。
+
 本文区分 GitHub Actions JavaScript 执行时与 HardwareStatus 应用自身运行时。活跃 CI 和 HardwareStatus 3.0 候选发布路径使用 Node 24 Actions；前端测试进程仍为 Node 22，Client 镜像运行时以 3.0 镜像资格报告为准。
 
 ## 活跃 Workflow

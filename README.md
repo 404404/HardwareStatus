@@ -1,113 +1,71 @@
 # HardwareStatus
 
-[English](README_EN.md) · [中文文档](docs/zh-CN/README.md) · [English docs](docs/README.md) · [GitHub](https://github.com/404404/HardwareStatus)
+[English](README_EN.md) · [中文文档](docs/zh-CN/README.md) · [English documentation](docs/README.md) · [GitHub](https://github.com/404404/HardwareStatus)
 
-HardwareStatus 是一个自托管、多设备、只读的状态与硬件观测系统。Python
-Client 在主机边界采集经过显式授权的观测；Go Server 严格校验、持久化并生成
-唯一的 `/json/stats.json` 投影；浏览器从该投影展示主机、硬件、Docker、Hermes、
-Lucky、EasyTier、UniFi 与组件诊断。
+HardwareStatus 是自托管的多设备状态与硬件观测系统。Python Client 只读取明确授权的本地主机或远端目标；Go Server 校验 Device v2 上报、保存 JSON 状态并提供只读 Web Dashboard。设备凭据、采集来源和数据归属由 Server Registry 与严格配置共同约束。
 
-> **3.0 集成状态**：当前 3.0 开发线集成通用 UniFi 网关采集策略、Catalog V2
-> UDM SE 能力以及 HDD bay 的静态能力/运行时安装状态分离。3.0 仍是待审查候选，
-> 尚未发布；部署只使用经 CI 和人工审批确认的不可变 digest。
+> **3.2 文档冻结候选（未正式发布）**：本分支包含 Physical / Virtual Client、组件状态总览、EasyTier Reporter Push、Lucky Remote API 与 Tokens.ci Global 页面等实现。截至本次文档冻结基线，尚无 3.2 候选镜像已发布。部署前仍须通过受保护的精确源码候选、成对镜像资格和所需现场验收。本文截图使用隔离合成数据，不是生产设备或现场资格证据。
 
-> **命名兼容性**：新部署统一使用 `hardwarestatus-server` /
-> `hardwarestatus-client` 容器、`ghcr.io/404404/hardwarestatus-*` 镜像和
-> `HARDWARESTATUS_*` 配置前缀。既有 `HERMESSTATUS_*` Device v2 输入、
-> `/etc/hermesstatus`、`/run/secrets/hermesstatus`、`/run/hermesstatus`、
-> `serverstatus` 可执行别名及旧 GHCR 包名继续兼容。旧路径不会被自动迁移；
-> 同一 Device v2 身份切换时必须先停旧 Client 并确认 writer 数为零。
+## 功能概览
 
-## 能力与边界
+- **Physical Client**：在运行 Client 的主机边界采集已启用的主机、文件系统、SMART/RAID、Docker、Hermes，以及配置的 Lucky、EasyTier 和 UniFi 数据。每个活动 Device ID 只允许一个有效 writer。
+- **Virtual Client**：每个逻辑站点使用一个独立 Client 容器和 Device v2 身份。它不会把容器宿主机的 CPU、内存、磁盘、Docker 等数据归属给远端站点。按 Registry 授权的 Virtual Collector 可独立指定目标与来源。
+- **远端采集模式**：UniFi 使用固定 API/SSH 传输；Lucky 可使用固定策略的远端 HTTPS API；EasyTier 可通过独立 HTTPS Reporter Push 接收只读快照。来源、认证、超时和错误状态彼此隔离。
+- **只读 Dashboard**：设备总览按 Physical / Virtual 分组；设备详情含 Home、Hardware、UniFi、Docker、Lucky、EasyTier、Diagnostics（仅呈现适用页面和已接收数据）。运行状态、采集状态、freshness 与设备健康互相独立。
+- **Tokens.ci Global 模块**：Server 侧可选的公开 Profile 缓存，不是 Client Collector，也不按设备汇总。配置默认禁用；启用后现有 Dashboard JSON 读取者可查看该公开账户统计。
+- **身份与兼容**：Device v2 TLS、逐设备凭据、Registry 权威名称、重放保护和持久化；旧 Physical Client 报文继续按兼容合同处理。
 
-- **设备身份**：Device v2 使用 Registry、每设备 token digest、TLS、重放/冲突
-  检查和服务端生命周期时钟。Registry `display_name` 是 UI 名称的权威来源。
-- **主机与硬件**：CPU、内存、系统、文件系统、物理磁盘、SMART、温度和容器摘要。
-  磁盘与挂载点都必须被显式授权；不会扫描整个宿主机根目录或完整 `/dev`。
-- **可选本地组件**：Hermes、Lucky 与 EasyTier 均采用固定只读输入。未安装、未配置
-  或合法空结果与真实采集故障严格区分。
-- **UniFi**：Client 通过固定只读 SSH/API 输入采集已配置目标。运行时身份经验证后，
-  静态端口、PoE、存储、电源与处理器能力仅来自随镜像固定的 UniFi Catalog；未知
-  身份不会获得推测的静态能力。
-- **组件诊断**：Server 将当前投影的 freshness、采集质量、硬件健康、字段/资源错误和
-  有界截断分开表达。诊断页面是服务端已接收状态的解释，不会执行新的采集或控制操作。
+## 3.2 界面（合成数据）
 
-不提供远程命令执行、网络扫描、自动注册、设备管理、风扇/PWM 控制、告警服务、时序
-数据库或任意路径/命令配置。
+真实 Chromium 浏览器从 PR #61 CI 的隔离 fixture 渲染以下界面。样例含六个 Physical、六个 Virtual 设备及合成 Tokens 统计；不访问生产服务或 Tokens.ci。详细截图、Artifact 和 SHA-256 见[截图说明](docs/README.md#hardwarestatus-32-browser-captures)。
 
-## 数据流
+![HardwareStatus 3.2 Physical 与 Virtual 设备总览，使用合成数据](docs/images/3.2/dashboard-six-each-1920.png)
+
+## 架构
 
 ```text
-显式授权的主机输入 / Docker / Hermes / Lucky / EasyTier / UniFi
-                                ↓
-                         Python Client
-                                ↓
-                 Device v2 HTTPS（或显式 Legacy TCP）
-                                ↓
-                           Go Server
-                                ↓
-          /json/stats.json · /api/health · Web UI
+本地 Physical 主机 ─┐
+远端 UniFi/Lucky ───┼→ 独立 Python Client / HTTPS Reporter
+                    │            ↓ Device v2 / scoped report
+                    └──────→ Go Server + Registry + JSON persistence
+                                      ↓
+                         /json/stats.json · Web UI
+                                      ↑
+                     Tokens.ci 后台缓存 Collector（可选）
 ```
 
-Server 不读取 Docker socket、Client 原始配置、凭据、EasyTier 原始输出或 UniFi 原始
-响应。Client 在边界执行固定 allowlist、长度、类型和秘密过滤；Server 只接受严格的
-标准化投影。
+Virtual Client 的执行位置不等于观测对象；每个 Collector 必须使用已登记的 target/source。Server 不接受 Virtual 身份自报越权域或本地主机遥测。HardwareStatus 不提供远程 shell、任意命令、网络扫描、设备配置控制、告警服务或时序数据库。
 
-## 部署原则
+## Quick Start
 
-生产与资格验证使用 GitHub CI 构建的不可变镜像引用：
+1. 从[部署与升级指南](docs/zh-CN/DEPLOYMENT.md)选择已经批准的 3.2 成对候选，并将 Compose 中的 Server / Client 固定为该候选记录的 OCI digest；不要使用 `latest`、仅版本 tag 或本地未资格验证构建。
+2. 从[配置示例](config/examples/)准备 Server Registry、Client JSON 与独立凭据文件。先校验配置并渲染 Compose；启用的 Collector、目标和来源必须与 Registry 合同一致。
+3. 先启动/升级 Server，再逐台切换 Client；确认镜像 revision、TLS、单 writer、持久化健康和多条自然上报后再继续。
 
-```yaml
-image: ghcr.io/404404/hardwarestatus-server@sha256:<已批准的 server digest>
-image: ghcr.io/404404/hardwarestatus-client@sha256:<同一源码 revision 的 client digest>
-```
+基础示例：[`deploy/compose/server.example.yml`](deploy/compose/server.example.yml)、[`deploy/compose/client-linux.example.yml`](deploy/compose/client-linux.example.yml)、[`deploy/compose/client-virtual.example.yml`](deploy/compose/client-virtual.example.yml)。这些模板含占位路径/值，需要按受保护的现场配置审核；不是可直接部署的生产 Compose。
 
-不要以 `latest`、宽泛版本标签或本地 `--build` 替代已经批准的 digest。部署前核验：
+## 文档入口
 
-1. Server 与 Client OCI revision 相同，并等于目标源码 SHA；Client 的 Catalog revision
-   与 bundle SHA 也符合候选记录。
-2. Server 配置、Registry、设备凭据引用和持久化状态目录已备份；状态备份与其 `~`
-   备份都要计算校验值。
-3. 先更新 Server，再对每个 Device v2 identity 停止旧 Client、确认没有 writer，最后
-   启动新 Client。旧/新 Client 绝不能同时使用同一 identity/token。
+- [架构](docs/ARCHITECTURE.md) · [配置](docs/CONFIGURATION.md) · [Device 配置](docs/DEVICE_CONFIGURATION.md) · [统一 Client 配置](docs/UNIFIED_CLIENT_CONFIG.md)
+- [部署、升级与恢复](docs/DEPLOYMENT.md) · [安全](docs/SECURITY.md) · [运维与故障排查](docs/OPERATIONS.md)
+- [Virtual Client 3.2 设计与资格边界](docs/design/VIRTUAL_CLIENT_3.2.md) · [Tokens.ci Global](docs/TOKENSCI_GLOBAL_MODULE.md)
+- [3.2 Release Notes 草稿（未发布）](docs/RELEASE_NOTES_3.2.md) · [文档索引及截图](docs/README.md)
+- [API](#api-%E4%B8%8E%E6%95%B0%E6%8D%AE%E5%90%88%E5%90%8C) · [许可](#license)
 
-详细 Compose、验证和回滚流程见[部署指南](docs/zh-CN/DEPLOYMENT.md)。默认 Web
-地址为 `http://127.0.0.1:8080/`，健康端点为 `/api/health`，投影端点为
-`/json/stats.json`。
+## API 与数据合同
 
-## 最小权限硬件采集
+主要读取端点为 `GET /api/health`、`GET /api/schema`、`GET /api/openapi.json`、`GET /json/stats.json` 和 Global 模块的 `GET /json/global/modules.json`、`GET /json/global/tokens.json`。Device v2 上报使用认证的 `POST /api/v2/device-updates`；EasyTier Reporter 接收器使用独立认证的 `POST /api/v1/reports/easytier`。管理 API 由 Server 管理员凭据保护，不能把管理员凭据传给浏览器。各合同以 `schemas/` 和运行时 OpenAPI 为准。
 
-不要使用 `privileged`、`SYS_ADMIN`、完整 `/dev` 或宿主机根目录。仅映射已经确认的
-只读设备和 probe 根路径，例如：
+缺失观测不等于数值零。设备 online/offline、Collector 是否配置、采集成功/失败、部分可用、stale、unsupported、not observed 等状态应按各自字段解释；不能用单个设备接收时间推断所有 Collector 都成功。
 
-```yaml
-cap_add: [SYS_RAWIO]
-devices: [/dev/sda:/dev/sda:r]
-```
+## 平台、安全与兼容性
 
-多盘使用统一 Client 配置中的 `collectors.smart.devices` allowlist；文件系统只通过
-固定的 `collectors.filesystem.probes` 和只读 bind mount 采集。参见[设备配置](docs/zh-CN/DEVICE_CONFIGURATION.md)
-与[硬件监控设计](docs/zh-CN/HARDWARE_MONITORING.md)。
+- 发布镜像资格当前以 `linux/amd64` 精确 digest、OCI revision、Catalog 身份、SBOM、Trivy HIGH/CRITICAL 门禁和实际镜像 smoke 为准。其他 CPU 架构需单独资格验证。
+- Physical Client 面向 Linux 与 Synology DSM；Collector 能力依赖平台、宿主挂载和权限。配置 Schema 接受 macOS/Windows 标识并不代表这些平台已实现完整采集或获得资格。
+- Virtual Client 是容器内单站点进程，默认不使用 host PID、Docker socket、`SYS_RAWIO`、设备节点或 privileged。3.2 Virtual 真实目标资格与 Physical 发布轨道分开，未通过前不得标记 Virtual 生产就绪。
+- 保持严格 TLS 验证、UniFi TLS pin、SSH `known_hosts` 和最小权限。遇到信任错误时应修复证书/身份配置，不要关闭校验。
+- 保留 `HERMESSTATUS_*` 与旧路径等兼容接口；新部署优先使用 `HARDWARESTATUS_*` 和 HardwareStatus 路径。兼容不等于可并行运行同一身份的多个 Client。
 
-## 文档与验证
-
-- [架构](docs/zh-CN/ARCHITECTURE.md) · [配置](docs/zh-CN/CONFIGURATION.md) · [部署](docs/zh-CN/DEPLOYMENT.md)
-- [安全](docs/zh-CN/SECURITY.md) · [运维](docs/zh-CN/OPERATIONS.md) · [开发](docs/zh-CN/DEVELOPMENT.md)
-- [命名兼容与迁移](docs/zh-CN/RENAME_COMPATIBILITY.md)
-- [HardwareStatus 3.0 集成与兼容性](docs/zh-CN/HARDWARESTATUS_3.0.md)
-- [Device v2 配置](docs/zh-CN/DEVICE_CONFIGURATION.md) · [统一 Client 配置](docs/UNIFIED_CLIENT_CONFIG.md)
-- [EasyTier](docs/zh-CN/EASYTIER_MONITORING.md) · [硬件](docs/zh-CN/HARDWARE_MONITORING.md) · [UniFi](docs/zh-CN/UNIFI_MONITORING.md)
-
-常规检查：
-
-```bash
-(cd server && go test ./...)
-(cd clients && python3 -m unittest discover)
-(cd scripts/tests && python3 -m unittest discover)
-node --test web/js/app.test.js
-docker compose -f docker-compose-client.yml config --quiet
-```
-
-## 许可
+## License
 
 [MIT License](LICENSE)
