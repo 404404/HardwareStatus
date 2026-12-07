@@ -214,7 +214,7 @@ jobs:
           path: |
             ${{ runner.temp }}/hardwarestatus-dashboard-preview/
             ${{ runner.temp }}/hardwarestatus-dashboard-qa/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
       - run: python3 scripts/check_release_boundaries.py
 

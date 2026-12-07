@@ -5,7 +5,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from urllib.parse import unquote, urlparse
 
 import jsonschema
 from jsonschema import Draft202012Validator, FormatChecker
@@ -14,33 +13,11 @@ from jsonschema import Draft202012Validator, FormatChecker
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from preview_dashboard_fixtures import generate  # noqa: E402
+from validate_migration_contracts import SCHEMAS, validate as validate_repository_schema  # noqa: E402
 
 
 def load_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def local_repository_ref(uri):
-    parsed = urlparse(uri)
-    if parsed.scheme == "file":
-        return load_json(Path(unquote(parsed.path)))
-    if parsed.scheme == "https" and parsed.netloc == "github.com" and parsed.path.startswith("/404404/HardwareStatus/"):
-        relative = unquote(parsed.path.removeprefix("/404404/HardwareStatus/"))
-        path = ROOT / relative
-        if not path.exists() and relative.startswith("schemas/"):
-            path = ROOT / "docs/migration/schema" / Path(relative).name
-        return load_json(path)
-    raise ValueError("preview schema tests only resolve references from the checked-out repository")
-
-
-def repository_validator(path):
-    schema = load_json(path)
-    schema["$id"] = path.as_uri()
-    resolver = jsonschema.RefResolver(
-        base_uri=path.as_uri(), referrer=schema,
-        handlers={"file": local_repository_ref, "https": local_repository_ref},
-    )
-    return Draft202012Validator(schema, resolver=resolver, format_checker=FormatChecker())
 
 
 class PreviewDashboardFixtureTests(unittest.TestCase):
@@ -59,7 +36,8 @@ class PreviewDashboardFixtureTests(unittest.TestCase):
             self.assertGreaterEqual(len({tuple(device["configured_collectors"]) for device in physical}), 3)
             self.assertGreaterEqual(len({tuple(device["configured_collectors"]) for device in virtual}), 3)
             self.assertEqual({"tokens"}, {module["id"] for module in load_json(output / "json/global/modules.json")["modules"]})
-            repository_validator(ROOT / "schemas/stats-v2.schema.json").validate(stats)
+            stats_schema_path = (ROOT / "schemas/stats-v2.schema.json").resolve()
+            validate_repository_schema(stats, SCHEMAS[stats_schema_path], stats_schema_path)
 
             tokens = load_json(output / "json/global/tokens.json")
             api_schema = load_json(ROOT / "schemas/global-tokens-api-v1.schema.json")
