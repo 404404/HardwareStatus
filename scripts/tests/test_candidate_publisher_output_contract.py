@@ -221,6 +221,18 @@ class CandidatePublisherOutputContractTests(unittest.TestCase):
             self.assertIn("VERSION=3.2", step.get("with", {}).get("build-args", ""))
             self.assertIn("org.opencontainers.image.version=3.2", step.get("with", {}).get("labels", ""))
         self.assertIn("--reference-mode registry-digest", validation_text)
+        validation = workflow["jobs"]["published-image-validation"]
+        validation_steps = validation["steps"]
+        shared = next(step for step in validation_steps if step.get("name") == "Run shared qualification against published immutable digests")
+        record_index = next(index for index, step in enumerate(validation_steps) if step.get("name") == "Create paired candidate qualification record")
+        qualification_upload = next(step for step in validation_steps if step.get("uses", "").startswith("actions/upload-artifact@") and "qualification-${{" in step.get("with", {}).get("name", ""))
+        self.assertGreater(record_index, validation_steps.index(shared))
+        self.assertEqual(qualification_upload.get("if"), "success()")
+        self.assertIn("${{ github.run_id }}", qualification_upload["with"]["name"])
+        self.assertIn("${{ github.run_attempt }}", qualification_upload["with"]["name"])
+        self.assertIn("server-vulnerabilities.json", qualification_upload["with"]["path"])
+        self.assertIn("client.spdx.json", qualification_upload["with"]["path"])
+        self.assertIn("candidate_qualification_record.py", next(step for step in validation_steps if step.get("name") == "Create paired candidate qualification record")["run"])
         raw = PUBLISHER_3_2_PATH.read_text(encoding="utf-8")
         self.assertNotIn("refs/heads/3.2", raw)
 

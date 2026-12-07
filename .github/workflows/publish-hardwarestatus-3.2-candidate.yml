@@ -451,6 +451,52 @@ jobs:
             --catalog-schema-version "$CATALOG_SCHEMA_VERSION" \
             --catalog-sha256 "$CATALOG_SHA256" \
             --output-dir "$RUNNER_TEMP"
+      - name: Create paired candidate qualification record
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
+          SOURCE_BRANCH: "3.0"
+          MERGED_PULL_REQUEST: ${{ needs.source.outputs.pull_request }}
+          CI_RUN_ID: ${{ needs.source.outputs.ci_run_id }}
+          CI_RUN_ATTEMPT: ${{ needs.source.outputs.ci_run_attempt }}
+          CI_EVENT: ${{ needs.source.outputs.ci_event }}
+          CI_BRANCH: ${{ needs.source.outputs.ci_branch }}
+          CATALOG_REVISION: ${{ needs.catalog.outputs.revision }}
+          CATALOG_SCHEMA: ${{ needs.catalog.outputs.schema_version }}
+          CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
+          SERVER_DIGEST: ${{ needs.publish.outputs.server_digest }}
+          CLIENT_DIGEST: ${{ needs.publish.outputs.client_digest }}
+          PUBLISHER_WORKFLOW_SHA: ${{ github.sha }}
+          PUBLISHER_REF: ${{ github.ref }}
+          PUBLISHER_RUN_ID: ${{ github.run_id }}
+          PUBLISHER_RUN_ATTEMPT: ${{ github.run_attempt }}
+          RELEASE_VERSION: "3.2"
+        run: |
+          set -euo pipefail
+          python3 source/scripts/candidate_qualification_record.py \
+            --output "$RUNNER_TEMP/candidate-qualification.json" \
+            --evidence-dir "$RUNNER_TEMP" \
+            --source-sha "$SOURCE_SHA" --source-branch "$SOURCE_BRANCH" \
+            --pull-request "$MERGED_PULL_REQUEST" \
+            --ci-sha "$SOURCE_SHA" --ci-run-id "$CI_RUN_ID" \
+            --ci-run-attempt "$CI_RUN_ATTEMPT" --ci-event "$CI_EVENT" --ci-branch "$CI_BRANCH" \
+            --publisher-workflow-sha "$PUBLISHER_WORKFLOW_SHA" \
+            --publisher-ref "$PUBLISHER_REF" --publisher-run-id "$PUBLISHER_RUN_ID" \
+            --publisher-run-attempt "$PUBLISHER_RUN_ATTEMPT" \
+            --server-digest "$SERVER_DIGEST" --client-digest "$CLIENT_DIGEST" \
+            --catalog-revision "$CATALOG_REVISION" --catalog-schema "$CATALOG_SCHEMA" \
+            --catalog-sha256 "$CATALOG_SHA256" --version "$RELEASE_VERSION"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
+        if: success()
+        with:
+          name: hardwarestatus-3.2-qualification-${{ needs.source.outputs.source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate-qualification.json
+            ${{ runner.temp }}/hardwarestatus-client-runtime.json
+            ${{ runner.temp }}/server.spdx.json
+            ${{ runner.temp }}/client.spdx.json
+            ${{ runner.temp }}/server-vulnerabilities.json
+            ${{ runner.temp }}/client-vulnerabilities.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
         if: always()
         with:
