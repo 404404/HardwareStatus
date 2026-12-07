@@ -6,7 +6,7 @@
     <meta name="description" content="HardwareStatus 多设备云监控面板" />
     <title>HardwareStatus</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-    <link rel="stylesheet" href="css/app.css?v=20261207-1" />
+    <link rel="stylesheet" href="css/app.css?v=20261207-2" />
 </head>
 <body>
     <header class="topbar">
@@ -86,6 +86,7 @@
                     <h1>虚拟客户端</h1>
                     <div id="globalVirtualCards" class="global-device-grid"></div>
                 </div>
+                <p id="globalModuleStatus" class="global-module-status" role="status" aria-live="polite" hidden></p>
                 <section id="globalTokensSummary" class="tokens-summary-card" role="button" tabindex="0" aria-label="打开 Tokens.ci 详情" hidden></section>
                 <p id="globalDevicesEmpty" class="global-empty-state" hidden>暂无已登记设备</p>
             </section>
@@ -328,6 +329,6 @@
         <span id="serverBuildFooter">HardwareStatus · 服务端版本未观测</span>
     </footer>
 
-    <script src="js/app.js?v=20261207-1" defer></script>
+    <script src="js/app.js?v=20261207-2" defer></script>
 </body>
 </html>

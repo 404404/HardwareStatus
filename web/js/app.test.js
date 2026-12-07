@@ -148,6 +148,14 @@ async function run(){
   assert.match(staleOverview, /采集状态/);
   assert.match(staleOverview, /数据已过期/);
   assert.match(staleOverview, /本地最近成功/);
+  const unavailableOverview = app.tokensOverviewMarkup({
+    collector: {status: 'available'},
+    last_good_snapshot: {account: {username: 'synthetic-demo'}, totals: {total_tokens: 987654321}, daily_records: []}
+  }, 'module_discovery_unavailable');
+  assert.match(unavailableOverview, /模块状态暂不可用/);
+  assert.doesNotMatch(unavailableOverview, /987,654,321|9\.88 亿 Tokens/);
+  assert.match(cssSource, /global-component-cell\{[^}]*white-space:normal/);
+  assert.match(cssSource, /global-component-cell\{[^}]*overflow-wrap:anywhere/);
   assert.match(cssSource, /sidebar-collapsed \.sidebar-collapse-button\{display:inline-grid/);
   assert.match(cssSource, /data-device-short/);
   assert.match(cssSource, /max-width:720px/);
@@ -690,7 +698,7 @@ async function run(){
     identity: {model: 'UniFi Dream Machine PRO SE'}
   }}});
   assert.match(modelFallbackCards, /title="设备名称未观测">设备名称未观测<\/div>[\s\S]*<div class="card-subvalue" title="UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261207-1/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261207-2/);
   assert.match(systemCards, /<h2>内存<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>CPU 使用率<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>内存使用率<\/h2>/);
@@ -1281,8 +1289,14 @@ async function run(){
   assert.doesNotMatch(hardwareMarkup, /hardwareMemoryPrimary|hardwareMemorySecondary|hardwareMemoryTertiary/);
   assert.match(hardwareMarkup, /id="hardwareFilesystemsBody"/);
   assert.match(hardwareMarkup, /卷 \/ 文件系统/);
-  assert.match(indexMarkup, /css\/app\.css\?v=20261207-1/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261207-1/);
+  assert.match(indexMarkup, /css\/app\.css\?v=20261207-2/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261207-2/);
+  assert.match(cssSource, /--dashboard-content-max:1450px/);
+  assert.match(cssSource, /max-width:var\(--dashboard-content-max\)/);
+  assert.match(cssSource, /@container global-device-content \(min-width:894px\)/);
+  assert.match(cssSource, /@container global-device-content \(min-width:1348px\)/);
+  assert.doesNotMatch(cssSource, /global-device-grid\{display:grid;grid-template-columns:repeat\(auto-fit/);
+  assert.match(indexMarkup, /id="globalModuleStatus"[^>]*role="status"/);
   assert.match(indexMarkup, /id="tokensTab"[^>]*data-page-target="tokens"[^>]*hidden/);
   assert.match(indexMarkup, /id="tokensPage"[^>]*data-page="tokens"[^>]*hidden/);
   assert.match(hardwareMarkup, /id="hardwareDisksBody"/);

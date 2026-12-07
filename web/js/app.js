@@ -20,6 +20,10 @@ const dashboardState = {
   deviceDiagnosticsTrigger: null,
   activePage: 'devices',
   globalModulesLoaded: false,
+  globalModulesStatus: 'unknown',
+  globalModulesError: null,
+  globalModulesGeneration: 0,
+  globalModulesRequestId: 0,
   globalTokensEnabled: false,
   globalTokensState: null,
   globalTokensError: null,
@@ -1309,7 +1313,13 @@ function globalDeviceCardMarkup(device){
   </article>`;
 }
 
-function tokensOverviewMarkup(state){
+function tokensOverviewMarkup(state, error = null){
+  if(error){
+    const message = error === 'module_discovery_unavailable'
+      ? '模块状态暂不可用'
+      : 'Tokens 缓存暂不可用';
+    return `<h2>Tokens.ci</h2><div class="tokens-summary-metrics"><div class="tokens-summary-metric tokens-overview-state"><span>采集状态</span><strong>${message}</strong><small>暂不显示旧快照；请稍后重试。</small></div></div><span class="section-meta">查看详情 →</span>`;
+  }
   const collector = safeObject(state?.collector);
   const snapshot = safeObject(state?.last_good_snapshot);
   const daily = Array.isArray(snapshot.daily_records) ? snapshot.daily_records : [];
@@ -1340,10 +1350,17 @@ function renderGlobalOverview(devices){
   byId('globalPhysicalCards').innerHTML = physical.map(globalDeviceCardMarkup).join('');
   byId('globalVirtualCards').innerHTML = virtual.map(globalDeviceCardMarkup).join('');
   byId('globalDevicesEmpty').hidden = devices.length > 0;
+  const moduleStatus = byId('globalModuleStatus');
+  if(moduleStatus){
+    moduleStatus.hidden = dashboardState.globalModulesStatus !== 'unavailable';
+    moduleStatus.textContent = dashboardState.globalModulesStatus === 'unavailable'
+      ? '全局模块状态暂时无法读取；这不等同于 Tokens.ci 已禁用。恢复连接后会自动重新检查。'
+      : '';
+  }
   const tokens = byId('globalTokensSummary');
   tokens.hidden = !dashboardState.globalTokensEnabled;
   tokens.innerHTML = dashboardState.globalTokensEnabled
-    ? tokensOverviewMarkup(dashboardState.globalTokensState)
+    ? tokensOverviewMarkup(dashboardState.globalTokensState, dashboardState.globalModulesError || dashboardState.globalTokensError)
     : '';
 }
 
@@ -2568,7 +2585,7 @@ function renderDashboard(view){
     applyPageVisibility();
     return;
   }
-  if(dashboardState.activePage === 'tokens' && dashboardState.globalTokensEnabled){
+  if(dashboardState.activePage === 'tokens' && (dashboardState.globalTokensEnabled || dashboardState.globalModulesStatus === 'unavailable')){
     byId('dashboard').hidden = false;
     byId('pageState').hidden = true;
     renderGlobalOverview(view.devices || []);
@@ -2663,15 +2680,19 @@ function selectDevice(deviceId, options = {}){
 function applyPageVisibility(){
 	let activePage = normalizePageName(dashboardState.activePage);
 	const pages = ['devices', 'home', 'hardware', 'unifi', 'docker', 'lucky', 'easytier', 'diagnostics', 'tokens'];
-  if(activePage === 'tokens' && dashboardState.globalModulesLoaded && !dashboardState.globalTokensEnabled){
+  if(activePage === 'tokens' && dashboardState.globalModulesStatus === 'disabled'){
 		activePage = 'devices';
+    dashboardState.activePage = 'devices';
+    replaceDashboardHash();
   }
 	dashboardState.activePage = activePage;
 	const globalScope = ['devices', 'tokens'].includes(activePage);
+	const selector = byId('deviceSelector');
+	if(selector) selector.hidden = activePage === 'tokens' || !dashboardState.view?.devices?.length;
 	for(const tab of document.querySelectorAll('[data-page-target]')){
 		const page = tab.dataset.pageTarget;
 		tab.hidden = globalScope ? !['devices', 'tokens'].includes(page) : ['devices', 'tokens'].includes(page);
-		if(page === 'tokens' && !dashboardState.globalTokensEnabled) tab.hidden = true;
+		if(page === 'tokens' && !dashboardState.globalTokensEnabled && dashboardState.globalModulesStatus !== 'unavailable') tab.hidden = true;
 	}
 	byId('deviceHeader').hidden = globalScope || !dashboardState.view?.host;
 	for(const page of pages){
@@ -2691,7 +2712,7 @@ function applyPageVisibility(){
 
 function setActivePage(page, options = {}){
   const requestedPage = normalizePageName(page);
-	const nextPage = requestedPage === 'tokens' && dashboardState.globalModulesLoaded && !dashboardState.globalTokensEnabled ? 'devices' : requestedPage;
+	const nextPage = requestedPage === 'tokens' && dashboardState.globalModulesStatus === 'disabled' ? 'devices' : requestedPage;
   dashboardState.activePage = nextPage;
   if(nextPage !== 'home') closeProfileModal();
   applyPageVisibility();
@@ -2711,7 +2732,21 @@ function setActivePage(page, options = {}){
 function renderTokensPage(){
   const content = byId('tokensContent');
   const status = byId('tokensStatus');
-  if(!content || !status || !dashboardState.globalTokensEnabled) return;
+  const moduleUnavailable = dashboardState.globalModulesStatus === 'unavailable';
+  if(!content || !status || (!dashboardState.globalTokensEnabled && !moduleUnavailable)) return;
+  if(moduleUnavailable){
+    status.textContent = '模块状态暂不可用';
+    status.dataset.status = 'unavailable';
+    content.innerHTML = `<div class="tokens-state-message" data-status="unavailable"><strong>无法确认 Tokens.ci 模块状态</strong><span>模块发现接口暂时不可用；这不代表模块已禁用。</span><span>恢复连接后可重试。为避免误报，不显示旧快照。</span></div>`;
+    return;
+  }
+  if(dashboardState.globalModulesError || dashboardState.globalTokensError){
+    const moduleError = dashboardState.globalModulesError === 'module_discovery_unavailable';
+    status.textContent = moduleError ? '模块状态暂不可用' : '缓存读取暂不可用';
+    status.dataset.status = 'unavailable';
+    content.innerHTML = `<div class="tokens-state-message" data-status="unavailable"><strong>${moduleError ? '无法确认 Tokens.ci 模块状态' : 'Tokens.ci 缓存暂不可用'}</strong><span>暂不显示旧快照；请稍后重试。</span></div>`;
+    return;
+  }
   const collectorStatus = dashboardState.globalTokensState?.collector?.status || (dashboardState.globalTokensError ? 'unavailable' : 'initial');
   status.textContent = tokensStatusText(dashboardState.globalTokensState);
   status.dataset.status = collectorStatus;
@@ -2954,14 +2989,18 @@ async function fetchStats(fetchImplementation = fetch){
   return response.json();
 }
 
-async function fetchGlobalTokens(fetchImplementation = fetch){
-  if(!dashboardState.globalTokensEnabled) return null;
+async function fetchGlobalTokens(fetchImplementation = fetch, expectedGeneration = dashboardState.globalModulesGeneration){
+  if(!dashboardState.globalTokensEnabled || dashboardState.globalModulesStatus === 'unavailable') return null;
   try{
     const response = await fetchImplementation(`/json/global/tokens.json?_=${Date.now()}`, {cache: 'no-store'});
     if(!response.ok) throw new Error('global tokens cache unavailable');
-    dashboardState.globalTokensState = await response.json();
+    const state = await response.json();
+    if(expectedGeneration !== dashboardState.globalModulesGeneration || !dashboardState.globalTokensEnabled) return null;
+    dashboardState.globalTokensState = state;
     dashboardState.globalTokensError = null;
   }catch(_error){
+    if(expectedGeneration !== dashboardState.globalModulesGeneration || !dashboardState.globalTokensEnabled) return null;
+    dashboardState.globalTokensState = null;
     dashboardState.globalTokensError = 'dashboard_read_failed';
   }
   if(dashboardState.activePage === 'tokens') renderTokensPage();
@@ -2972,19 +3011,37 @@ async function fetchGlobalTokens(fetchImplementation = fetch){
 }
 
 async function refreshGlobalModules(fetchImplementation = fetch){
+  const requestId = ++dashboardState.globalModulesRequestId;
+  const requestGeneration = ++dashboardState.globalModulesGeneration;
   try{
     const response = await fetchImplementation(`/json/global/modules.json?_=${Date.now()}`, {cache: 'no-store'});
     if(!response.ok) throw new Error('global module discovery unavailable');
     const documentValue = await response.json();
-    dashboardState.globalTokensEnabled = Array.isArray(documentValue?.modules) &&
-      documentValue.modules.some(module => module?.id === 'tokens');
+    if(!Array.isArray(documentValue?.modules)) throw new Error('invalid global module discovery response');
+    if(requestId !== dashboardState.globalModulesRequestId) return dashboardState.globalTokensEnabled;
+    dashboardState.globalModulesLoaded = true;
+    dashboardState.globalModulesStatus = 'available';
+    dashboardState.globalModulesError = null;
+    dashboardState.globalTokensEnabled = documentValue.modules.some(module => module?.id === 'tokens');
+    dashboardState.globalTokensState = null;
+    dashboardState.globalTokensError = null;
+    if(!dashboardState.globalTokensEnabled){
+      dashboardState.globalModulesStatus = 'disabled';
+      dashboardState.globalTokensState = null;
+      dashboardState.globalTokensError = null;
+      const summary = byId('globalTokensSummary');
+      if(summary) summary.innerHTML = '';
+    }
   }catch(_error){
-    dashboardState.globalTokensEnabled = false;
+    if(requestId !== dashboardState.globalModulesRequestId) return dashboardState.globalTokensEnabled;
+    dashboardState.globalModulesStatus = 'unavailable';
+    dashboardState.globalModulesError = 'module_discovery_unavailable';
+    dashboardState.globalTokensState = null;
+    dashboardState.globalTokensError = null;
   }
-  dashboardState.globalModulesLoaded = true;
   const tab = byId('tokensTab');
-  if(tab) tab.hidden = !dashboardState.globalTokensEnabled;
-  if(!dashboardState.globalTokensEnabled && dashboardState.activePage === 'tokens'){
+  if(tab) tab.hidden = !dashboardState.globalTokensEnabled && dashboardState.globalModulesStatus !== 'unavailable';
+  if(dashboardState.globalModulesStatus === 'disabled' && dashboardState.activePage === 'tokens'){
     dashboardState.activePage = 'devices';
     replaceDashboardHash();
   }
@@ -2995,7 +3052,24 @@ async function refreshGlobalModules(fetchImplementation = fetch){
       if(byId('pageState')) byId('pageState').hidden = true;
     }
     if(dashboardState.activePage === 'devices' && dashboardState.currentStats) renderGlobalOverview(selectableDevices(dashboardState.currentStats));
-    await fetchGlobalTokens(fetchImplementation);
+    if(dashboardState.globalModulesError){
+      if(dashboardState.activePage === 'tokens') renderTokensPage();
+      if(dashboardState.activePage === 'devices' && dashboardState.currentStats) renderGlobalOverview(selectableDevices(dashboardState.currentStats));
+    }else{
+      await fetchGlobalTokens(fetchImplementation, requestGeneration);
+    }
+  }else if(dashboardState.globalModulesStatus === 'disabled' && dashboardState.activePage === 'devices' && dashboardState.currentStats){
+    renderGlobalOverview(selectableDevices(dashboardState.currentStats));
+  }else if(dashboardState.globalModulesStatus === 'unavailable'){
+    if(dashboardState.activePage === 'tokens'){
+      if(byId('dashboard')) byId('dashboard').hidden = false;
+      if(byId('pageState')) byId('pageState').hidden = true;
+      renderGlobalOverview(selectableDevices(dashboardState.currentStats));
+      applyPageVisibility();
+      renderTokensPage();
+    }else if(dashboardState.activePage === 'devices' && dashboardState.currentStats){
+      renderGlobalOverview(selectableDevices(dashboardState.currentStats));
+    }
   }
   return dashboardState.globalTokensEnabled;
 }
@@ -3080,7 +3154,7 @@ function applySuccessfulDocument(documentValue){
 }
 
 function applyRefreshError(error){
-  if(dashboardState.activePage === 'tokens' && dashboardState.globalTokensEnabled){
+  if(dashboardState.activePage === 'tokens' && (dashboardState.globalTokensEnabled || dashboardState.globalModulesStatus === 'unavailable')){
     byId('dashboard').hidden = false;
     byId('deviceSelector').hidden = true;
     byId('pageState').hidden = true;

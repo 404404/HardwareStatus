@@ -178,15 +178,44 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
       - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0 (node24)
         with:
           node-version: "22"
           package-manager-cache: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
+        with:
+          python-version: "3.14.10"
+      - name: Install the pinned schema validation dependency for synthetic preview fixtures
+        run: python3 -m pip install --disable-pip-version-check --no-input "jsonschema==4.25.1"
       - run: find web -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+      - run: node --check scripts/browser_dashboard_qualification.mjs
       - run: node --test web/js/app.test.js
+      - name: Validate the isolated six-Physical/six-Virtual preview fixture
+        run: python3 -m unittest scripts.tests.test_preview_dashboard_fixtures -v
+      - name: Install pinned Playwright and Chromium for real browser layout tests
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.0
+          npx playwright install --with-deps chromium
+      - name: Generate synthetic-only preview bundle and run Chromium qualification
+        env:
+          PREVIEW_DASHBOARD_ROOT: ${{ runner.temp }}/hardwarestatus-dashboard-preview
+          PREVIEW_QA_ARTIFACT_DIR: ${{ runner.temp }}/hardwarestatus-dashboard-qa
+          PREVIEW_SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 scripts/preview_dashboard_fixtures.py --output-dir "$PREVIEW_DASHBOARD_ROOT" --revision "$PREVIEW_SOURCE_REVISION"
+          node scripts/browser_dashboard_qualification.mjs
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
+        if: always()
+        with:
+          name: hardwarestatus-3.2-dashboard-browser-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            ${{ runner.temp }}/hardwarestatus-dashboard-preview/
+            ${{ runner.temp }}/hardwarestatus-dashboard-qa/
+          if-no-files-found: error
+          retention-days: 14
       - run: python3 scripts/check_release_boundaries.py
 
   compose:
