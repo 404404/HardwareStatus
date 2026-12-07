@@ -60,6 +60,19 @@ class VirtualClientSchemaTests(unittest.TestCase):
             with self.subTest(example=path.name):
                 validator.validate(load_json(path))
 
+    def test_default_mixed_reporter_uses_token_over_server_verified_tls(self):
+        mixed = load_json(ROOT / "config/examples/client-virtual-mixed.example.json")
+        receiver = mixed["collectors"]["easytier"]["receiver"]
+        self.assertNotIn("client_ca_file", receiver)
+        compose = (ROOT / "deploy/compose/client-virtual.example.yml").read_text(encoding="utf-8")
+        self.assertIn("reporter-server.crt", compose)
+        self.assertIn("reporter-server.key", compose)
+        self.assertNotIn("reporter-client-ca.crt", compose)
+        reporter = load_json(ROOT / "config/examples/easytier-reporter.example.json")
+        self.assertTrue(reporter["receiver_url"].startswith("https://"))
+        self.assertIn("reporter_token_file", reporter)
+        self.assertIn("tls_ca_file", reporter)
+
     def test_virtual_stats_omit_execution_host_but_physical_stats_require_it(self):
         schema_path = ROOT / "schemas/stats-v2.schema.json"
         validator = validator_for(schema_path)

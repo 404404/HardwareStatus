@@ -2,8 +2,9 @@
 """One-shot EasyTier Reporter for Cron/systemd timer use.
 
 This tool only runs the fixed read-only EasyTier CLI projection and POSTs one
-module-scoped snapshot. It has no Device-v2 endpoint, Device token, SSH, or
-general command/config forwarding surface.
+module-scoped snapshot over verified HTTPS with a separate bearer token. It
+does not present a TLS client certificate and has no Device-v2 endpoint,
+Device token, SSH, or general command/config forwarding surface.
 """
 
 from __future__ import annotations

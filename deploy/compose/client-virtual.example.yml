@@ -27,7 +27,6 @@ services:
       - ./secrets/lucky-ca.crt:/run/secrets/lucky-ca.crt:ro
       - ./secrets/reporter-server.crt:/run/secrets/reporter-server.crt:ro
       - ./secrets/reporter-server.key:/run/secrets/reporter-server.key:ro
-      - ./secrets/reporter-client-ca.crt:/run/secrets/reporter-client-ca.crt:ro
       - ./state:/var/lib/hardwarestatus-client
     ports:
       # Host-side LAN/Overlay address; the container receiver itself binds

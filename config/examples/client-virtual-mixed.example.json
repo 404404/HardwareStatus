@@ -71,7 +71,6 @@
         "listen_port": 19443,
         "certificate_file": "/run/secrets/reporter-server.crt",
         "private_key_file": "/run/secrets/reporter-server.key",
-        "client_ca_file": "/run/secrets/reporter-client-ca.crt",
         "reporter_token": "SYNTHETIC_EASYTIER_REPORTER_TOKEN_NOT_A_CREDENTIAL",
         "state_file": "/var/lib/hardwarestatus-client/easytier-reporter.json",
         "stale_seconds": 180

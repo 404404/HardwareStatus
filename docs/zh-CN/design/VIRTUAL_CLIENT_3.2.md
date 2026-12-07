@@ -30,11 +30,11 @@ Virtual 使用独立的 `VirtualExtensionCollector`，不会实例化 `HostExten
 - `collection_context` 中每个模块恰好绑定 Registry 授权的目标和来源；Virtual 报文不得带 `device.hostname` 或 Physical 主机统计。
 - 实际零值仍是零；缺失/未观测字段保持缺失或 null，不以 Go 零值伪装为观测。Virtual Dashboard 不显示宿主机资源卡。
 
-Preview 中的信任材料必须分离：Server HTTPS CA、Device v2 token、UniFi API pin/SSH known_hosts/SSH 凭据、Lucky API CA/token、Reporter 服务端证书/私钥/可选客户端 CA、Reporter token 各自独立配置。UniFi SSH/API secret 由现有 loader 在容器私有 tmpfs 上以 0600 文件物化；Device token 和其他文件凭据使用各自只读挂载。仅使用 TLS 校验、UniFi TLS pin 和 SSH `known_hosts`；禁止 `verify_tls=false`、未知 Host Key 接受及跳过证书验证。所有示例凭据均为合成占位符。
+Preview 中的信任材料必须分离：Server HTTPS CA、Device v2 token、UniFi API pin/SSH known_hosts/SSH 凭据、Lucky API CA/token、Reporter 服务端证书/私钥及 Reporter token 各自独立配置。默认 Reporter 使用严格验证的单向 HTTPS 和独立 bearer token，不加载客户端证书。接收器的 `client_ca_file` 仅为支持客户端证书的其他 Reporter 实现保留 mTLS 可选模式；当前参考 Reporter 不支持客户端证书，因此默认配置不得启用该字段。UniFi SSH/API secret 由现有 loader 在容器私有 tmpfs 上以 0600 文件物化；Device token 和其他文件凭据使用各自只读挂载。仅使用 TLS 校验、UniFi TLS pin 和 SSH `known_hosts`；禁止 `verify_tls=false`、未知 Host Key 接受及跳过证书验证。所有示例凭据均为合成占位符。
 
 ## EasyTier Reporter（按需启用）
 
-EasyTier Reporter 是一条单模块、单向上报通道，不是 Device v2 Client，也没有 Device token、SSH、任意 CLI 参数或配置转发能力。Reporter 只调用固定路径的只读 EasyTier CLI 命令，目标 RPC 固定为 `127.0.0.1:15888`；每次报告有大小/结构/时间限制。接收器绑定站点 ID 与 source ID，校验独立 Reporter bearer secret、TLS、report UUID、时间顺序和重放；last-good 快照原子持久化，异常报告不能覆盖有效数据。GET/管理/配置操作不开放。
+EasyTier Reporter 是一条单模块、单向上报通道，不是 Device v2 Client，也没有 Device token、SSH、任意 CLI 参数或配置转发能力。参考 Reporter 仅支持严格校验服务端证书与主机名的 HTTPS，并使用独立 bearer token；它不会加载或发送客户端证书。接收器的 `client_ca_file` 可为其他明确支持客户端证书的 Reporter 实现启用可选 mTLS，但与当前参考 Reporter 不兼容，默认必须留空。Reporter 只调用固定路径的只读 EasyTier CLI 命令，目标 RPC 固定为 `127.0.0.1:15888`；每次报告有大小/结构/时间限制。接收器绑定站点 ID 与 source ID，校验独立 Reporter bearer secret、TLS、report UUID、时间顺序和重放；last-good 快照原子持久化，异常报告不能覆盖有效数据。GET/管理/配置操作不开放。
 
 Reporter 配置 Schema 与无凭据样例：[`schemas/easytier-reporter.schema.json`](../../../schemas/easytier-reporter.schema.json)、[`config/examples/easytier-reporter.example.json`](../../../config/examples/easytier-reporter.example.json)。运行时还验证 `stale_seconds >= interval_seconds`。Reporter 输出不包含 network secret、token、命令行、stderr 或原始配置。Reporter 与 Client 使用独立身份/secret；不得把生产 Device token 复用于 Reporter。
 
