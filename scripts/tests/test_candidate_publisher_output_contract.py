@@ -209,7 +209,14 @@ class CandidatePublisherOutputContractTests(unittest.TestCase):
         publish_text = "\n".join(step.get("run", "") for step in publish["steps"])
         validation_text = "\n".join(step.get("run", "") for step in workflow["jobs"]["published-image-validation"]["steps"])
         self.assertIn("--version 3.2", publish_text)
-        self.assertIn("VERSION=3.2", publish_text)
+        build_steps = [
+            step for step in publish["steps"]
+            if step.get("uses", "").startswith("docker/build-push-action@")
+        ]
+        self.assertEqual(len(build_steps), 2)
+        for step in build_steps:
+            self.assertIn("VERSION=3.2", step.get("with", {}).get("build-args", ""))
+            self.assertIn("org.opencontainers.image.version=3.2", step.get("with", {}).get("labels", ""))
         self.assertIn("--reference-mode registry-digest", validation_text)
         raw = PUBLISHER_3_2_PATH.read_text(encoding="utf-8")
         self.assertNotIn("refs/heads/3.2", raw)
