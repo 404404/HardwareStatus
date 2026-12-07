@@ -8,7 +8,7 @@ import (
 
 func lockTestOptions(root string) Options {
 	return Options{
-		StatsPath: filepath.Join(root, "stats", "stats.json"),
+		StatsPath:       filepath.Join(root, "stats", "stats.json"),
 		PersistencePath: filepath.Join(root, "state", "state-v2.json"),
 		TokensStatePath: filepath.Join(root, "tokens", "tokens-state-v1.json"),
 	}

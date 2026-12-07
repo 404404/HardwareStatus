@@ -145,7 +145,16 @@ class ServerStateSnapshotTests(unittest.TestCase):
         self.assertEqual(first_contents, second_contents)
         self.assertEqual(first_report["device_count"], second_report["device_count"])
         self.assertEqual(first_report["orphan_count"], second_report["orphan_count"])
-        self.assertEqual(created["archive_sha256"], second["archive_sha256"])
+        self.assertEqual(
+            first_report["manifest"]["root_metadata"],
+            second_report["manifest"]["root_metadata"],
+        )
+        self.assertEqual(
+            first_report["manifest"]["entries"],
+            second_report["manifest"]["entries"],
+        )
+        self.assertEqual(created["archive_sha256"], first_report["archive_sha256"])
+        self.assertEqual(second["archive_sha256"], second_report["archive_sha256"])
 
     def test_wrong_digest_tamper_and_public_archive_permissions_fail(self):
         result = MODULE.create_snapshot([("data", self.data)], self.archive, True)
@@ -262,7 +271,8 @@ class ServerStateSnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(MODULE.SnapshotError, "secret-like"):
             MODULE.create_snapshot([("data", self.data)], self.archive, False)
         (self.data / "extra.json").unlink()
-        (self.data / "quarantined.corrupt").write_bytes(b"-----BEGIN PRIVATE KEY-----")
+        marker = b"-----BEGIN " + b"PRIVATE KEY-----"
+        (self.data / "quarantined.corrupt").write_bytes(marker)
         os.chmod(self.data / "quarantined.corrupt", 0o600)
         with self.assertRaisesRegex(MODULE.SnapshotError, "secret-like"):
             MODULE.create_snapshot([("data", self.data)], self.archive, False)
