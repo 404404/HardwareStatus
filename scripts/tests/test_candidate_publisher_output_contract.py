@@ -18,6 +18,7 @@ parse_workflow = publish_state_tests.parse_workflow
 
 
 PUBLISHER_PATH = ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml"
+PUBLISHER_3_2_PATH = ROOT / ".github/workflows/publish-hardwarestatus-3.2-candidate.yml"
 CI_PATH = ROOT / ".github/workflows/ci.yml"
 SERVER_DIGEST = "sha256:" + "a" * 64
 CLIENT_DIGEST = "sha256:" + "b" * 64
@@ -62,7 +63,7 @@ def _needs(job):
     return set(needs or [])
 
 
-def assert_publisher_output_contract(workflow, root=ROOT):
+def assert_publisher_output_contract(workflow, root=ROOT, version="3.0"):
     jobs = workflow.get("jobs", {})
     if not set(EXPECTED_NEEDS).issubset(jobs):
         raise AssertionError("3.0 publisher is missing a required publication job")
@@ -176,7 +177,7 @@ def assert_publisher_output_contract(workflow, root=ROOT):
             uses = step.get("uses", "")
             if uses.startswith("actions/upload-artifact@") or uses.startswith("actions/download-artifact@"):
                 artifacts.append((job_id, uses.split("@", 1)[0], step.get("with", {}).get("name")))
-    expected_artifact = "hardwarestatus-3.0-catalog-${{ needs.source.outputs.source_sha }}"
+    expected_artifact = f"hardwarestatus-{version}-catalog-${{ needs.source.outputs.source_sha }}"
     if artifacts.count(("catalog", "actions/upload-artifact", expected_artifact)) != 1:
         raise AssertionError("Catalog artifact must be uploaded once with the trusted source SHA")
     for consumer in ("validate", "publish"):
@@ -189,6 +190,32 @@ def assert_publisher_output_contract(workflow, root=ROOT):
 class CandidatePublisherOutputContractTests(unittest.TestCase):
     def setUp(self):
         self.workflow = parse_workflow(PUBLISHER_PATH)
+
+    def test_3_2_publisher_is_manual_paired_digest_only_and_approval_gated(self):
+        workflow = parse_workflow(PUBLISHER_3_2_PATH)
+        assert_publisher_output_contract(workflow, version="3.2")
+        self.assertEqual(set(workflow["on"]), {"workflow_dispatch"})
+        source_sha = workflow["on"]["workflow_dispatch"]["inputs"]["source_sha"]
+        self.assertTrue(source_sha["required"])
+        self.assertEqual(source_sha["type"], "string")
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        self.assertEqual(workflow["jobs"]["source"]["if"], "${{ github.ref == 'refs/heads/3.0' }}")
+        publish = workflow["jobs"]["publish"]
+        self.assertEqual(publish["environment"]["name"], "hardwarestatus-3.0-candidate-publish")
+        self.assertEqual(publish["permissions"], {"contents": "read", "packages": "write"})
+        for job_id, job in workflow["jobs"].items():
+            if job_id != "publish":
+                self.assertNotIn("packages", job.get("permissions", {}))
+        publish_text = "\n".join(step.get("run", "") for step in publish["steps"])
+        validation_text = "\n".join(step.get("run", "") for step in workflow["jobs"]["published-image-validation"]["steps"])
+        self.assertIn("--version 3.2", publish_text)
+        self.assertIn("VERSION=3.2", publish_text)
+        self.assertIn("--reference-mode registry-digest", validation_text)
+        raw = PUBLISHER_3_2_PATH.read_text(encoding="utf-8")
+        self.assertNotIn("refs/heads/3.2", raw)
+        self.assertNotIn("pull_request:", raw)
+        self.assertNotIn("push:", raw)
+
 
     def test_all_five_jobs_have_consistent_steps_outputs_needs_and_artifacts(self):
         assert_publisher_output_contract(self.workflow)

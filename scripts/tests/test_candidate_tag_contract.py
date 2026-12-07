@@ -67,6 +67,28 @@ class CandidateTagContractTests(unittest.TestCase):
             PROVENANCE.validate_candidate_tag(CANDIDATE_TAG, "3.0", SAME_PREFIX_DIFFERENT_SHA)
 
 
+    def test_3_2_candidate_tag_is_full_sha_and_authorizes_a_paired_release(self):
+        tag = STATE.candidate_tag(REVISION, "3.2")
+        self.assertEqual(tag, "3.2-" + REVISION)
+        PROVENANCE.validate_candidate_tag(tag, "3.2", REVISION)
+        self.assertEqual(
+            subprocess.check_output(
+                [sys.executable, str(ROOT / "scripts/candidate_tag_contract.py"),
+                 "--version", "3.2", "--revision", REVISION],
+                text=True,
+            ).strip(),
+            tag,
+        )
+
+
+class CandidateReleaseComponentContractTests(unittest.TestCase):
+    def test_3_2_requires_server_and_client_and_keeps_the_security_floor(self):
+        self.assertEqual(IMAGES.validate_component_scope("3.2", "server-client"), ("server", "client"))
+        with self.assertRaises(IMAGES.QualificationError):
+            IMAGES.validate_component_scope("3.2", "server")
+        self.assertIn("3.2", IMAGES.BUSYBOX_GATED_RELEASES)
+
+
 class CandidateImageReferenceContractTests(unittest.TestCase):
     def test_ci_requires_local_images_with_exact_candidate_tag(self):
         IMAGES.validate_image_reference(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the shared 3.0 image qualification against local or published images."""
+"""Run shared HardwareStatus candidate image qualification."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ LOCAL_REPOSITORIES = {"server": "hardwarestatus-server", "client": "hardwarestat
 
 OPENSSL_APK_MIN_VERSION = "3.5.9-r2"
 BUSYBOX_APK_MIN_VERSION = "1.37.0-r32"
-BUSYBOX_GATED_RELEASES = frozenset({"3.0.1", "3.1"})
+BUSYBOX_GATED_RELEASES = frozenset({"3.0.1", "3.1", "3.2"})
 TRIVY_VERSION = "0.76.2"
 OPENSSL_APK_PROBE = r"""set -eu
 alpine_release="$(cat /etc/alpine-release)"

@@ -50,6 +50,16 @@ token/配置 mount。旧/新 Client 绝不能同时使用同一个 Device v2 tok
 
 `deploy/compose/` 模板是经过审核的起点，不能作为扩大 mount 或权限的理由。
 
+## HardwareStatus 3.2 Physical 生产升级资格
+
+现有 Physical Server/Client 升级单独作为一条发布资格轨道。Virtual Client 真实目标现场验收有独立状态，不是本次 Physical 上线的前置条件。不得以自动化测试或 Physical 部署结果将 Virtual 现场资格标为 PASS。
+
+3.2 生产候选上线前，以下项目必须全部通过：精确审查的 PR 源码通过全部必需 CI；候选发布受保护环境的审批已完成；不可变 Server/Client 镜像 digest 通过来源、兼容性、运行时、SBOM 及 HIGH/CRITICAL 安全门禁；数据库迁移、恢复、重启持久化、API/UI/Tokens 及现有 Physical Collector 回归检查通过；并且操作员持有一致性升级前备份和可执行回滚集合。单独升级 Server 前，先确认 3.1 Server 能正常接受当前 3.0.1 Physical Client 上报。按单 Writer 顺序升级，保留每台设备的 Device ID、Token、配置、信任材料和数据目录；每次 Client 升级后至少确认五条不同采集时间的自然报告。
+
+本次升级期间保持生产 Virtual 身份及 Virtual Collector 禁用。UDM UniFi Pull、Lucky Remote API、EasyTier Reporter Push 和 Virtual 混合采集仍单独标记为 NOT_TESTED，直到其独立现场资格完成。候选镜像可以包含 Virtual Client 设计，但不得因此在现有 Physical 设备上启用这些采集器。
+
+数据库回滚必须保留一致的升级前快照及旧版不可变镜像/配置。仅凭 schema 版本号不能保证可降级；未针对精确版本验证时，不得假定旧 Server 能读取新 Server 写入的数据。若无法降级验证，应停止 Writer，并与旧 Server/Client 组合一起恢复升级前快照。
+
 ## 回滚
 
 回滚是一套有版本关联的材料，不只是停止新 Client：
