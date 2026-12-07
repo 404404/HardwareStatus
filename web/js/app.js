@@ -306,6 +306,7 @@ function tokensGlobalMarkup(state, selectedDays = 7, error = null){
   const safeError = String(collector.last_error?.code || (error ? 'dashboard_read_failed' : ''));
   const status = String(collector.status || 'initial');
   const lastSuccessAt = collector.last_success_at ? formatDateTime(collector.last_success_at) : '';
+  const stale = (collector.status === 'stale' || snapshot.upstream_is_stale === true) && collector.status !== 'stale';
   if(!hasSnapshot){
     const timestamp = value => typeof value === 'string' ? formatDateTime(value) : '未观测';
     return `<div class="tokens-state-message" data-status="${escapeHtml(status)}"><strong>${escapeHtml(statusText)}</strong>${safeError ? `<span>原因代码：${escapeHtml(safeError)}</span>` : ''}<span>最近尝试：${escapeHtml(timestamp(collector.last_attempt_at))} · 最近成功：${escapeHtml(timestamp(collector.last_success_at))}</span><span>上游更新时间：${escapeHtml(timestamp(collector.upstream_updated_at))} · 最近提交：${escapeHtml(timestamp(collector.upstream_last_submission_at))}</span>${collector.retry_not_before_at ? `<span>不早于此时间重试：${escapeHtml(timestamp(collector.retry_not_before_at))}</span>` : ''}</div>`;
