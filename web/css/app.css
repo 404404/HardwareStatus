@@ -104,7 +104,7 @@ a:hover{color:var(--accent-glow)}
 .wrapper{width:100%;max-width:none;padding:1rem 1.25rem}
 .dashboard-layout{display:grid;grid-template-columns:var(--device-sidebar-width,250px) minmax(0,1fr);align-items:start;gap:1rem;min-width:0}
 .dashboard-layout.sidebar-collapsed{grid-template-columns:58px minmax(0,1fr)}
-.dashboard-main{display:flex;flex-direction:column;gap:1rem;width:100%;max-width:var(--dashboard-content-max);min-width:0;justify-self:center}
+.dashboard-main{display:flex;flex-direction:column;gap:1rem;width:100%;max-width:var(--dashboard-content-max);min-width:0;justify-self:center}#deviceSelector[hidden] + .dashboard-main{grid-column:1 / -1}
 .device-selector{display:flex;flex-direction:column;gap:.7rem;min-width:0;padding:.8rem 1rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg-alt);box-shadow:var(--shadow)}
 .device-selector{position:sticky;top:76px;min-height:calc(100vh - 100px);padding:.7rem .6rem;gap:.65rem}
 .device-selector-heading{align-items:center}
