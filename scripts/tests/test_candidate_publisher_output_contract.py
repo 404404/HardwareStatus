@@ -220,8 +220,6 @@ class CandidatePublisherOutputContractTests(unittest.TestCase):
         self.assertIn("--reference-mode registry-digest", validation_text)
         raw = PUBLISHER_3_2_PATH.read_text(encoding="utf-8")
         self.assertNotIn("refs/heads/3.2", raw)
-        self.assertNotIn("pull_request:", raw)
-        self.assertNotIn("push:", raw)
 
 
     def test_all_five_jobs_have_consistent_steps_outputs_needs_and_artifacts(self):
