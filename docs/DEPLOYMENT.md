@@ -150,13 +150,27 @@ an automated PASS.
 
 ## State snapshot and qualification preflight
 
-The Server holds an exclusive `.hardwarestatus-server-writer.lock` in each
-configured persistence directory for its process lifetime. Older Servers are
-also checked by process identity and open file descriptors. If process-table
-visibility is insufficient to rule out a writer, the tool fails closed; run it
-with an appropriately authorized account rather than weakening that check.
-The snapshot tool is explicit-path only and defaults to a read-only inventory
-or dry-run:
+The tool scopes Server detection to the requested state roots. It resolves
+Server persistence paths from command-line flags/environment aliases, then
+checks the process root, mount namespace metadata, device/inode ancestry and
+file identities. Thus a live Production Server with a demonstrably separate
+state tree does not block an isolated Preview operation. Shared, overlapping,
+unresolvable, or unreadable paths fail closed. Docker bind mounts are evaluated
+through the running process's effective mount namespace; open file descriptors
+are supplementary only and are not treated as proof that no writer exists.
+
+The tool cannot disable a service-manager restart policy, serialize a Container
+Manager deployment, or fence arbitrary legacy writers. Before any consistent
+inventory, snapshot, or restore, the operator must stop the target Server,
+disable its automatic restart, suspend scheduled/redeploy operations, and keep
+that lifecycle freeze in force until the command completes. `--lifecycle-frozen`
+is an explicit operator attestation, not a substitute for those controls. If
+that boundary cannot be maintained, do not perform an apply operation. A
+single process scan does not eliminate TOCTOU risk.
+
+The default inventory and create dry-run are metadata-only and explicitly
+non-consistent; they do not validate state JSON or establish a recoverable
+backup. For example:
 
 ```sh
 python3 scripts/server_state_snapshot.py inventory \
@@ -166,11 +180,38 @@ python3 scripts/server_state_snapshot.py create \
   --output /absolute/path/inside-a-0700-directory/server-state.tar.gz
 ```
 
-After all Server writers have been stopped, inspect the dry-run counts and then
-add `--apply`. The tool refuses an active Server/lock, symlinks, special or
-world-writable state files, malformed JSON state, an unsafe destination, and
-any overwrite. The archive is owner-only and contains a manifest with SHA-256,
-size, mode, UID/GID for every entry. Verify it before transfer or restore:
+Metadata inventory reports path, type, size, mode, numeric owner and visible
+xattr names only; it may observe a changing tree and is not a snapshot. A full
+read-only check requires the same lifecycle freeze and two matching scans:
+
+```sh
+python3 scripts/server_state_snapshot.py inventory \
+  --data-dir data=/absolute/path/to/server-data \
+  --consistent --lifecycle-frozen
+```
+
+After the target lifecycle freeze is established, make an actual archive with
+both explicit gates:
+
+```sh
+python3 scripts/server_state_snapshot.py create \
+  --data-dir data=/absolute/path/to/server-data \
+  --output /absolute/path/inside-a-0700-directory/server-state.tar.gz \
+  --apply --lifecycle-frozen
+```
+
+The tool rejects an active writer lock, a Server whose effective state path
+shares/overlaps the target, unknown Server paths, incomplete `/proc` visibility,
+symlinks, special or unsafe files, malformed state JSON, and overwrites. The
+schema-v2 archive is owner-only and records content SHA-256, size, mode, UID/GID,
+and all readable xattrs for every entry/root. Unsupported or incomplete xattr
+inspection/restoration fails closed. Restore verifies exact ownership, modes,
+and xattr values; this is not yet proof that DSM ACL semantics round-trip on the
+target DSM release. **Actual DSM ACL inheritance/permission restoration must be
+tested on an isolated DSM directory before any production restore is qualified.**
+Until that field test passes, DSM ACL restoration qualification is pending.
+Schema-v1 archives are not accepted by the schema-v2 verifier; regenerate them
+under the new lifecycle gates. Verify any archive before transfer or restore:
 
 ```sh
 python3 scripts/server_state_snapshot.py verify \
@@ -179,17 +220,21 @@ python3 scripts/server_state_snapshot.py restore \
   --archive /absolute/path/server-state.tar.gz \
   --expected-sha256 <64-lowercase-hex> \
   --target-dir data=/absolute/path/to/an-empty-target
+# Only after reviewing the dry-run, keep the same lifecycle freeze and add:
+python3 scripts/server_state_snapshot.py restore \
+  --archive /absolute/path/server-state.tar.gz \
+  --expected-sha256 <64-lowercase-hex> \
+  --target-dir data=/absolute/path/to/an-empty-target \
+  --apply --lifecycle-frozen
 ```
 
-Restore is a dry-run until `--apply`; it never overwrites a non-empty target.
-Each destination must be distinct and non-overlapping, with an existing parent
-that is not group/world writable. Keep every Server writer stopped throughout
-the restore window and until ownership/configuration checks are complete.
-The tool records source ownership but intentionally does not restore arbitrary
-UID/GID. Apply the reviewed Server service ownership explicitly, then verify it
-before starting the matching image. Configuration, Device Registry,
-credentials, and legacy mappings are not copied by this data-only archive and
-must be versioned/backed up separately. A snapshot cannot preserve reports
+Restore remains a dry-run unless `--apply` is set; apply also requires the
+operator lifecycle attestation. It never overwrites a non-empty target. Each
+destination must be distinct and non-overlapping, with an existing parent that
+is not group/world writable. Keep the target stopped and restart/deploy controls
+frozen through restore and ownership/ACL checks. Configuration, Device
+Registry, credentials, and legacy mappings are not copied by this data-only
+archive and must be handled separately. A snapshot cannot preserve reports
 accepted after its freeze point; restoring it may lose those later writes.
 
 For a 3.2 production candidate, source trust is stricter than Preview trust:

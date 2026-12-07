@@ -5,6 +5,7 @@ import io
 import json
 import os
 import pathlib
+import stat
 import tempfile
 import tarfile
 import unittest
@@ -73,28 +74,336 @@ class ServerStateSnapshotTests(unittest.TestCase):
         self.archive = self.output_dir / "server-state.tar.gz"
 
     def create_snapshot(self, data_dirs, output, apply):
-        return MODULE.create_snapshot(data_dirs, output, apply, proc_root=self.proc_root)
+        return MODULE.create_snapshot(
+            data_dirs, output, apply, proc_root=self.proc_root, lifecycle_frozen=apply
+        )
+
+    def restore_snapshot(self, archive, targets, digest, apply):
+        return MODULE.restore_snapshot(
+            archive, targets, digest, apply, proc_root=self.proc_root, lifecycle_frozen=apply
+        )
+
+    def add_server_process(
+        self, proc_root, state_root, *, pid=424242, container_path="/app/data",
+        host_root=False, unknown_state_path=False, file_mount_alias=False,
+    ):
+        process = proc_root / str(pid)
+        rootfs = self.root / f"rootfs-{pid}"
+        process.mkdir(parents=True)
+        (process / "fd").mkdir()
+        (process / "ns").mkdir()
+        stat_fields = [b"S"] + [b"0"] * 18 + [str(pid).encode()]
+        (process / "stat").write_bytes(str(pid).encode() + b" (hardwarestatus-server) " + b" ".join(stat_fields))
+        (process / "comm").write_text("hardwarestatus-server", encoding="utf-8")
+        (process / "exe").symlink_to("/usr/local/bin/hardwarestatus-server")
+        (process / "ns/mnt").symlink_to("mnt:[4242]")
+        if host_root:
+            (process / "root").symlink_to("/", target_is_directory=True)
+            state_dir = state_root
+            files = [state_dir / "stats.json", state_dir / "state-v2.json", state_dir / "tokens-state-v1.json"]
+            mountpoint = state_dir
+            root_device = os.stat(state_dir).st_dev
+            device_text = f"{os.major(root_device)}:{os.minor(root_device)}"
+            mountinfo = (
+                f"1 0 {device_text} / / rw - ext4 /dev/test rw\n"
+                f"2 1 {device_text} / {mountpoint} rw - ext4 /dev/test rw\n"
+            )
+            paths = [str(path) for path in files]
+        else:
+            (process / "root").symlink_to(rootfs, target_is_directory=True)
+            rootfs.mkdir()
+            if not unknown_state_path:
+                alias = rootfs / container_path.lstrip("/")
+                if file_mount_alias:
+                    alias.mkdir(parents=True)
+                    state_paths = [
+                        ("stats.json", "stats"),
+                        ("state-v2.json", "state"),
+                        ("tokens-state-v1.json", "tokens"),
+                    ]
+                    for filename, _ in state_paths:
+                        os.link(state_root / filename, alias / filename)
+                    device_path = alias
+                else:
+                    alias.parent.mkdir(parents=True, exist_ok=True)
+                    alias.symlink_to(state_root, target_is_directory=True)
+                    device_path = state_root
+                device = os.stat(device_path).st_dev
+                device_text = f"{os.major(device)}:{os.minor(device)}"
+                mountinfo = (
+                    f"1 0 {device_text} / / rw - ext4 /dev/root rw\n"
+                    f"2 1 {device_text} / {container_path} rw - ext4 /dev/state rw\n"
+                )
+            else:
+                mountinfo = "1 0 0:1 / / rw - overlay overlay rw\n"
+            paths = [
+                f"{container_path}/stats.json",
+                f"{container_path}/state-v2.json",
+                f"{container_path}/tokens-state-v1.json",
+            ]
+        argv = [
+            "hardwarestatus-server",
+            f"--stats={paths[0]}",
+            f"--state={paths[1]}",
+            f"--tokens-state={paths[2]}",
+        ]
+        (process / "cmdline").write_bytes(b"\0".join(os.fsencode(value) for value in argv) + b"\0")
+        (process / "environ").write_bytes(b"")
+        (process / "mountinfo").write_text(mountinfo, encoding="utf-8")
+        return process
 
     def tearDown(self):
         self.temp.cleanup()
 
     def test_dry_run_inventories_complete_state_without_writing_archive(self):
         result = self.create_snapshot([("data", self.data)], self.archive, False)
-        self.assertEqual(result["device_count"], 2)
-        self.assertEqual(result["orphan_count"], 1)
+        self.assertEqual(result["consistency"], "non_consistent_metadata_only")
+        self.assertFalse(result["data_consistent"])
+        self.assertNotIn("device_count", result)
+        self.assertNotIn("orphan_count", result)
         self.assertFalse(self.archive.exists())
-        self.assertIn("state-v2.json~", [pathlib.PurePosixPath(item["path"]).name for item in MODULE.scan_roots([("data", self.data)])[0]])
+        self.assertIn("state-v2.json~", [pathlib.PurePosixPath(item["path"]).name for item in result["entries"]])
 
-    def test_active_writer_lock_refuses_inventory_and_create(self):
+    def test_active_writer_lock_allows_metadata_inventory_but_blocks_consistent_operations(self):
         lock_path = self.data / MODULE.LOCK_NAME
         fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            metadata = self.create_snapshot([("data", self.data)], self.archive, False)
+            self.assertFalse(metadata["data_consistent"])
             with self.assertRaisesRegex(MODULE.SnapshotError, "active Server"):
-                self.create_snapshot([("data", self.data)], self.archive, False)
+                MODULE.consistent_inventory(
+                    [("data", self.data)], proc_root=self.proc_root, lifecycle_frozen=True
+                )
+            with self.assertRaisesRegex(MODULE.SnapshotError, "active Server"):
+                self.create_snapshot([("data", self.data)], self.archive, True)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
+
+    def test_production_server_does_not_block_isolated_preview_snapshot_or_restore(self):
+        production = self.root / "production-data"
+        make_root(production)
+        proc_root = self.root / "proc-production"
+        proc_root.mkdir()
+        self.add_server_process(proc_root, production)
+        self.assertEqual(MODULE.active_server_processes([self.data], proc_root), [])
+        inventory = MODULE.consistent_inventory(
+            [("data", self.data)], proc_root=proc_root, lifecycle_frozen=True
+        )
+        self.assertTrue(inventory["data_consistent"])
+        created = MODULE.create_snapshot(
+            [("data", self.data)], self.archive, True, proc_root=proc_root, lifecycle_frozen=True
+        )
+        restore_parent = self.root / "isolated-restore"
+        restore_parent.mkdir(mode=0o700)
+        target = restore_parent / "preview-state"
+        restored = MODULE.restore_snapshot(
+            self.archive, [("data", target)], created["archive_sha256"], True,
+            proc_root=proc_root, lifecycle_frozen=True,
+        )
+        self.assertEqual(restored["device_count"], 2)
+        self.assertTrue((target / "state-v2.json").is_file())
+
+    def test_target_server_and_shared_parent_are_rejected(self):
+        proc_root = self.root / "proc-target"
+        proc_root.mkdir()
+        self.add_server_process(proc_root, self.data)
+        self.assertTrue(MODULE.active_server_processes([self.data], proc_root))
+        with self.assertRaisesRegex(MODULE.SnapshotError, "active HardwareStatus Server"):
+            MODULE.create_snapshot(
+                [("data", self.data)], self.archive, True, proc_root=proc_root, lifecycle_frozen=True
+            )
+
+        parent_state = self.root / "shared-parent-state"
+        make_root(parent_state)
+        nested_preview = parent_state / "preview"
+        make_root(nested_preview)
+        parent_proc = self.root / "proc-parent"
+        parent_proc.mkdir()
+        self.add_server_process(parent_proc, parent_state, pid=424243)
+        self.assertTrue(MODULE.active_server_processes([nested_preview], parent_proc))
+
+        target_parent = self.root / "target-parent"
+        make_root(target_parent)
+        nested_server_state = target_parent / "nested-server-state"
+        make_root(nested_server_state)
+        nested_proc = self.root / "proc-nested"
+        nested_proc.mkdir()
+        self.add_server_process(nested_proc, nested_server_state, pid=424244)
+        self.assertTrue(MODULE.active_server_processes([target_parent], nested_proc))
+
+    def test_container_path_alias_and_file_bind_alias_are_detected(self):
+        for index, file_alias in enumerate((False, True)):
+            with self.subTest(file_alias=file_alias):
+                proc_root = self.root / f"proc-alias-{index}"
+                proc_root.mkdir()
+                self.add_server_process(
+                    proc_root, self.data, pid=424250 + index,
+                    container_path="/srv/mount/state", file_mount_alias=file_alias,
+                )
+                self.assertTrue(MODULE.active_server_processes([self.data], proc_root))
+
+    def test_server_tree_scan_detects_hidden_mount_alias_and_fails_closed_on_walk_error(self):
+        server_root = self.root / "server-data-tree"
+        server_root.mkdir()
+        mounted_target = server_root / "mounted-preview"
+        make_root(mounted_target)
+        target_objects = MODULE._collect_target_objects([mounted_target])
+        self.assertTrue(MODULE._directory_tree_intersects(server_root, target_objects))
+
+        def denied_walk(root, *, topdown, onerror, followlinks):
+            onerror(PermissionError("synthetic inaccessible subtree"))
+            return iter(())
+
+        with patch.object(MODULE.os, "walk", side_effect=denied_walk):
+            with self.assertRaisesRegex(MODULE.SnapshotError, "could not be completely inventoried"):
+                MODULE._directory_tree_intersects(server_root, target_objects)
+
+    def test_non_containerized_server_target_path_is_detected(self):
+        proc_root = self.root / "proc-host-server"
+        proc_root.mkdir()
+        self.add_server_process(proc_root, self.data, host_root=True)
+        self.assertTrue(MODULE.active_server_processes([self.data], proc_root))
+
+    def test_unresolvable_server_path_fails_closed(self):
+        proc_root = self.root / "proc-unknown"
+        proc_root.mkdir()
+        self.add_server_process(proc_root, self.data, unknown_state_path=True)
+        with self.assertRaisesRegex(MODULE.SnapshotError, "cannot determine whether a Server uses"):
+            MODULE.active_server_processes([self.data], proc_root)
+
+    def test_lifecycle_freeze_is_required_for_consistent_read_write_operations(self):
+        with self.assertRaisesRegex(MODULE.SnapshotError, "lifecycle freeze"):
+            MODULE.create_snapshot([("data", self.data)], self.archive, True, proc_root=self.proc_root)
+        self.assertFalse(self.archive.exists())
+        with self.assertRaisesRegex(MODULE.SnapshotError, "lifecycle freeze"):
+            MODULE.consistent_inventory([("data", self.data)], proc_root=self.proc_root)
+        created = self.create_snapshot([("data", self.data)], self.archive, True)
+        target_parent = self.root / "restore-without-freeze"
+        target_parent.mkdir(mode=0o700)
+        target = target_parent / "state"
+        with self.assertRaisesRegex(MODULE.SnapshotError, "lifecycle freeze"):
+            MODULE.restore_snapshot(
+                self.archive, [("data", target)], created["archive_sha256"], True,
+                proc_root=self.proc_root,
+            )
+        self.assertFalse(target.exists())
+
+    def test_restore_refuses_writer_of_empty_target(self):
+        created = self.create_snapshot([("data", self.data)], self.archive, True)
+        target_parent = self.root / "restore-writer-parent"
+        target_parent.mkdir(mode=0o700)
+        target = target_parent / "state"
+        target.mkdir(mode=0o700)
+        proc_root = self.root / "proc-restore-writer"
+        proc_root.mkdir()
+        self.add_server_process(proc_root, target, pid=424260)
+        with self.assertRaisesRegex(MODULE.SnapshotError, "active HardwareStatus Server"):
+            MODULE.restore_snapshot(
+                self.archive, [("data", target)], created["archive_sha256"], True,
+                proc_root=proc_root, lifecycle_frozen=True,
+            )
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_process_identity_change_during_scan_fails_closed(self):
+        production = self.root / "production-data-identity-race"
+        make_root(production)
+        proc_root = self.root / "proc-identity-race"
+        proc_root.mkdir()
+        self.add_server_process(proc_root, production, pid=424261)
+        with patch.object(MODULE, "_proc_start_time", side_effect=[b"11", b"12"]):
+            with self.assertRaisesRegex(MODULE.SnapshotError, "identity changed"):
+                MODULE.active_server_processes([self.data], proc_root)
+
+    def test_server_persistence_path_resolution_matches_defaults_and_overrides(self):
+        defaults = MODULE._server_state_paths([], {})
+        self.assertEqual([str(path) for path in defaults], [
+            "/app/data/stats.json", "/app/data/state-v2.json", "/app/data/tokens-state-v1.json"
+        ])
+        custom_stats = MODULE._server_state_paths(["server", "--stats=/srv/state/stats.json"], {})
+        self.assertEqual(str(custom_stats[1]), "/srv/state/stats.json.state-v2")
+        after_terminator = MODULE._server_state_paths(
+            ["server", "--", "--stats=/ignored/stats.json"], {}
+        )
+        self.assertEqual(str(after_terminator[0]), "/app/data/stats.json")
+        env_paths = MODULE._server_state_paths([], {
+            "HARDWARESTATUS_STATS_PATH": "/data/stats.json",
+            "HARDWARESTATUS_PERSISTENCE_PATH": "/data/device.json",
+            "HARDWARESTATUS_TOKENS_STATE_PATH": "/data/tokens.json",
+        })
+        self.assertEqual([str(path) for path in env_paths], [
+            "/data/stats.json", "/data/device.json", "/data/tokens.json"
+        ])
+        with self.assertRaisesRegex(MODULE.SnapshotError, "aliases conflict"):
+            MODULE._server_state_paths([], {
+                "HARDWARESTATUS_STATS_PATH": "/data/a.json", "STATS_PATH": "/data/b.json"
+            })
+
+    def test_writer_appearing_during_snapshot_window_aborts_publication(self):
+        with patch.object(MODULE, "active_server_processes", side_effect=[[], [4242]]):
+            with self.assertRaisesRegex(MODULE.SnapshotError, "active HardwareStatus Server"):
+                MODULE.create_snapshot(
+                    [("data", self.data)], self.archive, True,
+                    proc_root=self.proc_root, lifecycle_frozen=True,
+                )
+        self.assertFalse(self.archive.exists())
+
+    def test_metadata_inventory_is_not_a_consistent_snapshot(self):
+        result = MODULE.metadata_inventory([("data", self.data)])
+        self.assertEqual(result["consistency"], "non_consistent_metadata_only")
+        self.assertFalse(result["data_consistent"])
+        self.assertIn("not a snapshot", result["warning"])
+        with self.assertRaisesRegex(MODULE.SnapshotError, "lifecycle freeze"):
+            MODULE.consistent_inventory([("data", self.data)], proc_root=self.proc_root)
+        consistent = MODULE.consistent_inventory(
+            [("data", self.data)], proc_root=self.proc_root, lifecycle_frozen=True
+        )
+        self.assertTrue(consistent["data_consistent"])
+
+    def test_metadata_inventory_never_validates_or_reads_state_payloads(self):
+        (self.data / "stats.json").write_text("not valid JSON", encoding="utf-8")
+        with patch.object(MODULE, "_validate_json_file", side_effect=AssertionError("payload read")) as validate:
+            result = MODULE.metadata_inventory([("data", self.data)])
+        validate.assert_not_called()
+        self.assertFalse(result["data_consistent"])
+
+    def test_consistent_inventory_cli_accepts_lifecycle_attestation(self):
+        with patch("sys.argv", [
+            "server_state_snapshot.py", "inventory", "--data-dir", f"data={self.data}",
+            "--consistent", "--lifecycle-frozen",
+        ]):
+            args = MODULE.parse_args()
+        self.assertTrue(args.consistent)
+        self.assertTrue(args.lifecycle_frozen)
+
+    @unittest.skipUnless(hasattr(os, "setxattr") and hasattr(os, "getxattr"), "xattrs unavailable")
+    def test_snapshot_restore_preserves_ownership_modes_and_extended_attributes(self):
+        source_file = self.data / "stats.json"
+        try:
+            os.setxattr(source_file, "user.hardwarestatus_test", b"synthetic-acl-adjacent")
+            os.setxattr(self.data, "user.hardwarestatus_root_test", b"synthetic-root")
+        except OSError as exc:
+            self.skipTest(f"xattr support unavailable: {exc}")
+        source_stat = source_file.stat()
+        source_root_stat = self.data.stat()
+        created = self.create_snapshot([("data", self.data)], self.archive, True)
+        destination_parent = self.root / "xattr-restore"
+        destination_parent.mkdir(mode=0o700)
+        destination = destination_parent / "state"
+        self.restore_snapshot(self.archive, [("data", destination)], created["archive_sha256"], True)
+        restored_stat = (destination / "stats.json").stat()
+        restored_root_stat = destination.stat()
+        self.assertEqual((restored_stat.st_uid, restored_stat.st_gid), (source_stat.st_uid, source_stat.st_gid))
+        self.assertEqual(stat.S_IMODE(restored_stat.st_mode), stat.S_IMODE(source_stat.st_mode))
+        self.assertEqual((restored_root_stat.st_uid, restored_root_stat.st_gid), (source_root_stat.st_uid, source_root_stat.st_gid))
+        self.assertEqual(os.getxattr(destination / "stats.json", "user.hardwarestatus_test"), b"synthetic-acl-adjacent")
+        self.assertEqual(os.getxattr(destination, "user.hardwarestatus_root_test"), b"synthetic-root")
+
+    def test_xattr_read_failure_fails_closed(self):
+        with patch.object(MODULE.os, "listxattr", side_effect=PermissionError("denied")):
+            with self.assertRaisesRegex(MODULE.SnapshotError, "ACL could not be completely read"):
+                self.create_snapshot([("data", self.data)], self.archive, True)
 
     def test_create_verify_and_restore_preserve_data_identity(self):
         created = self.create_snapshot([("data", self.data)], self.archive, True)
@@ -110,11 +419,13 @@ class ServerStateSnapshotTests(unittest.TestCase):
         target_parent = self.root / "restore-parent"
         target_parent.mkdir(mode=0o700)
         target = target_parent / "restored"
-        dry = MODULE.restore_snapshot(self.archive, [("data", target)], created["archive_sha256"], False)
+        dry = self.restore_snapshot(self.archive, [("data", target)], created["archive_sha256"], False)
         self.assertEqual(dry["mode"], "dry-run")
         self.assertFalse(target.exists())
-        restored = MODULE.restore_snapshot(self.archive, [("data", target)], created["archive_sha256"], True)
-        self.assertEqual(restored["owner_restored"], False)
+        restored = self.restore_snapshot(self.archive, [("data", target)], created["archive_sha256"], True)
+        self.assertEqual(restored["owner_restored"], True)
+        self.assertTrue(restored["extended_attributes_verified"])
+        self.assertEqual(restored["dsm_acl_field_qualification"], "not_performed")
         self.assertEqual(json.loads((target / "state-v2.json").read_text())["orphaned_devices"], state_fixture()["orphaned_devices"])
         self.assertEqual(
             (target / "tokens-state-v1.json").read_bytes(),
@@ -141,7 +452,7 @@ class ServerStateSnapshotTests(unittest.TestCase):
         parent = self.root / "round-trip"
         parent.mkdir(mode=0o700)
         restored = parent / "state"
-        MODULE.restore_snapshot(self.archive, [("data", restored)], created["archive_sha256"], True)
+        self.restore_snapshot(self.archive, [("data", restored)], created["archive_sha256"], True)
         second_archive = self.output_dir / "server-state-roundtrip.tar.gz"
         second = self.create_snapshot([("data", restored)], second_archive, True)
         first_report, first_contents = MODULE.verify_snapshot(self.archive)
@@ -189,25 +500,25 @@ class ServerStateSnapshotTests(unittest.TestCase):
     def test_corrupt_live_state_incomplete_and_secret_material_fail_closed(self):
         (self.data / "state-v2.json").write_text("{}", encoding="utf-8")
         with self.assertRaisesRegex(MODULE.SnapshotError, "persistence envelope"):
-            self.create_snapshot([("data", self.data)], self.archive, False)
+            self.create_snapshot([("data", self.data)], self.archive, True)
         make_root(self.root / "other")
         (self.root / "other" / "stats.json").write_text(json.dumps({"servers": [], "admin_token": "synthetic"}), encoding="utf-8")
         with self.assertRaisesRegex(MODULE.SnapshotError, "secret-like"):
-            self.create_snapshot([("data", self.root / "other")], self.archive, False)
+            self.create_snapshot([("data", self.root / "other")], self.archive, True)
 
     def test_symlink_special_files_and_nonempty_restore_targets_are_rejected(self):
         target = self.root / "outside"
         target.write_text("keep", encoding="utf-8")
         (self.data / "linked.json").symlink_to(target)
-        with self.assertRaisesRegex(MODULE.SnapshotError, "symlink"):
-            self.create_snapshot([("data", self.data)], self.archive, False)
+        with self.assertRaisesRegex(MODULE.SnapshotError, "symbolic link"):
+            self.create_snapshot([("data", self.data)], self.archive, True)
         (self.data / "linked.json").unlink()
         result = self.create_snapshot([("data", self.data)], self.archive, True)
         destination = self.root / "nonempty"
         destination.mkdir()
         (destination / "keep").write_text("keep", encoding="utf-8")
         with self.assertRaisesRegex(MODULE.SnapshotError, "refusing overwrite"):
-            MODULE.restore_snapshot(self.archive, [("data", destination)], result["archive_sha256"], True)
+                self.restore_snapshot(self.archive, [("data", destination)], result["archive_sha256"], True)
 
     def test_archive_member_path_traversal_is_rejected(self):
         for name in ("../outside", "/etc/passwd", "data//state.json", "data/a/../b", "data\\state.json", None):
@@ -226,6 +537,7 @@ class ServerStateSnapshotTests(unittest.TestCase):
         proc_root = self.root / "proc-fixture"
         process = proc_root / "12345"
         (process / "fd").mkdir(parents=True)
+        (process / "stat").write_bytes(b"12345 (other) S " + b"0 " * 18 + b"12345")
         (process / "cmdline").write_bytes(b"/usr/bin/other\0")
         (process / "comm").write_text("other", encoding="utf-8")
         original_read_bytes = pathlib.Path.read_bytes
@@ -250,14 +562,14 @@ class ServerStateSnapshotTests(unittest.TestCase):
         restore_parent.mkdir(mode=0o700)
         common = restore_parent / "restored"
         with self.assertRaisesRegex(MODULE.SnapshotError, "must not share"):
-            MODULE.restore_snapshot(
+            self.restore_snapshot(
                 multi_archive,
                 [("data", common), ("tokens", common)],
                 multi_result["archive_sha256"],
                 False,
             )
         with self.assertRaisesRegex(MODULE.SnapshotError, "must not overlap"):
-            MODULE.restore_snapshot(
+            self.restore_snapshot(
                 multi_archive,
                 [("data", common), ("tokens", common / "nested")],
                 multi_result["archive_sha256"],
@@ -268,23 +580,23 @@ class ServerStateSnapshotTests(unittest.TestCase):
         (self.data / "state-v2.json").unlink()
         (self.data / "state-v2.json~").unlink()
         with self.assertRaisesRegex(MODULE.SnapshotError, "Device v2 identity and replay state"):
-            self.create_snapshot([("data", self.data)], self.archive, False)
+            self.create_snapshot([("data", self.data)], self.archive, True)
 
     def test_snapshot_refuses_private_key_or_token_material_and_unsafe_root_mode(self):
         (self.data / "extra.json").write_text(json.dumps({"nested": {"reporter_token": "synthetic"}}))
         os.chmod(self.data / "extra.json", 0o600)
         with self.assertRaisesRegex(MODULE.SnapshotError, "secret-like"):
-            self.create_snapshot([("data", self.data)], self.archive, False)
+            self.create_snapshot([("data", self.data)], self.archive, True)
         (self.data / "extra.json").unlink()
         marker = b"-----BEGIN " + b"PRIVATE KEY-----"
         (self.data / "quarantined.corrupt").write_bytes(marker)
         os.chmod(self.data / "quarantined.corrupt", 0o600)
         with self.assertRaisesRegex(MODULE.SnapshotError, "secret-like"):
-            self.create_snapshot([("data", self.data)], self.archive, False)
+            self.create_snapshot([("data", self.data)], self.archive, True)
         (self.data / "quarantined.corrupt").unlink()
         os.chmod(self.data, 0o770)
         with self.assertRaisesRegex(MODULE.SnapshotError, "state data root"):
-            self.create_snapshot([("data", self.data)], self.archive, False)
+            self.create_snapshot([("data", self.data)], self.archive, True)
 
     def test_second_inventory_catches_legacy_writer_mutation(self):
         original = MODULE.scan_roots
@@ -300,7 +612,7 @@ class ServerStateSnapshotTests(unittest.TestCase):
 
         with patch.object(MODULE, "scan_roots", side_effect=mutate_between_scans):
             with self.assertRaisesRegex(MODULE.SnapshotError, "consistency snapshot window"):
-                self.create_snapshot([("data", self.data)], self.archive, False)
+                self.create_snapshot([("data", self.data)], self.archive, True)
 
 
 if __name__ == "__main__":

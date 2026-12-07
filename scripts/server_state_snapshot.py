@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Create, verify, inventory, and restore explicit offline Server state snapshots.
 
-The tool is intentionally opt-in: inventory/verify are read-only; create and
-restore require --apply. A production Server must be stopped. New Server builds
-hold .hardwarestatus-server-writer.lock for their lifetime; older builds are
-also detected by process identity and open file descriptors where available.
+Inventory is explicitly best-effort metadata unless --consistent is requested.
+Consistent create/restore requires --apply and an operator-established
+lifecycle freeze. The tool scopes Server-process checks to resolved state paths,
+holds compatible writer locks, and rechecks during the operation. It cannot
+prevent an external supervisor from starting a legacy Server; deployment
+control must keep the target stopped and restart-disabled for the full window.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import errno
 import fcntl
 import hashlib
@@ -31,7 +34,24 @@ MAX_TOTAL_BYTES = 1024 << 20
 MAX_ARCHIVE_BYTES = MAX_TOTAL_BYTES + (16 << 20)
 MAX_MANIFEST_BYTES = 16 << 20
 MAX_MEMBERS = 20_000
+MAX_PROC_ENTRIES = 262_144
+MAX_FDS_PER_PROCESS = 65_536
+MAX_XATTR_BYTES_PER_ENTRY = 256 << 10
+MAX_XATTR_BYTES_TOTAL = 8 << 20
 LABEL_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+SERVER_STATE_ENV = {
+    "stats": ("HARDWARESTATUS_STATS_PATH", "STATS_PATH"),
+    "state": ("HARDWARESTATUS_PERSISTENCE_PATH", "PERSISTENCE_PATH"),
+    "tokens": ("HARDWARESTATUS_TOKENS_STATE_PATH", "TOKENS_STATE_PATH"),
+}
+SERVER_STATE_FLAGS = {"--stats": "stats", "-stats": "stats", "--state": "state", "-state": "state",
+                      "--tokens-state": "tokens", "-tokens-state": "tokens"}
+SERVER_DEFAULT_PATHS = {
+    "stats": "/app/data/stats.json",
+    "state": "/app/data/state-v2.json",
+    "tokens": "/app/data/tokens-state-v1.json",
+}
+SERVER_EXECUTABLE_NAMES = {"hardwarestatus-server", "serverstatus", "hermesstatus-server"}
 SECRET_KEY_RE = re.compile(
     r"(?i)^(authorization|admin[_-]?token|api[_-]?key|password|secret|token|"
     r"token[_-]?secret|access[_-]?token|refresh[_-]?token|reporter[_-]?token|"
@@ -53,6 +73,82 @@ class SnapshotError(ValueError):
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _read_xattrs(path: pathlib.Path) -> list[dict[str, str]]:
+    if not hasattr(os, "listxattr") or not hasattr(os, "getxattr"):
+        raise SnapshotError("extended attribute and ACL inspection is unsupported")
+    try:
+        names = sorted(os.listxattr(path, follow_symlinks=False))
+        if len(names) > 256:
+            raise SnapshotError("extended attribute count exceeds the safety limit")
+        result = []
+        total = 0
+        for name in names:
+            if not isinstance(name, str) or not name or "\0" in name:
+                raise SnapshotError("extended attribute name is invalid")
+            if any(SECRET_KEY_RE.fullmatch(part) for part in re.split(r"[./:_-]+", name)):
+                raise SnapshotError("secret-like extended attribute name found; refusing archive")
+            value = os.getxattr(path, name, follow_symlinks=False)
+            if (len(value) > MAX_XATTR_BYTES_PER_ENTRY or SECRET_MATERIAL_RE.search(value)):
+                raise SnapshotError("extended attribute is oversized or contains secret-like material")
+            total += len(value)
+            result.append({
+                "name_b64": base64.b64encode(name.encode("utf-8")).decode("ascii"),
+                "value_b64": base64.b64encode(value).decode("ascii"),
+            })
+        if total > MAX_XATTR_BYTES_PER_ENTRY:
+            raise SnapshotError("extended attributes exceed the per-entry safety limit")
+        return result
+    except SnapshotError:
+        raise
+    except OSError as exc:
+        raise SnapshotError("extended attributes or DSM ACL could not be completely read") from exc
+
+
+def _decode_xattrs(value) -> list[tuple[str, bytes]]:
+    if not isinstance(value, list) or len(value) > 256:
+        raise SnapshotError("snapshot extended attribute manifest is invalid")
+    result = []
+    names = set()
+    total = 0
+    for item in value:
+        if not isinstance(item, dict) or set(item) != {"name_b64", "value_b64"}:
+            raise SnapshotError("snapshot extended attribute entry is invalid")
+        try:
+            name_bytes = base64.b64decode(item["name_b64"], validate=True)
+            attr_name = name_bytes.decode("utf-8", "strict")
+            attr_value = base64.b64decode(item["value_b64"], validate=True)
+        except (TypeError, ValueError, UnicodeDecodeError) as exc:
+            raise SnapshotError("snapshot extended attribute encoding is invalid") from exc
+        if not attr_name or "\0" in attr_name or attr_name in names:
+            raise SnapshotError("snapshot extended attribute name is invalid or duplicated")
+        if (len(attr_value) > MAX_XATTR_BYTES_PER_ENTRY or SECRET_MATERIAL_RE.search(attr_value)
+                or any(SECRET_KEY_RE.fullmatch(part) for part in re.split(r"[./:_-]+", attr_name))):
+            raise SnapshotError("snapshot extended attribute is unsafe")
+        names.add(attr_name)
+        total += len(attr_value)
+        result.append((attr_name, attr_value))
+    if total > MAX_XATTR_BYTES_PER_ENTRY:
+        raise SnapshotError("snapshot extended attributes exceed the per-entry safety limit")
+    return result
+
+
+def _apply_xattrs(path: pathlib.Path, expected: list[dict[str, str]]) -> None:
+    desired = dict(_decode_xattrs(expected))
+    if not hasattr(os, "listxattr") or not hasattr(os, "setxattr") or not hasattr(os, "removexattr"):
+        raise SnapshotError("extended attribute and ACL restoration is unsupported")
+    try:
+        existing = set(os.listxattr(path, follow_symlinks=False))
+        for name in sorted(existing - set(desired)):
+            os.removexattr(path, name, follow_symlinks=False)
+        for name, value in desired.items():
+            os.setxattr(path, name, value, follow_symlinks=False)
+        actual = {name: os.getxattr(path, name, follow_symlinks=False) for name in os.listxattr(path, follow_symlinks=False)}
+    except OSError as exc:
+        raise SnapshotError("extended attributes or DSM ACL could not be completely restored") from exc
+    if actual != desired:
+        raise SnapshotError("restored extended attributes do not match the source")
 
 
 def parse_data_dir(value: str) -> tuple[str, pathlib.Path]:
@@ -77,25 +173,208 @@ def reject_symlink_path(path: pathlib.Path) -> None:
             raise SnapshotError("path contains a symbolic link")
 
 
+def _decode_mount_field(value: str) -> str:
+    return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), value)
+
+
+def _server_state_paths(argv: list[str], environ: dict[str, str]) -> list[pathlib.PurePosixPath]:
+    """Resolve only persistence path inputs; never expose the process environment."""
+    env_values = {}
+    for name, aliases in SERVER_STATE_ENV.items():
+        present = [(key, environ[key].strip()) for key in aliases if key in environ]
+        if len(present) == 2 and present[0][1] != present[1][1]:
+            raise SnapshotError("Server state path environment aliases conflict")
+        env_values[name] = present[0][1] if present else ""
+
+    flag_values = {}
+    index = 1
+    while index < len(argv):
+        argument = argv[index]
+        if argument == "--":
+            break
+        key, separator, inline_value = argument.partition("=")
+        state_name = SERVER_STATE_FLAGS.get(key)
+        if state_name is None:
+            index += 1
+            continue
+        if separator:
+            value = inline_value
+        elif index + 1 < len(argv):
+            index += 1
+            value = argv[index]
+        else:
+            raise SnapshotError("Server persistence path flag is incomplete")
+        flag_values[state_name] = value
+        index += 1
+
+    stats_explicit = bool(flag_values.get("stats", env_values["stats"]))
+    values = {
+        "stats": flag_values.get("stats", env_values["stats"]) or SERVER_DEFAULT_PATHS["stats"],
+        "state": flag_values.get("state", env_values["state"]),
+        "tokens": flag_values.get("tokens", env_values["tokens"]) or SERVER_DEFAULT_PATHS["tokens"],
+    }
+    if not values["state"]:
+        values["state"] = values["stats"] + ".state-v2" if stats_explicit else SERVER_DEFAULT_PATHS["state"]
+
+    paths = []
+    for value in values.values():
+        path = pathlib.PurePosixPath(value)
+        if (not path.is_absolute() or str(path) != value or ".." in path.parts
+                or "" in path.parts[1:]):
+            raise SnapshotError("Server persistence path is not a normalized absolute path")
+        paths.append(path)
+    return paths
+
+
+def _mount_device_for(path: pathlib.PurePosixPath, mountinfo: str) -> tuple[int, int]:
+    matches = []
+    for line in mountinfo.splitlines():
+        fields = line.split(" ")
+        try:
+            separator = fields.index("-")
+            major_text, minor_text = fields[2].split(":", 1)
+            mountpoint = pathlib.PurePosixPath(_decode_mount_field(fields[4]))
+        except (ValueError, IndexError):
+            raise SnapshotError("Server mount namespace metadata is malformed")
+        if (path == mountpoint or mountpoint in path.parents) and separator + 1 < len(fields):
+            matches.append((len(mountpoint.parts), int(major_text), int(minor_text)))
+    if not matches:
+        raise SnapshotError("Server persistence path has no verifiable mount namespace entry")
+    _, major, minor = max(matches)
+    return major, minor
+
+
+def _directory_is_ancestor(ancestor: pathlib.Path, descendant: pathlib.Path) -> bool:
+    try:
+        ancestor_info = os.stat(ancestor)
+        if not stat.S_ISDIR(ancestor_info.st_mode):
+            return False
+        current = descendant
+        while True:
+            info = os.stat(current)
+            if stat.S_ISDIR(info.st_mode) and (info.st_dev, info.st_ino) == (ancestor_info.st_dev, ancestor_info.st_ino):
+                return True
+            if current.parent == current:
+                return False
+            current = current.parent
+    except OSError as exc:
+        raise SnapshotError("cannot resolve Server state path through its mount namespace") from exc
+
+
+def _proc_start_time(path: pathlib.Path) -> bytes:
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        if exc.errno in (errno.ESRCH, errno.ENOENT):
+            raise FileNotFoundError from exc
+        raise SnapshotError("cannot pin process identity while checking state writers") from exc
+    close = raw.rfind(b")")
+    if close < 0:
+        raise SnapshotError("process identity metadata is malformed")
+    fields = raw[close + 2:].split()
+    # /proc/PID/stat starts with field 3 (state); starttime is field 22.
+    if len(fields) <= 19 or not fields[19].isdigit():
+        raise SnapshotError("process identity metadata is incomplete")
+    return fields[19]
+
+
+def _server_state_environment(raw: bytes) -> dict[str, str]:
+    if len(raw) > 4 << 20:
+        raise SnapshotError("Server process environment exceeds inspection limits")
+    allowed = {alias for aliases in SERVER_STATE_ENV.values() for alias in aliases}
+    result = {}
+    try:
+        for part in raw.split(b"\0"):
+            if not part:
+                continue
+            key, sep, value = part.partition(b"=")
+            if sep and key.decode("ascii", "strict") in allowed:
+                result[key.decode("ascii", "strict")] = os.fsdecode(value)
+    except UnicodeError as exc:
+        raise SnapshotError("Server persistence environment could not be decoded safely") from exc
+    return result
+
+
+def _collect_target_objects(roots: list[pathlib.Path]) -> set[tuple[int, int]]:
+    objects = set()
+    for root in roots:
+        reject_symlink_path(root)
+        try:
+            for current, dirs, files in os.walk(root, topdown=True, onerror=_walk_error, followlinks=False):
+                base = pathlib.Path(current)
+                info = os.stat(base, follow_symlinks=False)
+                objects.add((info.st_dev, info.st_ino))
+                for name in dirs + files:
+                    path = base / name
+                    info = os.lstat(path)
+                    if stat.S_ISLNK(info.st_mode):
+                        raise SnapshotError("state tree contains a symbolic link")
+                    objects.add((info.st_dev, info.st_ino))
+                    if len(objects) > MAX_MEMBERS + len(roots) + 1:
+                        raise SnapshotError("target state tree exceeds the process-check object limit")
+        except OSError as exc:
+            raise SnapshotError("cannot completely inspect target state paths") from exc
+    return objects
+
+
+def _directory_tree_intersects(root: pathlib.Path, target_objects: set[tuple[int, int]]) -> bool:
+    """Detect a target subtree hidden behind a different bind-mount path."""
+    inspected = 0
+    try:
+        for current, dirs, files in os.walk(root, topdown=True, onerror=_walk_error, followlinks=False):
+            base = pathlib.Path(current)
+            info = os.stat(base)
+            if (info.st_dev, info.st_ino) in target_objects:
+                return True
+            inspected += 1
+            for name in dirs + files:
+                path = base / name
+                child = os.lstat(path)
+                if stat.S_ISLNK(child.st_mode):
+                    raise SnapshotError("Server persistence tree contains an unresolved symbolic-link alias")
+                if (child.st_dev, child.st_ino) in target_objects:
+                    return True
+                inspected += 1
+                if inspected > MAX_MEMBERS + 1:
+                    raise SnapshotError("Server persistence tree exceeds the path-overlap inspection limit")
+    except SnapshotError:
+        raise
+    except OSError as exc:
+        raise SnapshotError("cannot completely resolve Server persistence-tree aliases") from exc
+    return False
+
+
+def _process_is_server(argv: list[str], comm: str, exe: str) -> bool:
+    names = {pathlib.Path(value.split(" (deleted)", 1)[0]).name for value in (argv[0] if argv else "", comm, exe)}
+    return bool(names & SERVER_EXECUTABLE_NAMES)
+
+
 def active_server_processes(
     roots: list[pathlib.Path], proc_root: pathlib.Path = pathlib.Path("/proc")
 ) -> list[int]:
-    proc = proc_root
-    if not proc.is_dir():
+    if not proc_root.is_dir():
         raise SnapshotError("cannot verify active Server writers on this platform")
-    found = []
+    conflicts = []
     current_pid = os.getpid()
     try:
-        processes = list(proc.iterdir())
+        processes = list(proc_root.iterdir())
     except OSError as exc:
         raise SnapshotError("cannot completely inspect process table for active Server writers") from exc
+    if len(processes) > MAX_PROC_ENTRIES:
+        raise SnapshotError("process table exceeds the writer-check safety limit")
+    target_objects = _collect_target_objects(roots)
     for item in processes:
         if not item.name.isdecimal() or int(item.name) == current_pid:
             continue
         pid = int(item.name)
         try:
+            process_start = _proc_start_time(item / "stat")
             raw = (item / "cmdline").read_bytes()
-            first = raw.split(b"\0", 1)[0].decode("utf-8", "replace")
+            if len(raw) > 1 << 20:
+                raise SnapshotError("process command line exceeds the inspection limit")
+            argv = [os.fsdecode(value) for value in raw.split(b"\0") if value]
             comm = (item / "comm").read_text(encoding="utf-8").strip()
         except FileNotFoundError:
             continue
@@ -107,9 +386,70 @@ def active_server_processes(
             raise SnapshotError("cannot inspect a process to rule out an active state writer") from exc
         except UnicodeError as exc:
             raise SnapshotError("process identity could not be decoded safely") from exc
-        if pathlib.Path(first).name == "hardwarestatus-server" or comm == "hardwarestatus-server":
-            found.append(pid)
+        try:
+            exe = os.readlink(item / "exe")
+        except FileNotFoundError:
             continue
+        except PermissionError as exc:
+            raise SnapshotError("cannot verify a process executable identity") from exc
+        except OSError as exc:
+            if exc.errno in (errno.ESRCH, errno.ENOENT):
+                continue
+            raise SnapshotError("cannot verify a process executable identity") from exc
+
+        is_server = _process_is_server(argv, comm, exe)
+        if is_server:
+            try:
+                raw_env = (item / "environ").read_bytes()
+                raw_mountinfo = (item / "mountinfo").read_text(encoding="utf-8")
+                mount_namespace = os.readlink(item / "ns/mnt")
+                root_link = item / "root"
+                if len(raw_mountinfo) > 4 << 20 or not mount_namespace:
+                    raise SnapshotError("Server process namespace metadata exceeds inspection limits")
+                environ = _server_state_environment(raw_env)
+                state_paths = _server_state_paths(argv, environ)
+                checked_server_directories = set()
+                for state_path in state_paths:
+                    process_directory = pathlib.Path(str(root_link) + str(state_path.parent))
+                    directory_info = os.stat(process_directory)
+                    if not stat.S_ISDIR(directory_info.st_mode):
+                        raise SnapshotError("Server persistence parent is not a directory")
+                    major, minor = _mount_device_for(state_path.parent, raw_mountinfo)
+                    if (os.major(directory_info.st_dev), os.minor(directory_info.st_dev)) != (major, minor):
+                        raise SnapshotError("Server state path disagrees with mount namespace metadata")
+                    process_identity = (directory_info.st_dev, directory_info.st_ino)
+                    overlaps = process_identity in target_objects or any(
+                        _directory_is_ancestor(root, process_directory)
+                        or _directory_is_ancestor(process_directory, root)
+                        for root in roots
+                    )
+                    if process_identity not in checked_server_directories:
+                        overlaps = overlaps or _directory_tree_intersects(process_directory, target_objects)
+                        checked_server_directories.add(process_identity)
+                    if overlaps:
+                        conflicts.append(pid)
+                        break
+                    # File-level bind mounts may alias a file while their parent
+                    # directory is a different container path.
+                    process_file = pathlib.Path(str(root_link) + str(state_path))
+                    try:
+                        file_info = os.stat(process_file)
+                    except FileNotFoundError:
+                        file_info = None
+                    if file_info and (file_info.st_dev, file_info.st_ino) in target_objects:
+                        conflicts.append(pid)
+                        break
+            except SnapshotError:
+                raise
+            except (OSError, UnicodeError, ValueError) as exc:
+                if isinstance(exc, PermissionError):
+                    raise SnapshotError("cannot inspect Server configuration or mount namespace") from exc
+                raise SnapshotError("cannot determine whether a Server uses the target state directory") from exc
+
+        # File descriptors are a supplementary signal only. Configured Server
+        # paths and mount identities above are authoritative for named Servers;
+        # a lifecycle freeze remains mandatory because an atomic writer may not
+        # have a state file open at the instant of inspection.
         fd_dir = item / "fd"
         try:
             descriptors = list(fd_dir.iterdir())
@@ -121,9 +461,11 @@ def active_server_processes(
             if exc.errno in (errno.ESRCH, errno.ENOENT):
                 continue
             raise SnapshotError("cannot inspect process descriptors to rule out an active state writer") from exc
+        if len(descriptors) > MAX_FDS_PER_PROCESS:
+            raise SnapshotError("process descriptor count exceeds the writer-check safety limit")
         for descriptor in descriptors:
             try:
-                target = pathlib.Path(os.readlink(descriptor))
+                target_before = os.readlink(descriptor)
             except FileNotFoundError:
                 continue  # The process exited or closed the descriptor during inspection.
             except PermissionError as exc:
@@ -132,15 +474,46 @@ def active_server_processes(
                 if exc.errno in (errno.ESRCH, errno.ENOENT):
                     continue
                 raise SnapshotError("cannot inspect a process descriptor to rule out an active state writer") from exc
-            if any(target == root or root in target.parents for root in roots):
-                found.append(pid)
+            try:
+                fd_info = os.stat(descriptor)
+            except FileNotFoundError:
+                continue
+            except PermissionError as exc:
+                raise SnapshotError("cannot inspect a process descriptor to rule out a target writer") from exc
+            try:
+                target_after = os.readlink(descriptor)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise SnapshotError("cannot recheck a process descriptor identity") from exc
+            if target_before != target_after:
+                raise SnapshotError("process descriptor changed during writer inspection")
+            if (fd_info.st_dev, fd_info.st_ino) in target_objects:
+                conflicts.append(pid)
                 break
-    return sorted(set(found))
+        try:
+            process_end = _proc_start_time(item / "stat")
+        except FileNotFoundError:
+            continue
+        if process_start != process_end:
+            raise SnapshotError("process identity changed while checking state writers")
+        if is_server:
+            try:
+                namespace_end = os.readlink(item / "ns/mnt")
+                mountinfo_end = (item / "mountinfo").read_text(encoding="utf-8")
+                env_end = _server_state_environment((item / "environ").read_bytes())
+            except (OSError, UnicodeError) as exc:
+                raise SnapshotError("Server process namespace changed or became unreadable during inspection") from exc
+            if namespace_end != mount_namespace or mountinfo_end != raw_mountinfo or env_end != environ:
+                raise SnapshotError("Server process paths or mount namespace changed during inspection")
+    return sorted(set(conflicts))
 
 
 class WriterGuards:
     def __init__(self, roots: list[pathlib.Path], proc_root: pathlib.Path = pathlib.Path("/proc")):
         self.files = []
+        self.roots = roots
+        self.proc_root = proc_root
         try:
             lock_paths = set()
             for root in roots:
@@ -159,9 +532,9 @@ class WriterGuards:
                 try:
                     fd = os.open(lock_path, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
                 except FileNotFoundError:
-                    continue  # Legacy builds have no lock; process checks still apply.
+                    continue  # Legacy builds have no shared lock; process and lifecycle checks still apply.
                 info = os.fstat(fd)
-                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o022:
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o077:
                     os.close(fd)
                     raise SnapshotError("Server writer lock metadata is unsafe")
                 try:
@@ -170,9 +543,7 @@ class WriterGuards:
                     os.close(fd)
                     raise SnapshotError("an active Server holds the persistence writer lock") from exc
                 self.files.append(fd)
-            pids = active_server_processes(roots, proc_root)
-            if pids:
-                raise SnapshotError("active HardwareStatus Server process detected")
+            self.check()
         except Exception:
             self.close()
             raise
@@ -184,6 +555,11 @@ class WriterGuards:
             finally:
                 os.close(fd)
         self.files.clear()
+
+    def check(self) -> None:
+        pids = active_server_processes(self.roots, self.proc_root)
+        if pids:
+            raise SnapshotError("active HardwareStatus Server uses or may write the target state directory")
 
     def __enter__(self):
         return self
@@ -209,6 +585,7 @@ def scan_roots(
     records = []
     content = {}
     total = 0
+    xattr_total = 0
     for label, root in sorted(data_dirs):
         reject_symlink_path(root)
         if not root.is_dir():
@@ -226,7 +603,13 @@ def scan_roots(
                 if not stat.S_ISDIR(info.st_mode) or info.st_mode & (0o022 | 0o7000):
                     raise SnapshotError("state tree contains a symlink or non-directory entry")
                 rel = path.relative_to(root).as_posix()
-                records.append(_entry_record(path, info, label, rel, None))
+                xattrs = _read_xattrs(path)
+                xattr_total += sum(len(value) for _, value in _decode_xattrs(xattrs))
+                if xattr_total > MAX_XATTR_BYTES_TOTAL:
+                    raise SnapshotError("state extended attributes exceed the snapshot safety limit")
+                records.append(_entry_record(path, info, label, rel, None, xattrs=xattrs))
+                if len(records) > MAX_MEMBERS:
+                    raise SnapshotError("state snapshot exceeds the file-count limit")
             for name in files:
                 path = base / name
                 if path.name == LOCK_NAME:
@@ -237,6 +620,10 @@ def scan_roots(
                     raise SnapshotError("state tree contains a symlink, special file, or oversized JSON state")
                 if info_before.st_mode & 0o022:
                     raise SnapshotError("state file is group/world writable")
+                xattrs = _read_xattrs(path)
+                xattr_total += sum(len(value) for _, value in _decode_xattrs(xattrs))
+                if xattr_total > MAX_XATTR_BYTES_TOTAL:
+                    raise SnapshotError("state extended attributes exceed the snapshot safety limit")
                 fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
                 try:
                     opened_before = os.fstat(fd)
@@ -269,15 +656,115 @@ def scan_roots(
                     raise SnapshotError("state snapshot exceeds size or file-count limit")
                 if retain_content:
                     content[member] = data
-                records.append(_entry_record(path, info_before, label, rel, data))
+                records.append(_entry_record(path, info_before, label, rel, data, xattrs=xattrs))
     return records, content
+
+
+def metadata_inventory(data_dirs: list[tuple[str, pathlib.Path]]) -> dict:
+    """Return explicitly non-consistent path metadata without reading file bodies."""
+    if not data_dirs or len({label for label, _ in data_dirs}) != len(data_dirs):
+        raise SnapshotError("at least one uniquely labeled data directory is required")
+    entries = []
+    total_bytes = 0
+    for label, root in sorted(data_dirs):
+        if not root.is_absolute() or pathlib.Path(os.path.normpath(root)) != root:
+            raise SnapshotError("state data directories must be normalized absolute paths")
+        try:
+            os.lstat(root)
+        except OSError as exc:
+            raise SnapshotError("state data root metadata is unavailable") from exc
+        pending = [(root, ".")]
+        while pending:
+            path, rel = pending.pop()
+            try:
+                info = os.lstat(path)
+                if stat.S_ISDIR(info.st_mode):
+                    kind = "directory"
+                    names = []
+                    try:
+                        names = sorted(os.listxattr(path, follow_symlinks=False))
+                        xattr_state = "names_observed_values_not_read"
+                    except (AttributeError, OSError):
+                        xattr_state = "unavailable"
+                    with os.scandir(path) as scan:
+                        children = sorted((entry.name for entry in scan), reverse=True)
+                    pending.extend((path / name, name if rel == "." else f"{rel}/{name}") for name in children)
+                elif stat.S_ISREG(info.st_mode):
+                    kind = "file"
+                    names = []
+                    try:
+                        names = sorted(os.listxattr(path, follow_symlinks=False))
+                        xattr_state = "names_observed_values_not_read"
+                    except (AttributeError, OSError):
+                        xattr_state = "unavailable"
+                    total_bytes += info.st_size
+                elif stat.S_ISLNK(info.st_mode):
+                    kind = "symlink"
+                    names = []
+                    xattr_state = "not_read"
+                else:
+                    kind = "special"
+                    names = []
+                    xattr_state = "not_read"
+                entries.append({
+                    "path": f"{label}/{'' if rel == '.' else rel}",
+                    "type": kind,
+                    "size": info.st_size if kind == "file" else 0,
+                    "mode": stat.S_IMODE(info.st_mode),
+                    "uid": info.st_uid,
+                    "gid": info.st_gid,
+                    "xattr_names": names,
+                    "xattr_visibility": xattr_state,
+                })
+            except OSError as exc:
+                raise SnapshotError("state metadata inventory was incomplete") from exc
+            if len(entries) + len(pending) > MAX_MEMBERS:
+                raise SnapshotError("state metadata inventory exceeds the entry limit")
+    return {
+        "mode": "read-only-metadata",
+        "consistency": "non_consistent_metadata_only",
+        "data_consistent": False,
+        "warning": "files may change while this metadata inventory is collected; not a snapshot or restore backup",
+        "entry_count": len(entries),
+        "bytes_observed": total_bytes,
+        "entries": entries,
+    }
+
+
+def consistent_inventory(
+    data_dirs: list[tuple[str, pathlib.Path]],
+    *,
+    proc_root: pathlib.Path = pathlib.Path("/proc"),
+    lifecycle_frozen: bool = False,
+) -> dict:
+    if not lifecycle_frozen:
+        raise SnapshotError("consistent inventory requires an operator-established lifecycle freeze")
+    roots = [root for _, root in data_dirs]
+    with WriterGuards(roots, proc_root) as guards:
+        root_metadata_before = [_root_record(root, label) for label, root in sorted(data_dirs)]
+        records, content = scan_roots(data_dirs)
+        _validate_required_state(records)
+        guards.check()
+        second_records, _ = scan_roots(data_dirs, retain_content=False)
+        root_metadata_after = [_root_record(root, label) for label, root in sorted(data_dirs)]
+        if records != second_records or root_metadata_before != root_metadata_after:
+            raise SnapshotError("state changed during the consistent inventory window")
+        guards.check()
+        return {"mode": "read-only", "consistency": "consistent_read_only_with_operator_freeze",
+                "data_consistent": True, "entry_count": len(records),
+                "file_count": len(content), "bytes": sum(map(len, content.values())),
+                "device_count": _device_count(records, content),
+                "orphan_count": _orphan_count(records, content)}
 
 
 def _walk_error(error: OSError) -> None:
     raise SnapshotError("state directory could not be completely inventoried") from error
 
 
-def _entry_record(path: pathlib.Path, info: os.stat_result, label: str, rel: str, data: bytes | None) -> dict:
+def _entry_record(
+    path: pathlib.Path, info: os.stat_result, label: str, rel: str, data: bytes | None,
+    *, xattrs: list[dict[str, str]] | None = None,
+) -> dict:
     return {
         "path": f"data/{label}/{rel}",
         "type": "directory" if data is None else "file",
@@ -286,6 +773,7 @@ def _entry_record(path: pathlib.Path, info: os.stat_result, label: str, rel: str
         "mode": stat.S_IMODE(info.st_mode),
         "uid": info.st_uid,
         "gid": info.st_gid,
+        "xattrs": _read_xattrs(path) if xattrs is None else xattrs,
     }
 
 
@@ -298,6 +786,7 @@ def _root_record(path: pathlib.Path, label: str) -> dict:
         "mode": stat.S_IMODE(info.st_mode),
         "uid": info.st_uid,
         "gid": info.st_gid,
+        "xattrs": _read_xattrs(path),
     }
 
 
@@ -365,6 +854,7 @@ def create_snapshot(
     output: pathlib.Path,
     apply: bool,
     proc_root: pathlib.Path = pathlib.Path("/proc"),
+    lifecycle_frozen: bool = False,
 ) -> dict:
     roots = [root for _, root in data_dirs]
     if not output.is_absolute():
@@ -375,33 +865,45 @@ def create_snapshot(
         raise SnapshotError("snapshot destination parent must be an existing private directory (0700 or stricter)")
     if output.exists() or output.is_symlink():
         raise SnapshotError("snapshot destination already exists; refusing overwrite")
-    with WriterGuards(roots, proc_root):
+    if not apply:
+        result = metadata_inventory(data_dirs)
+        result["mode"] = "dry-run-metadata-only"
+        return result
+    if not lifecycle_frozen:
+        raise SnapshotError("consistent snapshot requires an operator-established lifecycle freeze")
+    with WriterGuards(roots, proc_root) as guards:
+        root_metadata_before = [_root_record(root, label) for label, root in sorted(data_dirs)]
         records, content = scan_roots(data_dirs)
         _validate_required_state(records)
-        # Legacy Server binaries do not share the advisory lock. Recheck process
-        # identity and a second full inventory so concurrent legacy writes fail
-        # closed rather than producing a cross-file mixed snapshot.
-        if active_server_processes(roots, proc_root):
-            raise SnapshotError("active HardwareStatus Server process detected")
+        # A file-descriptor scan is only supplementary. The caller must keep
+        # restart/deployment controls frozen for the entire lifecycle window.
+        # Recheck process identity and content while holding every compatible
+        # per-root advisory lock.
+        guards.check()
         second_records, _ = scan_roots(data_dirs, retain_content=False)
-        if records != second_records or active_server_processes(roots, proc_root):
+        root_metadata = [_root_record(root, label) for label, root in sorted(data_dirs)]
+        if records != second_records or root_metadata_before != root_metadata:
             raise SnapshotError("state changed during the consistency snapshot window")
+        guards.check()
+        xattr_total = sum(
+            len(value)
+            for record in records + root_metadata
+            for _, value in _decode_xattrs(record["xattrs"])
+        )
+        if xattr_total > MAX_XATTR_BYTES_TOTAL:
+            raise SnapshotError("state extended attributes exceed the snapshot safety limit")
         manifest = {
-            "schema_version": 1,
+            "schema_version": 2,
             "created_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-            "writer_state": "stopped_and_unlocked",
+            "writer_state": "no-target-server-or-active-known-lock-detected",
+            "lifecycle_control": "operator-attested-target-stop-restart-disabled",
             "data_roots": sorted(label for label, _ in data_dirs),
-            "root_metadata": [
-                _root_record(root, label)
-                for label, root in sorted(data_dirs)
-            ],
+            "root_metadata": root_metadata,
             "entries": records,
         }
         result = {"mode": "apply" if apply else "dry-run", "entry_count": len(records),
                   "file_count": len(content), "bytes": sum(map(len, content.values())),
                   "device_count": _device_count(records, content), "orphan_count": _orphan_count(records, content)}
-        if not apply:
-            return result
         manifest_bytes = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
         fd, temporary_name = tempfile.mkstemp(prefix=".hardwarestatus-snapshot-", suffix=".tmp", dir=parent)
         try:
@@ -436,6 +938,7 @@ def create_snapshot(
                 raise SnapshotError("compressed snapshot exceeds maximum size")
             result["archive_sha256"] = sha256(archive_bytes)
             result["archive_size"] = len(archive_bytes)
+            guards.check()
             os.link(temporary_name, output)
             os.unlink(temporary_name)
             dir_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
@@ -519,7 +1022,9 @@ def verify_snapshot(path: pathlib.Path, expected_sha256: str | None = None) -> t
             if manifest_entry is None or not manifest_entry[0].isfile() or manifest_entry[1] is None:
                 raise SnapshotError("snapshot manifest is missing")
             manifest = json.loads(manifest_entry[1])
-            if not isinstance(manifest, dict) or manifest.get("schema_version") != 1 or manifest.get("writer_state") != "stopped_and_unlocked":
+            if (not isinstance(manifest, dict) or manifest.get("schema_version") != 2
+                    or manifest.get("writer_state") != "no-target-server-or-active-known-lock-detected"
+                    or manifest.get("lifecycle_control") != "operator-attested-target-stop-restart-disabled"):
                 raise SnapshotError("snapshot manifest schema or writer state is invalid")
             entries = manifest.get("entries")
             if not isinstance(entries, list) or len(entries) > MAX_MEMBERS:
@@ -535,6 +1040,7 @@ def verify_snapshot(path: pathlib.Path, expected_sha256: str | None = None) -> t
             if not isinstance(root_metadata, list) or len(root_metadata) != len(labels):
                 raise SnapshotError("snapshot root permission/ownership manifest is incomplete")
             roots_by_label = {}
+            xattr_total = 0
             for item in root_metadata:
                 if not isinstance(item, dict) or item.get("type") != "directory" or item.get("path") != "data/" + str(item.get("label")):
                     raise SnapshotError("snapshot root metadata is malformed")
@@ -544,6 +1050,8 @@ def verify_snapshot(path: pathlib.Path, expected_sha256: str | None = None) -> t
                         or any(type(value) is not int or value < 0 for value in values)
                         or item["mode"] > 0o7777 or item["mode"] & (0o022 | 0o7000)):
                     raise SnapshotError("snapshot root metadata is unsafe")
+                decoded_xattrs = _decode_xattrs(item.get("xattrs"))
+                xattr_total += sum(len(value) for _, value in decoded_xattrs)
                 roots_by_label[label] = item
             if set(roots_by_label) != set(labels):
                 raise SnapshotError("snapshot root metadata labels do not match the state roots")
@@ -567,6 +1075,10 @@ def verify_snapshot(path: pathlib.Path, expected_sha256: str | None = None) -> t
                         or member is None or record.get("mode") != member.mode
                         or record.get("uid") != member.uid or record.get("gid") != member.gid):
                     raise SnapshotError("snapshot member metadata does not match its manifest")
+                decoded_xattrs = _decode_xattrs(record.get("xattrs"))
+                xattr_total += sum(len(value) for _, value in decoded_xattrs)
+                if xattr_total > MAX_XATTR_BYTES_TOTAL:
+                    raise SnapshotError("snapshot extended attributes exceed the safety limit")
                 if record.get("type") == "directory":
                     if not member.isdir() or record.get("size") != 0 or record.get("sha256") is not None:
                         raise SnapshotError("snapshot directory entry is malformed")
@@ -598,7 +1110,14 @@ def verify_snapshot(path: pathlib.Path, expected_sha256: str | None = None) -> t
         raise SnapshotError("snapshot archive could not be safely read") from exc
 
 
-def restore_snapshot(path: pathlib.Path, targets: list[tuple[str, pathlib.Path]], expected_sha256: str, apply: bool) -> dict:
+def restore_snapshot(
+    path: pathlib.Path,
+    targets: list[tuple[str, pathlib.Path]],
+    expected_sha256: str,
+    apply: bool,
+    proc_root: pathlib.Path = pathlib.Path("/proc"),
+    lifecycle_frozen: bool = False,
+) -> dict:
     report, content = verify_snapshot(path, expected_sha256)
     manifest = report["manifest"]
     target_map = dict(targets)
@@ -627,59 +1146,89 @@ def restore_snapshot(path: pathlib.Path, targets: list[tuple[str, pathlib.Path]]
                     or any(target.iterdir())):
                 raise SnapshotError("restore target must be absent or empty; refusing overwrite")
     if not apply:
-        return {"mode": "dry-run", "archive_sha256": report["archive_sha256"],
+        return {"mode": "dry-run", "consistency": "archive-verified-source-consistency-recorded",
+                "archive_sha256": report["archive_sha256"],
                 "entry_count": report["entry_count"], "device_count": report["device_count"],
                 "orphan_count": report["orphan_count"]}
+    if not lifecycle_frozen:
+        raise SnapshotError("restore requires an operator-established lifecycle freeze")
     for label, target in target_map.items():
         target.mkdir(mode=0o700, parents=False, exist_ok=True)
+    restored_xattrs = 0
     try:
-        directories_to_sync = set(target_map.values())
-        for record in manifest["entries"]:
-            relative = pathlib.PurePosixPath(record["path"]).parts
-            label = relative[1]
-            destination = target_map[label].joinpath(*relative[2:])
-            if record["type"] == "directory":
-                destination.mkdir(mode=record["mode"] & 0o750, parents=True, exist_ok=True)
-                directories_to_sync.add(destination)
-                continue
-            destination.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
-            directories_to_sync.add(destination.parent)
-            fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, record["mode"] & 0o700)
-            try:
-                payload = content[record["path"]]
-                view = memoryview(payload)
-                while view:
-                    written = os.write(fd, view)
-                    view = view[written:]
-                os.fsync(fd)
-                os.fchmod(fd, record["mode"] & 0o750)
-            finally:
-                os.close(fd)
-        for label, target in target_map.items():
-            os.chmod(target, manifest_root_mode(manifest, label))
-        for directory in sorted(directories_to_sync, key=lambda item: len(item.parts), reverse=True):
-            dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                os.fsync(dir_fd)
-            finally:
-                os.close(dir_fd)
-        for parent in {target.parent for target in target_map.values()}:
-            dir_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                os.fsync(dir_fd)
-            finally:
-                os.close(dir_fd)
-    except Exception:
-        raise SnapshotError("restore failed; partial target state was retained for inspection")
+        with WriterGuards(target_paths, proc_root) as guards:
+            guards.check()
+            directories_to_sync = set(target_map.values())
+            directory_records = []
+            for record in manifest["entries"]:
+                relative = pathlib.PurePosixPath(record["path"]).parts
+                label = relative[1]
+                destination = target_map[label].joinpath(*relative[2:])
+                if record["type"] == "directory":
+                    destination.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    directory_records.append((destination, record))
+                    directories_to_sync.add(destination)
+                    continue
+                destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                directories_to_sync.add(destination.parent)
+                fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                try:
+                    payload = content[record["path"]]
+                    view = memoryview(payload)
+                    while view:
+                        written = os.write(fd, view)
+                        view = view[written:]
+                    os.fchown(fd, record["uid"], record["gid"])
+                    os.fchmod(fd, record["mode"])
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                _apply_xattrs(destination, record["xattrs"])
+                restored_xattrs += len(record["xattrs"])
+            # Apply directory ownership, exact modes, then ACL/xattrs after all
+            # children exist, so default ACL inheritance cannot silently alter
+            # newly-created descendants.
+            for directory, record in sorted(directory_records, key=lambda pair: len(pair[0].parts), reverse=True):
+                os.chown(directory, record["uid"], record["gid"], follow_symlinks=False)
+                os.chmod(directory, record["mode"], follow_symlinks=False)
+                _apply_xattrs(directory, record["xattrs"])
+                restored_xattrs += len(record["xattrs"])
+            root_metadata = {item["label"]: item for item in manifest["root_metadata"]}
+            for label, target in target_map.items():
+                root_record = root_metadata[label]
+                os.chown(target, root_record["uid"], root_record["gid"], follow_symlinks=False)
+                os.chmod(target, root_record["mode"], follow_symlinks=False)
+                _apply_xattrs(target, root_record["xattrs"])
+                restored_xattrs += len(root_record["xattrs"])
+            guards.check()
+            for directory in sorted(directories_to_sync, key=lambda item: len(item.parts), reverse=True):
+                dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            for parent in {target.parent for target in target_map.values()}:
+                dir_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            guards.check()
+    except Exception as exc:
+        if isinstance(exc, SnapshotError):
+            raise
+        raise SnapshotError("restore failed; partial target state was retained for inspection") from exc
     return {"mode": "apply", "archive_sha256": report["archive_sha256"],
             "entry_count": report["entry_count"], "device_count": report["device_count"],
-            "orphan_count": report["orphan_count"], "owner_restored": False}
+            "orphan_count": report["orphan_count"], "owner_restored": True,
+            "extended_attributes_verified": True, "extended_attribute_count": restored_xattrs,
+            "dsm_acl_field_qualification": "not_performed"}
 
 
 def manifest_root_mode(manifest: dict, label: str) -> int:
     for item in manifest.get("root_metadata", []):
         if item.get("label") == label:
-            return item["mode"] & 0o750
+            return item["mode"]
     raise SnapshotError("snapshot root mode is missing")
 
 
@@ -688,10 +1237,16 @@ def parse_args():
     subparsers = parser.add_subparsers(dest="command", required=True)
     inventory = subparsers.add_parser("inventory")
     inventory.add_argument("--data-dir", action="append", type=parse_data_dir, required=True)
+    inventory.add_argument("--consistent", action="store_true",
+                           help="require all target writers stopped and return full validated state counts")
+    inventory.add_argument("--lifecycle-frozen", action="store_true",
+                           help="operator attests target Server restart/deploy is disabled for the entire operation")
     create = subparsers.add_parser("create")
     create.add_argument("--data-dir", action="append", type=parse_data_dir, required=True)
     create.add_argument("--output", required=True, type=pathlib.Path)
     create.add_argument("--apply", action="store_true")
+    create.add_argument("--lifecycle-frozen", action="store_true",
+                        help="operator attests target Server restart/deploy is disabled for the entire operation")
     verify = subparsers.add_parser("verify")
     verify.add_argument("--archive", required=True, type=pathlib.Path)
     verify.add_argument("--expected-sha256")
@@ -700,6 +1255,8 @@ def parse_args():
     restore.add_argument("--expected-sha256", required=True)
     restore.add_argument("--target-dir", action="append", type=parse_data_dir, required=True)
     restore.add_argument("--apply", action="store_true")
+    restore.add_argument("--lifecycle-frozen", action="store_true",
+                         help="operator attests target Server restart/deploy is disabled for the entire operation")
     return parser.parse_args()
 
 
@@ -707,19 +1264,19 @@ def main() -> int:
     args = parse_args()
     try:
         if args.command == "inventory":
-            with WriterGuards([root for _, root in args.data_dir]):
-                records, content = scan_roots(args.data_dir)
-                _validate_required_state(records)
-                result = {"mode": "read-only", "entry_count": len(records), "file_count": len(content),
-                          "bytes": sum(map(len, content.values())), "device_count": _device_count(records, content),
-                          "orphan_count": _orphan_count(records, content)}
+            if not args.consistent:
+                result = metadata_inventory(args.data_dir)
+            else:
+                result = consistent_inventory(args.data_dir, lifecycle_frozen=args.lifecycle_frozen)
         elif args.command == "create":
-            result = create_snapshot(args.data_dir, args.output, args.apply)
+            result = create_snapshot(args.data_dir, args.output, args.apply,
+                                     lifecycle_frozen=args.lifecycle_frozen)
         elif args.command == "verify":
             report, _ = verify_snapshot(args.archive, args.expected_sha256)
             result = {key: value for key, value in report.items() if key != "manifest"}
         else:
-            result = restore_snapshot(args.archive, args.target_dir, args.expected_sha256, args.apply)
+            result = restore_snapshot(args.archive, args.target_dir, args.expected_sha256, args.apply,
+                                      lifecycle_frozen=args.lifecycle_frozen)
     except (SnapshotError, OSError, ValueError) as exc:
         print("SERVER_STATE_SNAPSHOT=FAIL: " + str(exc), file=sys.stderr)
         return 1

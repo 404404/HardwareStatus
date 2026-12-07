@@ -94,7 +94,11 @@ replay protection 强行降级；必须使用已捕获的升级前 state。
 
 ## 状态快照与候选资格预检
 
-Server 在各配置的持久化目录内持有独占 `.hardwarestatus-server-writer.lock`，直至进程退出。旧版 Server 还通过进程身份和打开文件描述符检查。若权限不足以确认没有 writer，工具会 fail closed；应使用获准且能完整检查进程表的账户运行，不得削弱检查。快照工具必须显式指定路径；默认只读 inventory 或 dry-run：
+工具按请求的状态目录检查 Server，而不再因为任意同名进程全局拒绝。它从命令行参数及环境变量别名解析 Server 持久化路径，并检查进程 root、mount namespace 元数据、设备/inode路径祖先关系及文件身份。因此，若能证明生产 Server 使用完全独立的数据树，它可以继续运行而不阻止隔离 Preview 操作。共享、重叠、无法解析或不可读取的路径均 fail closed。Docker bind mount 通过运行中进程的有效 mount namespace 判断；打开文件描述符检查只是补充证据，不能用来证明不存在 writer。
+
+工具本身不能关闭服务管理器的自动重启、串行化 Container Manager 部署或隔离任意旧版 writer。执行一致性 inventory、快照或恢复前，操作人员必须停止目标 Server、禁用自动重启、暂停计划任务/并发部署，并在命令结束前保持该生命周期冻结。`--lifecycle-frozen` 是明确的操作人员声明，不替代上述控制。无法维持该边界时不得执行 apply。单次进程扫描不能消除 TOCTOU 风险。
+
+默认 inventory 和 create dry-run 仅盘点元数据，并明确标记为非一致性；它们不校验状态 JSON，也不构成可恢复备份：
 
 ```sh
 python3 scripts/server_state_snapshot.py inventory \
@@ -104,7 +108,24 @@ python3 scripts/server_state_snapshot.py create \
   --output /absolute/path/inside-a-0700-directory/server-state.tar.gz
 ```
 
-停止全部 Server 写入进程后，先检查 dry-run 计数，再添加 `--apply`。活动 Server/锁、符号链接、特殊文件、组/其他用户可写状态文件、损坏 JSON、不安全目标及覆盖操作都会被拒绝。归档只允许所有者访问，并为每个条目记录 SHA-256、大小、mode、UID/GID。传输或恢复前执行验证：
+元数据盘点返回路径、类型、大小、mode、数字 UID/GID及可见 xattr 名称；采集期间目录可能变化，因此不是快照。完整只读校验也要求同一生命周期冻结，并要求两次内容扫描一致：
+
+```sh
+python3 scripts/server_state_snapshot.py inventory \
+  --data-dir data=/absolute/path/to/server-data \
+  --consistent --lifecycle-frozen
+```
+
+建立目标服务生命周期冻结后，创建实际归档必须显式同时提供两个门禁：
+
+```sh
+python3 scripts/server_state_snapshot.py create \
+  --data-dir data=/absolute/path/to/server-data \
+  --output /absolute/path/inside-a-0700-directory/server-state.tar.gz \
+  --apply --lifecycle-frozen
+```
+
+工具会拒绝活动 writer lock、有效持久化路径与目标共享/重叠、Server 路径未知、`/proc` 可见性不完整、符号链接、特殊或不安全文件、损坏状态 JSON及覆盖操作。schema-v2归档仅所有者可访问；每项及根目录记录内容 SHA-256、大小、mode、UID/GID和可完整读取的 xattr。xattr 检查或恢复不受支持/不完整时会 fail closed。恢复会逐项验证所有权、mode和xattr值；这尚不能证明目标DSM版本的ACL语义可往返。**任何生产恢复资格前，必须先在隔离DSM目录验证实际ACL、继承及权限恢复。**该现场验证通过前，DSM ACL资格保持待验证。schema-v1归档不能由schema-v2验证器接受，需在新的生命周期门禁下重新生成。传输或恢复前验证归档：
 
 ```sh
 python3 scripts/server_state_snapshot.py verify \
@@ -113,9 +134,15 @@ python3 scripts/server_state_snapshot.py restore \
   --archive /absolute/path/server-state.tar.gz \
   --expected-sha256 <64位小写十六进制> \
   --target-dir data=/absolute/path/to/an-empty-target
+# 审核 dry-run 后，保持生命周期冻结并添加：
+python3 scripts/server_state_snapshot.py restore \
+  --archive /absolute/path/server-state.tar.gz \
+  --expected-sha256 <64位小写十六进制> \
+  --target-dir data=/absolute/path/to/an-empty-target \
+  --apply --lifecycle-frozen
 ```
 
-restore 默认是 dry-run，只有指定 `--apply` 才写入；非空目标绝不覆盖。多个目标必须互不重叠，且目标的现存父目录不能由组/其他用户写入。恢复窗口及所有权/配置检查结束前，必须保持全部 Server writer 停止。工具记录源文件所有权，但不会恢复任意 UID/GID。应明确设置经审核的 Server 服务所有权，并在启动匹配 image 前复核。配置、Device Registry、凭据及 legacy mapping 不属于此数据归档，必须分别版本化/备份。快照冻结后新接收的上报不包含在归档中；恢复可能丢失该时间点之后的写入。
+restore 不带 `--apply` 时仍为 dry-run；apply 也必须有操作人员生命周期声明。非空目标绝不覆盖。多个目标必须互不重叠，且目标的现存父目录不能由组/其他用户写入。恢复期间及所有权/ACL检查结束前，目标 Server 和自动部署控制必须保持冻结。配置、Device Registry、凭据及 legacy mapping 不属于此数据归档，必须分别处理。快照冻结后新接收的上报不包含在归档中；恢复可能丢失该时间点之后的写入。
 
 3.2 生产源码信任严于 Preview：源码必须是同仓库 PR 合并到 `3.0` 的精确 merge commit、仍可从 `3.0` 到达，并且该精确 SHA 在 `3.0` 上存在完整成功的 `push` CI。Preview PR-head 来源规则仍独立保留。只有已发布 Server/Client 的资格验证 Job 成功后，3.2 Publisher 才会生成成对资格 Artifact。部署前下载并验证该 Artifact，可检查 GitHub Artifact digest、精确 Workflow run/attempt 及必需 Job、已合并源码、当前候选 tag 和 GHCR 中 index → amd64 manifest → config 链。此操作仅为部署预检，不会部署：
 
