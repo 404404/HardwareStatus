@@ -305,6 +305,7 @@ function tokensGlobalMarkup(state, selectedDays = 7, error = null){
   const statusText = tokensStatusText(state);
   const safeError = String(collector.last_error?.code || (error ? 'dashboard_read_failed' : ''));
   const status = String(collector.status || 'initial');
+  const lastSuccessAt = collector.last_success_at ? formatDateTime(collector.last_success_at) : '';
   if(!hasSnapshot){
     const timestamp = value => typeof value === 'string' ? formatDateTime(value) : '未观测';
     return `<div class="tokens-state-message" data-status="${escapeHtml(status)}"><strong>${escapeHtml(statusText)}</strong>${safeError ? `<span>原因代码：${escapeHtml(safeError)}</span>` : ''}<span>最近尝试：${escapeHtml(timestamp(collector.last_attempt_at))} · 最近成功：${escapeHtml(timestamp(collector.last_success_at))}</span><span>上游更新时间：${escapeHtml(timestamp(collector.upstream_updated_at))} · 最近提交：${escapeHtml(timestamp(collector.upstream_last_submission_at))}</span>${collector.retry_not_before_at ? `<span>不早于此时间重试：${escapeHtml(timestamp(collector.retry_not_before_at))}</span>` : ''}</div>`;
@@ -337,7 +338,7 @@ function tokensGlobalMarkup(state, selectedDays = 7, error = null){
   <div class="tokens-range-total"><strong>区间合计 ${tokensInteger(interval.usage?.total_tokens)} Tokens${interval.complete ? '' : '（部分）'}</strong>${showCosts ? `<span>预估费用 ${tokensCost(interval.usage?.estimated_cost)}${interval.complete ? '' : '（部分）'}</span>` : ''}</div>
   ${showTrend ? `<section class="tokens-subsection"><h3>每日趋势（保留源日期，不补造缺失日）</h3><div class="table-wrap"><table class="data"><thead><tr><th>UTC日期</th><th>Tokens</th>${showCosts ? '<th>预估费用</th>' : ''}</tr></thead><tbody>${rows || `<tr><td colspan="${showCosts ? 3 : 2}" class="table-empty">区间内无可观测日期</td></tr>`}</tbody></table></div></section>` : ''}
   ${showModels ? distributionTable('模型分布', modelRows) : ''}${showClients ? distributionTable('客户端分布', clientRows, '上游公开数据不含提交设备标识，当前按客户端汇总。') : ''}
-  <p class="tokens-meta">采集状态：${escapeHtml(statusText)} · 上游更新时间：${escapeHtml(snapshot.upstream_updated_at || '未观测')} · 最近提交：${escapeHtml(snapshot.upstream_last_submission_at || '未观测')} · 本地最近成功：${escapeHtml(collector.last_success_at || '未成功')} ${snapshot.upstream_is_stale === true ? '· 上游标记为陈旧' : ''}${safeError ? ` · 错误代码：${escapeHtml(safeError)}` : ''}</p>`;
+  <p class="tokens-meta">采集状态：${escapeHtml(`${statusText}${stale ? ' · 已过期' : ''}${lastSuccessAt && lastSuccessAt !== '-' ? `（最近成功：${lastSuccessAt}）` : ''}`)} · 上游更新时间：${escapeHtml(snapshot.upstream_updated_at || '未观测')} · 最近提交：${escapeHtml(snapshot.upstream_last_submission_at || '未观测')} ${snapshot.upstream_is_stale === true ? '· 上游标记为陈旧' : ''}${safeError ? ` · 错误代码：${escapeHtml(safeError)}` : ''}</p>`;
 }
 
 function valueAt(objectValue, keys){
@@ -1330,18 +1331,18 @@ function tokensOverviewMarkup(state, error = null){
   const costs = display.show_cost_estimates !== false;
   const rank = display.show_rank !== false;
   const status = tokensStatusText(state);
-  const statusTime = collector.last_success_at ? formatDateTime(collector.last_success_at) : '尚无成功采集';
+  const statusTime = collector.last_success_at ? formatDateTime(collector.last_success_at) : '';
   const stale = (collector.status === 'stale' || snapshot.upstream_is_stale === true) && collector.status !== 'stale';
+  const statusSummary = `${status}${stale ? ' · 已过期' : ''}${statusTime && statusTime !== '-' ? `（最近成功：${statusTime}）` : ''}`;
   return `<h2>Tokens.ci</h2><div class="tokens-summary-metrics">
-    <div class="tokens-summary-metric tokens-overview-state"><span>采集状态</span><strong>${escapeHtml(status)}${stale ? ' · 已过期' : ''}</strong><small>本地最近成功：${escapeHtml(statusTime)}</small></div>
     <div class="tokens-summary-metric"><span>账号</span><strong>${escapeHtml(textOrDash(snapshot.account?.username))}</strong></div>
     <div class="tokens-summary-metric"><span>今日 Tokens</span><strong title="${escapeHtml(tokensInteger(today?.total_tokens))}">${escapeHtml(tokensCompactCount(today?.total_tokens))}</strong></div>
     <div class="tokens-summary-metric"><span>累计 Tokens</span><strong title="${escapeHtml(tokensInteger(totals.total_tokens))}">${escapeHtml(tokensCompactCount(totals.total_tokens))}</strong></div>
     ${costs ? `<div class="tokens-summary-metric"><span>累计费用估算</span><strong>${escapeHtml(tokensCost(totals.estimated_cost))}</strong></div>` : ''}
     ${rank ? `<div class="tokens-summary-metric"><span>排名</span><strong>${escapeHtml(tokensInteger(snapshot.account?.rank))}</strong></div>` : ''}
+    <div class="tokens-summary-metric tokens-overview-state"><span>采集状态</span><strong>${escapeHtml(statusSummary)}</strong></div>
   </div><span class="section-meta">查看详情 →</span>`;
 }
-
 function renderGlobalOverview(devices){
   const physical = devices.filter(device => device?.client_type !== 'virtual');
   const virtual = devices.filter(device => device?.client_type === 'virtual');
