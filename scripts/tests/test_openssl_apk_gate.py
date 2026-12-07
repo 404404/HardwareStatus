@@ -109,9 +109,9 @@ class OpenSSLAPKGateTests(unittest.TestCase):
         self.assertIn('apk version -t "$version" "$minimum"', command[-1])
         self.assertEqual(report["component"], "server")
 
-    def test_busybox_floor_is_limited_to_new_maintenance_and_server_only_lines(self):
+    def test_busybox_floor_covers_supported_release_lines_with_the_security_floor(self):
         self.assertEqual(MODULE.BUSYBOX_APK_MIN_VERSION, "1.37.0-r32")
-        self.assertEqual(MODULE.BUSYBOX_GATED_RELEASES, {"3.0.1", "3.1"})
+        self.assertEqual(MODULE.BUSYBOX_GATED_RELEASES, {"3.0.1", "3.1", "3.2"})
         self.assertNotIn("3.0", MODULE.BUSYBOX_GATED_RELEASES)
         main_source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("if args.version in BUSYBOX_GATED_RELEASES:", main_source)

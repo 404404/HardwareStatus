@@ -260,8 +260,9 @@ class CandidatePublishStateTests(unittest.TestCase):
             classify(MODULE.Observation("ABSENT"), present("client", wrong_runtime), "3.0")
         with self.assertRaisesRegex(MODULE.CandidateStateError, "provenance mismatch"):
             classify(present("server"), MODULE.Observation("ABSENT"), "3.0")
+        self.assertEqual(MODULE.candidate_tag(SOURCE_SHA, "3.2"), "3.2-" + SOURCE_SHA)
         with self.assertRaisesRegex(MODULE.CandidateStateError, "unsupported"):
-            MODULE.candidate_tag(SOURCE_SHA, "3.2")
+            MODULE.candidate_tag(SOURCE_SHA, "3.3")
 
     def test_three_zero_one_remains_a_complete_server_client_release(self):
         server = present("server", metadata("server", version="3.0.1"))

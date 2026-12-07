@@ -177,7 +177,7 @@ def assert_publisher_output_contract(workflow, root=ROOT, version="3.0"):
             uses = step.get("uses", "")
             if uses.startswith("actions/upload-artifact@") or uses.startswith("actions/download-artifact@"):
                 artifacts.append((job_id, uses.split("@", 1)[0], step.get("with", {}).get("name")))
-    expected_artifact = f"hardwarestatus-{version}-catalog-${{ needs.source.outputs.source_sha }}"
+    expected_artifact = "hardwarestatus-" + version + "-catalog-${{ needs.source.outputs.source_sha }}"
     if artifacts.count(("catalog", "actions/upload-artifact", expected_artifact)) != 1:
         raise AssertionError("Catalog artifact must be uploaded once with the trusted source SHA")
     for consumer in ("validate", "publish"):
