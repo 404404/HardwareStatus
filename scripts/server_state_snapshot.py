@@ -139,7 +139,7 @@ def active_server_processes(
 
 
 class WriterGuards:
-    def __init__(self, roots: list[pathlib.Path]):
+    def __init__(self, roots: list[pathlib.Path], proc_root: pathlib.Path = pathlib.Path("/proc")):
         self.files = []
         try:
             lock_paths = set()
@@ -170,7 +170,7 @@ class WriterGuards:
                     os.close(fd)
                     raise SnapshotError("an active Server holds the persistence writer lock") from exc
                 self.files.append(fd)
-            pids = active_server_processes(roots)
+            pids = active_server_processes(roots, proc_root)
             if pids:
                 raise SnapshotError("active HardwareStatus Server process detected")
         except Exception:
@@ -360,7 +360,12 @@ def _safe_archive_path(value: str) -> pathlib.PurePosixPath:
     return path
 
 
-def create_snapshot(data_dirs: list[tuple[str, pathlib.Path]], output: pathlib.Path, apply: bool) -> dict:
+def create_snapshot(
+    data_dirs: list[tuple[str, pathlib.Path]],
+    output: pathlib.Path,
+    apply: bool,
+    proc_root: pathlib.Path = pathlib.Path("/proc"),
+) -> dict:
     roots = [root for _, root in data_dirs]
     if not output.is_absolute():
         raise SnapshotError("snapshot output path must be absolute")
@@ -370,16 +375,16 @@ def create_snapshot(data_dirs: list[tuple[str, pathlib.Path]], output: pathlib.P
         raise SnapshotError("snapshot destination parent must be an existing private directory (0700 or stricter)")
     if output.exists() or output.is_symlink():
         raise SnapshotError("snapshot destination already exists; refusing overwrite")
-    with WriterGuards(roots):
+    with WriterGuards(roots, proc_root):
         records, content = scan_roots(data_dirs)
         _validate_required_state(records)
         # Legacy Server binaries do not share the advisory lock. Recheck process
         # identity and a second full inventory so concurrent legacy writes fail
         # closed rather than producing a cross-file mixed snapshot.
-        if active_server_processes(roots):
+        if active_server_processes(roots, proc_root):
             raise SnapshotError("active HardwareStatus Server process detected")
         second_records, _ = scan_roots(data_dirs, retain_content=False)
-        if records != second_records or active_server_processes(roots):
+        if records != second_records or active_server_processes(roots, proc_root):
             raise SnapshotError("state changed during the consistency snapshot window")
         manifest = {
             "schema_version": 1,

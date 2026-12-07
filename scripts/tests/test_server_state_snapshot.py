@@ -66,15 +66,20 @@ class ServerStateSnapshotTests(unittest.TestCase):
         self.root = pathlib.Path(self.temp.name)
         self.data = self.root / "data"
         make_root(self.data)
+        self.proc_root = self.root / "proc"
+        self.proc_root.mkdir(mode=0o700)
         self.output_dir = self.root / "private"
         self.output_dir.mkdir(mode=0o700)
         self.archive = self.output_dir / "server-state.tar.gz"
+
+    def create_snapshot(self, data_dirs, output, apply):
+        return MODULE.create_snapshot(data_dirs, output, apply, proc_root=self.proc_root)
 
     def tearDown(self):
         self.temp.cleanup()
 
     def test_dry_run_inventories_complete_state_without_writing_archive(self):
-        result = MODULE.create_snapshot([("data", self.data)], self.archive, False)
+        result = self.create_snapshot([("data", self.data)], self.archive, False)
         self.assertEqual(result["device_count"], 2)
         self.assertEqual(result["orphan_count"], 1)
         self.assertFalse(self.archive.exists())
@@ -86,13 +91,13 @@ class ServerStateSnapshotTests(unittest.TestCase):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with self.assertRaisesRegex(MODULE.SnapshotError, "active Server"):
-                MODULE.create_snapshot([("data", self.data)], self.archive, False)
+                self.create_snapshot([("data", self.data)], self.archive, False)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
 
     def test_create_verify_and_restore_preserve_data_identity(self):
-        created = MODULE.create_snapshot([("data", self.data)], self.archive, True)
+        created = self.create_snapshot([("data", self.data)], self.archive, True)
         self.assertEqual(self.archive.stat().st_mode & 0o777, 0o600)
         report, contents = MODULE.verify_snapshot(self.archive, created["archive_sha256"])
         self.assertEqual(report["device_count"], 2)
@@ -132,13 +137,13 @@ class ServerStateSnapshotTests(unittest.TestCase):
         corrupt.write_bytes(b"{redacted-invalid-json")
         os.chmod(marker, 0o600)
         os.chmod(corrupt, 0o600)
-        created = MODULE.create_snapshot([("data", self.data)], self.archive, True)
+        created = self.create_snapshot([("data", self.data)], self.archive, True)
         parent = self.root / "round-trip"
         parent.mkdir(mode=0o700)
         restored = parent / "state"
         MODULE.restore_snapshot(self.archive, [("data", restored)], created["archive_sha256"], True)
         second_archive = self.output_dir / "server-state-roundtrip.tar.gz"
-        second = MODULE.create_snapshot([("data", restored)], second_archive, True)
+        second = self.create_snapshot([("data", restored)], second_archive, True)
         first_report, first_contents = MODULE.verify_snapshot(self.archive)
         second_report, second_contents = MODULE.verify_snapshot(second_archive)
         self.assertEqual(set(first_contents), set(second_contents))
@@ -157,7 +162,7 @@ class ServerStateSnapshotTests(unittest.TestCase):
         self.assertEqual(second["archive_sha256"], second_report["archive_sha256"])
 
     def test_wrong_digest_tamper_and_public_archive_permissions_fail(self):
-        result = MODULE.create_snapshot([("data", self.data)], self.archive, True)
+        result = self.create_snapshot([("data", self.data)], self.archive, True)
         with self.assertRaisesRegex(MODULE.SnapshotError, "SHA256"):
             MODULE.verify_snapshot(self.archive, "0" * 64)
         os.chmod(self.archive, 0o644)
@@ -165,7 +170,7 @@ class ServerStateSnapshotTests(unittest.TestCase):
             MODULE.verify_snapshot(self.archive, result["archive_sha256"])
 
     def test_archive_content_tampering_fails_even_with_recomputed_outer_digest(self):
-        MODULE.create_snapshot([("data", self.data)], self.archive, True)
+        self.create_snapshot([("data", self.data)], self.archive, True)
         tampered = self.output_dir / "tampered.tar.gz"
         with tarfile.open(self.archive, "r:gz") as source, tarfile.open(tampered, "w:gz") as target:
             for member in source.getmembers():
@@ -184,20 +189,20 @@ class ServerStateSnapshotTests(unittest.TestCase):
     def test_corrupt_live_state_incomplete_and_secret_material_fail_closed(self):
         (self.data / "state-v2.json").write_text("{}", encoding="utf-8")
         with self.assertRaisesRegex(MODULE.SnapshotError, "persistence envelope"):
-            MODULE.create_snapshot([("data", self.data)], self.archive, False)
+            self.create_snapshot([("data", self.data)], self.archive, False)
         make_root(self.root / "other")
         (self.root / "other" / "stats.json").write_text(json.dumps({"servers": [], "admin_token": "synthetic"}), encoding="utf-8")
         with self.assertRaisesRegex(MODULE.SnapshotError, "secret-like"):
-            MODULE.create_snapshot([("data", self.root / "other")], self.archive, False)
+            self.create_snapshot([("data", self.root / "other")], self.archive, False)
 
     def test_symlink_special_files_and_nonempty_restore_targets_are_rejected(self):
         target = self.root / "outside"
         target.write_text("keep", encoding="utf-8")
         (self.data / "linked.json").symlink_to(target)
         with self.assertRaisesRegex(MODULE.SnapshotError, "symlink"):
-            MODULE.create_snapshot([("data", self.data)], self.archive, False)
+            self.create_snapshot([("data", self.data)], self.archive, False)
         (self.data / "linked.json").unlink()
-        result = MODULE.create_snapshot([("data", self.data)], self.archive, True)
+        result = self.create_snapshot([("data", self.data)], self.archive, True)
         destination = self.root / "nonempty"
         destination.mkdir()
         (destination / "keep").write_text("keep", encoding="utf-8")
@@ -238,7 +243,7 @@ class ServerStateSnapshotTests(unittest.TestCase):
         second_root = self.root / "second-data"
         make_root(second_root)
         multi_archive = self.output_dir / "multi-root.tar.gz"
-        multi_result = MODULE.create_snapshot(
+        multi_result = self.create_snapshot(
             [("data", self.data), ("tokens", second_root)], multi_archive, True
         )
         restore_parent = self.root / "safe-restore-parent"
@@ -263,23 +268,23 @@ class ServerStateSnapshotTests(unittest.TestCase):
         (self.data / "state-v2.json").unlink()
         (self.data / "state-v2.json~").unlink()
         with self.assertRaisesRegex(MODULE.SnapshotError, "Device v2 identity and replay state"):
-            MODULE.create_snapshot([("data", self.data)], self.archive, False)
+            self.create_snapshot([("data", self.data)], self.archive, False)
 
     def test_snapshot_refuses_private_key_or_token_material_and_unsafe_root_mode(self):
         (self.data / "extra.json").write_text(json.dumps({"nested": {"reporter_token": "synthetic"}}))
         os.chmod(self.data / "extra.json", 0o600)
         with self.assertRaisesRegex(MODULE.SnapshotError, "secret-like"):
-            MODULE.create_snapshot([("data", self.data)], self.archive, False)
+            self.create_snapshot([("data", self.data)], self.archive, False)
         (self.data / "extra.json").unlink()
         marker = b"-----BEGIN " + b"PRIVATE KEY-----"
         (self.data / "quarantined.corrupt").write_bytes(marker)
         os.chmod(self.data / "quarantined.corrupt", 0o600)
         with self.assertRaisesRegex(MODULE.SnapshotError, "secret-like"):
-            MODULE.create_snapshot([("data", self.data)], self.archive, False)
+            self.create_snapshot([("data", self.data)], self.archive, False)
         (self.data / "quarantined.corrupt").unlink()
         os.chmod(self.data, 0o770)
         with self.assertRaisesRegex(MODULE.SnapshotError, "state data root"):
-            MODULE.create_snapshot([("data", self.data)], self.archive, False)
+            self.create_snapshot([("data", self.data)], self.archive, False)
 
     def test_second_inventory_catches_legacy_writer_mutation(self):
         original = MODULE.scan_roots
@@ -295,7 +300,7 @@ class ServerStateSnapshotTests(unittest.TestCase):
 
         with patch.object(MODULE, "scan_roots", side_effect=mutate_between_scans):
             with self.assertRaisesRegex(MODULE.SnapshotError, "consistency snapshot window"):
-                MODULE.create_snapshot([("data", self.data)], self.archive, False)
+                self.create_snapshot([("data", self.data)], self.archive, False)
 
 
 if __name__ == "__main__":
