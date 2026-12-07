@@ -147,7 +147,11 @@ async function run(){
   });
   assert.match(staleOverview, /采集状态/);
   assert.match(staleOverview, /数据已过期/);
-  assert.match(staleOverview, /本地最近成功/);
+  assert.match(staleOverview, /数据已过期（最近成功：2026-12-07 \d{2}:\d{2}:\d{2}）/);
+  const overviewOrder = ['账号', '今日 Tokens', '累计 Tokens', '累计费用估算', '排名', '采集状态']
+    .map(label => staleOverview.indexOf(`<span>${label}</span>`));
+  assert.ok(overviewOrder.every((offset, index) => index === 0 || overviewOrder[index - 1] < offset));
+  assert.match(cssSource, /#deviceSelector\[hidden\] \+ \.dashboard-main\{grid-column:1 \/ -1\}/);
   const unavailableOverview = app.tokensOverviewMarkup({
     collector: {status: 'available'},
     last_good_snapshot: {account: {username: 'synthetic-demo'}, totals: {total_tokens: 987654321}, daily_records: []}
