@@ -24,7 +24,7 @@ SERVER_DIGEST = "sha256:" + "a" * 64
 CLIENT_DIGEST = "sha256:" + "b" * 64
 
 STEP_OUTPUT_KEYS = {
-    ("source", "trust"): {"SOURCE_SHA", "TRUSTED_PULL_REQUEST", "FULL_CI_RUN_ID"},
+    ("source", "trust"): {"SOURCE_SHA", "TRUSTED_PULL_REQUEST", "FULL_CI_RUN_ID", "FULL_CI_RUN_ATTEMPT", "FULL_CI_EVENT", "FULL_CI_BRANCH"},
     ("catalog", "lock"): {"revision", "schema_version", "sha256"},
     ("publish", "plan"): {"CANDIDATE_TAG", "CREATED", "PUBLISH_SERVER", "PUBLISH_CLIENT"},
     ("publish", "verify"): {"SERVER_DIGEST", "CLIENT_DIGEST"},
@@ -200,6 +200,9 @@ class CandidatePublisherOutputContractTests(unittest.TestCase):
         self.assertEqual(source_sha["type"], "string")
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertEqual(workflow["jobs"]["source"]["if"], "${{ github.ref == 'refs/heads/3.0' }}")
+        trust = next(step for step in workflow["jobs"]["source"]["steps"] if step.get("id") == "trust")
+        self.assertIn("--policy production-mainline", trust["run"])
+        self.assertIn("exact successful branch CI", trust["name"])
         publish = workflow["jobs"]["publish"]
         self.assertEqual(publish["environment"]["name"], "hardwarestatus-3.0-candidate-publish")
         self.assertEqual(publish["permissions"], {"contents": "read", "packages": "write"})
@@ -276,6 +279,15 @@ class CandidatePublisherOutputContractTests(unittest.TestCase):
         state_machine = (ROOT / "scripts/candidate_publish_state.py").read_text(encoding="utf-8")
         self.assertIn('print(f"SERVER_DIGEST={server.digest}")', state_machine)
         self.assertIn('print(f"CLIENT_DIGEST={client.digest}")', state_machine)
+
+    def test_production_source_gate_is_distinct_from_preview_pr_head_policy(self):
+        workflow = parse_workflow(PUBLISHER_3_2_PATH)
+        trust = next(step for step in workflow["jobs"]["source"]["steps"] if step.get("id") == "trust")
+        self.assertIn("production-mainline", trust["run"])
+        validator = (ROOT / "scripts/validate_candidate_source.py").read_text(encoding="utf-8")
+        self.assertIn("source must be the exact merge commit", validator)
+        self.assertIn("no push CI run exists for the exact source SHA", validator)
+        self.assertIn("preview-pr", validator)
 
     def test_state_machine_verify_mode_emits_both_registry_digests(self):
         state_machine = publish_state_tests.MODULE
