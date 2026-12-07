@@ -77,9 +77,14 @@ func main() {
 	}
 	opts.AdminToken = envAlias("HARDWARESTATUS_ADMIN_TOKEN", "ADMIN_TOKEN", "")
 	opts.CORSOrigin = envAlias("HARDWARESTATUS_ADMIN_CORS_ORIGIN", "ADMIN_CORS_ORIGIN", "")
+	writerLock, err := acquirePersistenceWriterLock(opts)
+	if err != nil {
+		fatalf("persistence writer lock: %v", err)
+	}
 
 	app, err := NewApp(opts)
 	if err != nil {
+		writerLock.Close()
 		fatalf("start: %v", err)
 	}
 	app.StartBackground()
@@ -128,6 +133,7 @@ func main() {
 	_ = httpServer.Shutdown(shutdownContext)
 	cancel()
 	app.Close()
+	writerLock.Close()
 	if fatalErr != nil {
 		os.Exit(1)
 	}

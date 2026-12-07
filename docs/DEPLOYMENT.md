@@ -17,9 +17,13 @@ and bundle hash.
 
 Record the current Server/Client image digests, Compose/configuration revision,
 mounts, network/PID/security options, and Device v2 identities. Make a private,
-checksummed copy of the Server state file and its `~` backup while avoiding a
-concurrent write. Retain the old images and configuration until the candidate
-is accepted.
+checksummed JSON state snapshot of the complete Server data directory while
+avoiding a concurrent write. This includes `stats.json`, `state-v2.json`,
+`tokens-state-v1.json`, their `~` backups, Tokens revocation markers, and
+quarantined corruption evidence when present. Registry, credentials, TLS
+material, and configuration are separate deployment inputs and must be backed
+up through their own protected procedure. Retain the old images and matching
+configuration until the candidate is accepted.
 
 Do not share writable Server state between qualification and production
 projects. Preserve existing read-only mounts, tmpfs, device mappings, TLS/SSH
@@ -51,6 +55,16 @@ written.
    reads as collection cycles. Verify online/non-stale lifecycle, enabled
    component freshness, and relevant resource diagnostics.
 
+For a Server version transition, freeze all Server state writers first, create
+and verify the full JSON state snapshot, deploy the qualified Server while
+retaining the existing Physical Client images, and check restored history,
+Device IDs/replay generations, Tokens state, persistence health, and natural
+reports before considering any Client upgrade. The JSON snapshot covers the
+configured state data roots only; Compose, Device Registry, credential files,
+legacy mapping, TLS keys/certificates, and Client-local configuration are
+separate inputs with their own protected backup procedure. A state snapshot
+alone is not a complete deployable rollback set.
+
 For a controlled Server restart, verify restored state is diagnosed as stale
 until a natural new report is accepted. Do not manufacture failures on live
 hardware merely to exercise a diagnostic branch.
@@ -78,16 +92,134 @@ For database rollback, retain the consistent pre-upgrade snapshot and old immuta
 
 ## Rollback
 
-Rollback is a versioned set, not simply stopping the new Client:
+### Server rollback
 
-1. Stop the newer Client and confirm the identity has no writer.
-2. Stop the newer Server.
-3. Restore the matching prior Server/Client images, Compose/configuration, and
-   the pre-upgrade state plus its `~` backup.
-4. Validate Compose, start the prior Server, then start the matching Client.
-5. Confirm one writer, fresh accepted reports, and expected diagnostics.
+1. Stop the newer Server and every other writer for the same state roots; do
+   not start the old Server against the new state.
+2. Preserve the failed/newer state as a separate, checksummed snapshot for
+   diagnosis. Never overwrite it with the pre-upgrade snapshot.
+3. Verify the frozen pre-upgrade snapshot and restore the complete state set
+   into an empty target. Do not restore only `stats.json` or only
+   `state-v2.json`.
+4. Restore the matching old Server image digest, Compose, configuration,
+   Device Registry, credentials, legacy mapping, TLS/proxy contract, and
+   service ownership from their separately protected backup set.
+5. Validate the rendered Compose and restored state/permissions, start the old
+   Server, and confirm persistence health, Device identities, replay state,
+   history and Tokens state before allowing one matching Client writer.
+6. Confirm fresh natural reports and expected diagnostics. If reports were
+   accepted after the snapshot freeze point, restoring the old snapshot loses
+   those later writes; rollback is not guaranteed lossless.
+
+Do not treat a compatible JSON syntax or `version: 2` marker as proof that a
+newer Server can be downgraded. Stop and retain the failed state if the exact
+old image/configuration has not been qualified to read the restored snapshot.
+
+### Independent Physical Client rollback (GK50 or RS820+)
+
+If one Client upgrade fails while the Server remains healthy, roll back only
+that host:
+
+1. Stop that host's new Client and verify its Device ID has no active writer.
+2. Restore that host's recorded prior Client digest, Compose/configuration,
+   local collector state and trust material. Keep the same Device ID and its
+   authorized Device Token unless rotation is independently required.
+3. Start only that host's prior Client, verify its actual image/configuration,
+   and wait for fresh natural reports.
+4. Leave the other Client and Server untouched. Do not roll back the Server
+   unless an independently verified Server incompatibility or state defect
+   requires the separate Server rollback procedure above.
+
+Never run old and new Clients concurrently with the same Device ID/token. The
+rollback set must identify GK50 and RS820+ separately; a failure on one host
+does not authorize changing the other host's writer.
 
 The state format still uses `version: 2`, but that string is not a downgrade
 guarantee. The first collection-diagnostics state written after 2.7 is not a
 qualified input for an exact pre-change 2.7 Server. Never clear persistence or
 replay protection to force a downgrade; use the captured pre-upgrade state.
+
+The snapshot-tool code tests use representative synthetic JSON state, including
+Physical identities, history projection, a non-empty Tokens last-good snapshot,
+orphan evidence, backups, a revocation marker, and quarantined corruption
+evidence. They prove the tool's archive round trip, not a live 3.1-to-3.2
+Server migration. No authorized production-state copy was used for this
+code-level qualification. Restoring and restarting the exact 3.1 production
+dataset on the exact 3.2 image remains a field qualification prerequisite, not
+an automated PASS.
+
+## State snapshot and qualification preflight
+
+The Server holds an exclusive `.hardwarestatus-server-writer.lock` in each
+configured persistence directory for its process lifetime. Older Servers are
+also checked by process identity and open file descriptors. If process-table
+visibility is insufficient to rule out a writer, the tool fails closed; run it
+with an appropriately authorized account rather than weakening that check.
+The snapshot tool is explicit-path only and defaults to a read-only inventory
+or dry-run:
+
+```sh
+python3 scripts/server_state_snapshot.py inventory \
+  --data-dir data=/absolute/path/to/server-data
+python3 scripts/server_state_snapshot.py create \
+  --data-dir data=/absolute/path/to/server-data \
+  --output /absolute/path/inside-a-0700-directory/server-state.tar.gz
+```
+
+After all Server writers have been stopped, inspect the dry-run counts and then
+add `--apply`. The tool refuses an active Server/lock, symlinks, special or
+world-writable state files, malformed JSON state, an unsafe destination, and
+any overwrite. The archive is owner-only and contains a manifest with SHA-256,
+size, mode, UID/GID for every entry. Verify it before transfer or restore:
+
+```sh
+python3 scripts/server_state_snapshot.py verify \
+  --archive /absolute/path/server-state.tar.gz --expected-sha256 <64-lowercase-hex>
+python3 scripts/server_state_snapshot.py restore \
+  --archive /absolute/path/server-state.tar.gz \
+  --expected-sha256 <64-lowercase-hex> \
+  --target-dir data=/absolute/path/to/an-empty-target
+```
+
+Restore is a dry-run until `--apply`; it never overwrites a non-empty target.
+Each destination must be distinct and non-overlapping, with an existing parent
+that is not group/world writable. Keep every Server writer stopped throughout
+the restore window and until ownership/configuration checks are complete.
+The tool records source ownership but intentionally does not restore arbitrary
+UID/GID. Apply the reviewed Server service ownership explicitly, then verify it
+before starting the matching image. Configuration, Device Registry,
+credentials, and legacy mappings are not copied by this data-only archive and
+must be versioned/backed up separately. A snapshot cannot preserve reports
+accepted after its freeze point; restoring it may lose those later writes.
+
+For a 3.2 production candidate, source trust is stricter than Preview trust:
+the source must be the exact merge commit of a same-repository PR to `3.0`, be
+reachable from `3.0`, and have a successful complete `push` CI attempt for that
+same SHA on `3.0`. Preview PR-head qualification remains separate. The 3.2
+Publisher creates a paired qualification Artifact only after the published
+Server and Client validation job succeeds. Before deployment, download that
+Artifact from its exact Publisher run and verify it; this checks the GitHub
+Artifact digest, exact workflow attempts and required jobs, merged source,
+current candidate tags, and live GHCR index → amd64 manifest → config chains.
+It is a preflight only; it never deploys:
+
+```sh
+PUBLISHER_RUN_ID=<run-id>
+SOURCE_SHA=<40-lowercase-hex>
+RUN_ATTEMPT=<attempt>
+ARTIFACT_NAME="hardwarestatus-3.2-qualification-${SOURCE_SHA}-${PUBLISHER_RUN_ID}-${RUN_ATTEMPT}"
+ARTIFACT_ID="$(gh api "repos/404404/HardwareStatus/actions/runs/${PUBLISHER_RUN_ID}/artifacts" \
+  --jq ".artifacts[] | select(.name == \"${ARTIFACT_NAME}\") | .id")"
+gh api "repos/404404/HardwareStatus/actions/artifacts/${ARTIFACT_ID}/zip" \
+  > ./qualification-artifact.zip
+GH_TOKEN="$(gh auth token)" python3 scripts/verify_candidate_qualification.py \
+  --artifact-id "$ARTIFACT_ID" \
+  --artifact-zip "$PWD/qualification-artifact.zip"
+```
+
+Use the exact ZIP downloaded from the Artifact endpoint; do not substitute a
+copied JSON record or re-created archive. Any missing/failed/cancelled attempt, partial publication,
+mixed source pair, tampered record, changed tag, unavailable registry digest,
+or missing CI job fails closed. GHCR is not treated as an atomic two-image
+transaction. The qualification record is neither a formal release nor a
+deployment authorization.
