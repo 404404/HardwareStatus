@@ -40,6 +40,20 @@ MAX_FDS_PER_PROCESS = 65_536
 MAX_XATTR_BYTES_PER_ENTRY = 256 << 10
 MAX_XATTR_BYTES_TOTAL = 8 << 20
 LABEL_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+UNSUPPORTED_ACL_XATTR_PREFIXES = (
+    "system.syno_acl_",
+    "system.posix_acl_",
+    "trusted.syno_acl_",
+    "trusted.posix_acl_",
+)
+UNSUPPORTED_ACL_XATTR_NAMES = {
+    "system.nfs4_acl",
+    "security.nfs4_acl",
+    "trusted.nfs4_acl",
+    "security.ntacl",
+    "trusted.ntacl",
+    "user.ntacl",
+}
 SERVER_STATE_ENV = {
     "stats": ("HARDWARESTATUS_STATS_PATH", "STATS_PATH"),
     "state": ("HARDWARESTATUS_PERSISTENCE_PATH", "PERSISTENCE_PATH"),
@@ -76,6 +90,29 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _unsupported_acl_xattr_names(names) -> list[str]:
+    return sorted({
+        name for name in names
+        if isinstance(name, str) and (
+            name.lower().startswith(UNSUPPORTED_ACL_XATTR_PREFIXES)
+            or name.lower() in UNSUPPORTED_ACL_XATTR_NAMES
+        )
+    })
+
+
+def _reject_unsupported_acl_xattrs(names, *, context: str) -> None:
+    if _unsupported_acl_xattr_names(names):
+        raise SnapshotError(f"{context} contains unsupported POSIX or DSM ACL metadata")
+
+
+def _check_acl_metadata_supported(path: pathlib.Path, *, context: str) -> None:
+    try:
+        names = os.listxattr(path, follow_symlinks=False)
+    except (AttributeError, OSError) as exc:
+        raise SnapshotError(f"{context} permission metadata could not be completely inspected") from exc
+    _reject_unsupported_acl_xattrs(names, context=context)
+
+
 def _read_xattrs(path: pathlib.Path) -> list[dict[str, str]]:
     if not hasattr(os, "listxattr") or not hasattr(os, "getxattr"):
         raise SnapshotError("extended attribute and ACL inspection is unsupported")
@@ -83,6 +120,7 @@ def _read_xattrs(path: pathlib.Path) -> list[dict[str, str]]:
         names = sorted(os.listxattr(path, follow_symlinks=False))
         if len(names) > 256:
             raise SnapshotError("extended attribute count exceeds the safety limit")
+        _reject_unsupported_acl_xattrs(names, context="source state")
         result = []
         total = 0
         for name in names:
@@ -849,6 +887,11 @@ def metadata_inventory(data_dirs: list[tuple[str, pathlib.Path]]) -> dict:
         "consistency": "non_consistent_metadata_only",
         "data_consistent": False,
         "warning": "files may change while this metadata inventory is collected; not a snapshot or restore backup",
+        "dsm_acl_support": "unsupported",
+        "unsupported_acl_metadata": [
+            {"path": item["path"], "xattr_names": _unsupported_acl_xattr_names(item["xattr_names"])}
+            for item in entries if _unsupported_acl_xattr_names(item["xattr_names"])
+        ],
         "entry_count": len(entries),
         "bytes_observed": total_bytes,
         "entries": entries,
@@ -1175,6 +1218,9 @@ def verify_snapshot(path: pathlib.Path, expected_sha256: str | None = None) -> t
                         or item["mode"] > 0o7777 or item["mode"] & (0o022 | 0o7000)):
                     raise SnapshotError("snapshot root metadata is unsafe")
                 decoded_xattrs = _decode_xattrs(item.get("xattrs"))
+                _reject_unsupported_acl_xattrs(
+                    (name for name, _ in decoded_xattrs), context="snapshot archive"
+                )
                 xattr_total += sum(len(value) for _, value in decoded_xattrs)
                 roots_by_label[label] = item
             if set(roots_by_label) != set(labels):
@@ -1200,6 +1246,9 @@ def verify_snapshot(path: pathlib.Path, expected_sha256: str | None = None) -> t
                         or record.get("uid") != member.uid or record.get("gid") != member.gid):
                     raise SnapshotError("snapshot member metadata does not match its manifest")
                 decoded_xattrs = _decode_xattrs(record.get("xattrs"))
+                _reject_unsupported_acl_xattrs(
+                    (name for name, _ in decoded_xattrs), context="snapshot archive"
+                )
                 xattr_total += sum(len(value) for _, value in decoded_xattrs)
                 if xattr_total > MAX_XATTR_BYTES_TOTAL:
                     raise SnapshotError("snapshot extended attributes exceed the safety limit")
@@ -1264,11 +1313,15 @@ def restore_snapshot(
         parent_info = os.lstat(parent)
         if (not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_mode & (0o022 | 0o7000)):
             raise SnapshotError("restore target parent is writable by group/world or has unsafe permissions")
+        # The immediate existing parent is the only directory whose ACL is
+        # inherited by a newly restored child. Parent creation is forbidden.
+        _check_acl_metadata_supported(parent, context="restore target parent")
         if target.exists():
             target_info = os.lstat(target)
             if (not stat.S_ISDIR(target_info.st_mode) or target_info.st_mode & (0o022 | 0o7000)
                     or any(target.iterdir())):
                 raise SnapshotError("restore target must be absent or empty; refusing overwrite")
+            _check_acl_metadata_supported(target, context="restore target")
     if not apply:
         return {"mode": "dry-run", "consistency": "archive-verified-source-consistency-recorded",
                 "archive_sha256": report["archive_sha256"],
@@ -1346,7 +1399,8 @@ def restore_snapshot(
             "entry_count": report["entry_count"], "device_count": report["device_count"],
             "orphan_count": report["orphan_count"], "owner_restored": True,
             "extended_attributes_verified": True, "extended_attribute_count": restored_xattrs,
-            "dsm_acl_field_qualification": "not_performed"}
+            "dsm_acl_field_qualification": "unsupported",
+            "unsupported_acl_metadata_present": False}
 
 
 def manifest_root_mode(manifest: dict, label: str) -> int:
