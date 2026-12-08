@@ -1,8 +1,16 @@
 # Changelog
 
-## Unreleased — HardwareStatus
+## Unreleased — HardwareStatus 3.2 documentation-freeze draft
 
-### Proposed for 3.0 (not released)
+The proposed 3.2 notes are maintained in [English](docs/RELEASE_NOTES_3.2.md)
+and [Chinese](docs/zh-CN/RELEASE_NOTES_3.2.md). Version 3.2 is not formally
+released; no release date, production digest, tag, or Publisher run is asserted.
+
+The 3.0 candidate notes below are historical records from their original
+pre-release review period, not the current status of the 3.0/3.1 production
+line.
+
+### Historical engineering record — 3.0 pre-release proposal
 
 - Add a fixed generic UniFi gateway collection strategy with optional
   Catalog-verified model adapters; profile values are hints, never hardware
@@ -13,10 +21,11 @@
 - Keep old UDW/UCG Max profile hints compatible and preserve RC3 RPS, port,
   SMART, and other collector behavior.
 
-These changes remain subject to PR review, full CI, protected candidate
-publication, and field qualification. They do not announce a 3.0 release.
+At the time this entry was written, these changes were still subject to PR
+review and candidate qualification. Later 3.0/3.0.1/3.1 qualification and
+production records are separate from this historical note.
 
-### Proposed for 3.0.1 security maintenance (not released)
+### Historical engineering record — 3.0.1 security maintenance
 
 - Rebuild the paired Server and Client from the reviewed 3.0 baseline with the
   BusyBox security package floor already pinned by the Dockerfiles:
@@ -25,8 +34,10 @@ publication, and field qualification. They do not announce a 3.0 release.
   vulnerability scans, and the existing Device v2 and compatibility gates for
   both images before any candidate is eligible for field qualification.
 
-This is a proposed maintenance candidate only. It is not a published 3.0.1
-release, does not move stable/latest, and does not authorize deployment.
+The bullets record the maintenance candidate contract. See
+[`docs/RELEASE_3_0_1_SECURITY.md`](docs/RELEASE_3_0_1_SECURITY.md) for the
+separate 3.0.1 qualification record; this changelog entry does not establish a
+3.2 image identity or release state.
 
 ### Changed
 

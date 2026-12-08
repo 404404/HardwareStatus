@@ -1,33 +1,48 @@
 # HardwareStatus documentation
 
-[中文文档](zh-CN/README.md) · [Repository](https://github.com/404404/HardwareStatus)
+[中文文档](zh-CN/README.md) · [Repository](https://github.com/404404/HardwareStatus) · [English README](../README_EN.md)
 
-These documents describe the current `2.0` main branch after the 2.7 release
-and the first collection-diagnostics work merged in PR #37. They describe
-current source behavior. PR #40 carries proposed HardwareStatus 3.0 work; it is
-not merged or released by this documentation change. Nothing here replaces
-candidate provenance or protected publication requirements.
+These documents describe the current PR #61 source candidate. The 3.2 line is not a formal release and has no production image digest or release date yet. Code/CI qualification, synthetic browser qualification, and real-target field qualification are distinct. See the [3.2 Release Notes draft](RELEASE_NOTES_3.2.md) for the current scope and known limitations.
 
-The canonical product, new deployment resources, and future GHCR packages are
-HardwareStatus. Compatibility interfaces remain available during migration;
-see [Rename compatibility](RENAME_COMPATIBILITY.md) and the root [README](../README_EN.md).
+The canonical project, deployment resources, and new GHCR packages use HardwareStatus names. Retained `hermesstatus` inputs and paths are compatibility contracts; see [Rename compatibility](RENAME_COMPATIBILITY.md).
 
 | Document | Purpose |
 | --- | --- |
-| [Architecture](ARCHITECTURE.md) | Components, one-projection data flow, identity, diagnostics, and boundaries. |
-| [Configuration](CONFIGURATION.md) | Server, Device v2, unified Client, optional collectors, and compatibility names. |
-| [Device configuration](DEVICE_CONFIGURATION.md) | Registry identity, credential files, strict config, and reviewed mounts. |
-| [Deployment](DEPLOYMENT.md) | Immutable images, upgrade sequence, verification, persistence, and rollback. |
-| [Security](SECURITY.md) | Trust boundaries, secrets, TLS/SSH, and least privilege. |
-| [Operations](OPERATIONS.md) | Freshness, diagnostics, backup/recovery, and troubleshooting. |
-| [Development](DEVELOPMENT.md) | Checks, documentation expectations, and PR workflow. |
-| [Rename compatibility](RENAME_COMPATIBILITY.md) | Canonical names, retained aliases, and safe single-writer migration. |
-| [HardwareStatus 3.0 integration](HARDWARESTATUS_3.0.md) | Generic UniFi gateway behavior, UDM SE evidence, storage semantics, and compatibility limits for the proposed candidate. |
-| [2.8 Candidate publication](CANDIDATE_PUBLICATION_2_8.md) | Exact-SHA source trust, CI gates, immutable images, and protected approval. |
-| [EasyTier design](design/EASYTIER_MONITORING.md) | Read-only collection, aggregate/display bounds, and uncertainty. |
-| [Hardware design](design/HARDWARE_MONITORING.md) | SMART, filesystems, resource diagnostics, and safe fallbacks. |
-| [Client runtime compatibility](design/CLIENT_RUNTIME_COMPATIBILITY.md) | Historical 2.8 Python 3.8 contract, proposed 3.0 Python 3.14/Alpine 3.24 baseline, and DSM qualification boundary. |
-| [UniFi design](design/UNIFI_MONITORING.md) | Catalog authority, runtime identity, WAN/port ownership, and read-only transport. |
-| [Tokens.ci global module](TOKENSCI_GLOBAL_MODULE.md) | Server-only public-profile collector, privacy boundary, cached API, and Global-scope UI. |
+| [Architecture](ARCHITECTURE.md) | Physical/Virtual roles, Collector/target/source, identity, API, status semantics, and data flow. |
+| [Configuration](CONFIGURATION.md) | Server/Registry, Physical and Virtual Client modes, collector sources, credential boundaries, examples. |
+| [Device configuration](DEVICE_CONFIGURATION.md) | Registry authority, per-device identity, trust files, reviewed mounts, and preflight. |
+| [Unified Client config](UNIFIED_CLIENT_CONFIG.md) | Strict JSON Client config, compatibility, Collector constraints, and platform notes. |
+| [Deployment](DEPLOYMENT.md) | Digest-pinned paired images, upgrade order, backups, consistent JSON snapshots, restore and rollback. |
+| [Security](SECURITY.md) | Identity/scope, TLS/SSH/Reporter trust, secrets, least privilege, status boundaries. |
+| [Operations](OPERATIONS.md) | Lifecycle/freshness, per-Collector state, troubleshooting, snapshot and DSM ACL limits. |
+| [Tokens.ci Global](TOKENSCI_GLOBAL_MODULE.md) | Optional Server-only public profile collector, cached API, persistence, UI scope and privacy. |
+| [Virtual Client 3.2](design/VIRTUAL_CLIENT_3.2.md) | Per-site Client contract, independent Collector targets, Registry, Reporter, Preview and field qualification. |
+| [HardwareStatus 3.0 historical record](HARDWARESTATUS_3.0.md) | Historical 3.0 Catalog/UniFi/candidate evidence; status text is from that candidate period. |
+| [3.0.1 security qualification](RELEASE_3_0_1_SECURITY.md) | Historical security maintenance record; not a current 3.2 release identity. |
+| [3.2 Release Notes draft](RELEASE_NOTES_3.2.md) | Proposed, unreleased change summary since the last formal release. |
+| [Development](DEVELOPMENT.md) | Local/CI checks and PR workflow. |
+| [Candidate publication](COMPONENT_CANDIDATE_PUBLISHING.md) | Component-aware protected candidate release contract. |
+| [Runtime compatibility](design/CLIENT_RUNTIME_COMPATIBILITY.md) | Runtime/image gates and distinctions between CI and DSM qualification. |
+| [UniFi monitoring design](design/UNIFI_MONITORING.md) | Read-only sources, identity and Catalog authority. |
+| [EasyTier monitoring design](design/EASYTIER_MONITORING.md) | Local observations, bounded semantics, and uncertainty. |
+| [Hardware monitoring design](design/HARDWARE_MONITORING.md) | SMART, filesystem, resource diagnostics and safe fallbacks. |
 
-Keep English and Chinese documents semantically synchronized in one change.
+## HardwareStatus 3.2 browser captures
+
+The images below are actual Chromium screenshots generated by the PR #61 CI browser job using the checked-in fixture generator. They show synthetic-only data (six Physical and six Virtual sample devices plus a fabricated Tokens profile), and the browser recorded zero external requests. Source SHA `6fc610935853db5236a3367dafd2605bf8339e21`, CI run [47855396777](https://github.com/404404/HardwareStatus/actions/runs/47855396777), browser Artifact ID `16075277846`. The artifact’s browser measurement record identifies Chromium `158.0.8127.18`; it tested seven viewport widths and seven Physical/Virtual count combinations. These are source-render screenshots, not live production UI or Virtual field qualification.
+
+| Capture | Screenshot |
+| --- | --- |
+| One Physical + one Virtual, 1920 px | ![Synthetic Physical and Virtual overview at 1920 px](images/3.2/dashboard-physical-virtual-1920.png) |
+| Six Physical + six Virtual, 1920 px | ![Synthetic six-per-scope overview at 1920 px](images/3.2/dashboard-six-each-1920.png) |
+| Six per scope, mobile 390 px | ![Synthetic responsive dashboard at 390 px](images/3.2/dashboard-mobile-390.png) |
+| Diagnostics page, 3840 px viewport with bounded content | ![Diagnostics content width at 3840 px](images/3.2/diagnostics-max-width-3840.png) |
+| Tokens Global page | ![Synthetic Tokens Global page](images/3.2/tokens-global-page.png) |
+
+The current CI artifact captured the overview, Diagnostics, and Tokens pages. Hardware, UniFi, Docker, Lucky, and EasyTier detail-page screenshots are not included; their layout was measured by the CI browser test, but screenshots for those views remain to be added if a page-specific documentation need is identified. The README does not reuse historical production screenshots as 3.2 evidence.
+
+Screenshot file hashes and provenance are recorded in [`images/3.2/README.md`](images/3.2/README.md).
+
+## Language and scope
+
+English and Chinese user-facing architecture, configuration, deployment, security, operations, and release-note documents are maintained together. Detailed design/history records retain their original scope and are labeled as historical where appropriate. Documentation never replaces the exact-source CI, protected image qualification, or required operator/field acceptance.

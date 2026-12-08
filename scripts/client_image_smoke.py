@@ -1283,7 +1283,7 @@ def run_smoke(arguments):
                 or arguments.catalog_revision != CLIENT_3_0_1["catalog_revision"]
                 or arguments.catalog_schema_version != CLIENT_3_0_1["catalog_schema_version"]
                 or arguments.catalog_sha256 != CLIENT_3_0_1["catalog_sha256"]):
-            raise SmokeFailure("3.1 compatibility smoke must use the trusted production 3.0.1 Client and Catalog")
+            raise SmokeFailure("3.0.1 compatibility smoke must use the trusted production Client and Catalog")
     if arguments.client_baseline_3_0_1:
         identity = verify_fixed_3_0_1_client_identity(arguments.client_image)
         client_image = _check_image(

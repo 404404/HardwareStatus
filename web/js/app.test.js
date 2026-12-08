@@ -51,13 +51,15 @@ async function run(){
   assert.equal(app.usageBand(normal.resources.memoryPercent), 'medium');
   assert.equal(app.usageBand(normal.resources.diskPercent), 'high');
   assert.equal(app.normalizePageName('home'), 'home');
+  assert.equal(app.normalizePageName('devices'), 'devices');
   assert.equal(app.normalizePageName('hardware'), 'hardware');
   assert.equal(app.normalizePageName('docker'), 'docker');
   assert.equal(app.normalizePageName('lucky'), 'lucky');
   assert.equal(app.normalizePageName('unifi'), 'unifi');
   assert.equal(app.normalizePageName('diagnostics'), 'diagnostics');
   assert.equal(app.normalizePageName('unexpected'), 'home');
-  assert.equal(app.pageFromHash(''), 'home');
+  assert.equal(app.pageFromHash(''), 'devices');
+  assert.equal(app.pageFromHash('#devices'), 'devices');
   assert.equal(app.pageFromHash('#home'), 'home');
   assert.equal(app.pageFromHash('#hardware'), 'hardware');
   assert.equal(app.pageFromHash('#docker'), 'docker');
@@ -74,10 +76,123 @@ async function run(){
   assert.equal(app.parseDashboardHash('#home?device=%3Cscript%3E').deviceId, null);
   assert.equal(app.canonicalDashboardHash('docker', 'device-alpha'), '#docker?device=device-alpha');
   assert.equal(app.canonicalDashboardHash('diagnostics', null), '#diagnostics');
+  assert.equal(app.canonicalDashboardHash('devices', 'device-alpha'), '#devices');
+  assert.equal(app.canonicalDashboardHash('tokens', 'device-alpha'), '#tokens');
   assert.equal(app.canonicalDashboardHash('unexpected', null), '#home');
   assert.equal(app.validDeviceId('device-alpha'), true);
   assert.equal(app.validDeviceId('DEVICE-ALPHA'), false);
   assert.equal(app.validDeviceId('<script>'), false);
+  const virtualDevice = {
+    device_id: 'site-68', display_name: 'Site 68', client_type: 'virtual',
+    configured_collectors: ['unifi'], status: 'online', cpu: 99,
+    memory_total: 123, hdd_total: 456,
+    unifi: {status: 'available', updated_at: '2026-12-06T00:00:00Z'}
+  };
+  const virtualCard = app.globalDeviceCardMarkup(virtualDevice);
+  assert.match(virtualCard, /Site 68/);
+  assert.doesNotMatch(virtualCard, /global-resource-rings|99%|123|456/);
+  assert.match(virtualCard, /UniFi/);
+  const physicalCard = app.globalDeviceCardMarkup(statsDocument('normal').servers[0]);
+  assert.match(physicalCard, /global-resource-rings/);
+  assert.doesNotMatch(app.globalDeviceCardMarkup({...virtualDevice, display_name: '<script>'}), /<script>/);
+  assert.equal(app.deviceConfiguredCollectors({...virtualDevice, configured_collectors: ['unifi', 'unknown']}).join(','), 'unifi');
+  assert.equal(app.collectorRuntimeState(virtualDevice, 'unifi'), 'not_observed');
+  assert.equal(app.collectorDataState(virtualDevice, 'unifi'), 'available');
+  assert.equal(app.collectorDataState({...virtualDevice, received_at: '2026-12-07T00:00:00Z', unifi: {}}, 'unifi'), 'not_observed');
+  assert.equal(app.collectorDataState({...virtualDevice, unifi: {status: 'available', updated_at: '2026-12-07T00:00:00Z', stale: true}}, 'unifi'), 'stale');
+  assert.equal(app.collectorDataState({...virtualDevice, configured_collectors: [], allowed_collectors: ['unifi']}, 'unifi'), 'disabled');
+  assert.equal(app.collectorConfigurationState({...virtualDevice, allowed_collectors: ['unifi'], configured_collectors: []}, 'unifi'), 'disabled');
+  assert.equal(app.collectorConfigurationState({...virtualDevice, allowed_collectors: ['unifi'], configured_collectors: []}, 'docker'), 'not_applicable');
+  assert.equal(app.collectorConfigurationState({...virtualDevice, allowed_collectors: ['unifi'], configured_collectors: []}, 'hardware'), 'not_applicable');
+  const legacyEmpty = {device_id: 'old-physical', client_type: 'physical', hardware: {}, docker: {}, lucky: {}, received_at: '2026-12-07T00:00:00Z'};
+  assert.deepEqual(app.deviceConfiguredCollectors(legacyEmpty), []);
+  assert.equal(app.collectorDataState(legacyEmpty, 'hardware'), 'not_observed');
+  assert.deepEqual(app.deviceConfiguredCollectors({...legacyEmpty, hardware: {updated_at: 'not-a-timestamp'}}), []);
+  const legacyObserved = {...legacyEmpty, lucky: {status: 'available', updated_at: '2026-12-07T00:00:00Z'}};
+  assert.deepEqual(app.deviceConfiguredCollectors(legacyObserved), ['lucky']);
+  assert.match(app.globalComponentRows(legacyObserved), /旧客户端未报告组件配置/);
+  assert.match(app.globalComponentRows(legacyObserved), /采集成功/);
+  const mixedHardwareDiagnostics = [
+    {domain: 'hardware', component: 'hardware', status: 'available'},
+    {domain: 'hardware', component: 'storage.physical_disks', status: 'degraded', code: 'smart_failed'}
+  ];
+  const mixedHardware = {device_id: 'p1', client_type: 'physical', configured_collectors: ['hardware', 'smart'], hardware: {updated_at: '2026-12-07T00:00:00Z', storage: {updated_at: '2026-12-07T00:00:00Z'}}, collection_diagnostics: mixedHardwareDiagnostics};
+  assert.equal(app.collectorDataState(mixedHardware, 'hardware'), 'available');
+  assert.equal(app.collectorDataState(mixedHardware, 'smart'), 'failed');
+  const filesystemFailure = {...mixedHardware, configured_collectors: ['filesystem'], collection_diagnostics: [
+    {domain: 'hardware', component: 'storage.filesystems', status: 'error'}
+  ]};
+  assert.equal(app.collectorDataState(filesystemFailure, 'filesystem'), 'failed');
+  const compactDeviceIds = app.sidebarCompactIds([
+    {device_id: 'gk50-site'}, {device_id: 'gk50-lab'}, {device_id: 'rs820'}
+  ]);
+  assert.equal(new Set(compactDeviceIds).size, 3);
+  assert.equal(compactDeviceIds[0], 'gk50-s');
+  assert.equal(compactDeviceIds[1], 'gk50-l');
+  assert.equal(compactDeviceIds[2], 'rs8');
+  const mixedSameComponent = {...mixedHardware, collection_diagnostics: [
+    {domain: 'unifi', component: 'unifi', status: 'available'},
+    {domain: 'unifi', component: 'api', status: 'degraded'}
+  ], configured_collectors: ['unifi'], unifi: {status: 'available'}};
+  assert.equal(app.collectorDataState(mixedSameComponent, 'unifi'), 'partial');
+  const failedStaleComponent = {...mixedSameComponent, collection_diagnostics: [
+    {domain: 'unifi', component: 'api', status: 'unavailable'}
+  ], unifi: {status: 'unavailable', stale: true}};
+  assert.match(app.globalComponentRows(failedStaleComponent), /采集失败 · 另有过期数据/);
+  assert.equal(app.collectorRuntimeState({...virtualDevice, configured_collectors: ['lucky'], lucky: {service: {state: 'stopped'}}}, 'lucky'), 'failed');
+  assert.equal(app.collectorRuntimeState({...virtualDevice, configured_collectors: ['easytier'], easytier: {node: {state: 'running'}}}, 'easytier'), 'running');
+  assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {api: {telemetry: {controller: {state: 'offline'}}}}}, 'unifi'), 'failed');
+  assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {api: {telemetry: {controller: {state: 'online'}}}}}, 'unifi'), 'running');
+  assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {api: {telemetry: {}}}}, 'unifi'), 'not_observed');
+  const firstReport = {device_id: 'new-physical', client_type: 'physical', configured_collectors: ['hardware'], hardware: {stale: true, error: {code: 'not_reported'}}};
+  assert.deepEqual(app.collectorDataEvidence(firstReport, 'hardware'), {state: 'not_observed', stale: false});
+  assert.equal(app.collectorDataState({...firstReport, hardware: {stale: true, error: {code: 'collector_failure'}}}, 'hardware'), 'failed');
+  assert.equal(app.collectorDataState({...firstReport, hardware: {stale: true, error: {code: 'not_reported'}, updated_at: '2026-12-08T00:00:00Z'}}, 'hardware'), 'not_observed');
+  const staleOverview = app.tokensOverviewMarkup({
+    collector: {status: 'stale', last_success_at: '2026-12-07T00:00:00Z'},
+    last_good_snapshot: {account: {username: 'fixture'}, daily_records: [], totals: {}, history_window_days: 90, upstream_is_stale: true}
+  });
+  assert.match(staleOverview, /采集状态/);
+  assert.match(staleOverview, /数据已过期/);
+  assert.match(staleOverview, /数据已过期（最近成功：2026-12-07 \d{2}:\d{2}:\d{2}）/);
+  const overviewOrder = ['账号', '今日 Tokens', '累计 Tokens', '累计费用估算', '排名', '采集状态']
+    .map(label => staleOverview.indexOf(`<span>${label}</span>`));
+  assert.ok(overviewOrder.every((offset, index) => index === 0 || overviewOrder[index - 1] < offset));
+  assert.match(cssSource, /#deviceSelector\[hidden\] \+ \.dashboard-main\{grid-column:1 \/ -1\}/);
+  const unavailableOverview = app.tokensOverviewMarkup({
+    collector: {status: 'available'},
+    last_good_snapshot: {account: {username: 'synthetic-demo'}, totals: {total_tokens: 987654321}, daily_records: []}
+  }, 'module_discovery_unavailable');
+  assert.match(unavailableOverview, /模块状态暂不可用/);
+  assert.doesNotMatch(unavailableOverview, /987,654,321|9\.88 亿 Tokens/);
+  assert.match(cssSource, /global-component-cell\{[^}]*white-space:normal/);
+  assert.match(cssSource, /global-component-cell\{[^}]*overflow-wrap:anywhere/);
+  assert.match(cssSource, /sidebar-collapsed \.sidebar-collapse-button\{display:inline-grid/);
+  assert.match(cssSource, /data-device-short/);
+  assert.match(cssSource, /max-width:720px/);
+  assert.match(appSource, /hardwarestatus\.sidebarWidth/);
+  assert.match(appSource, /hardwarestatus\.sidebarCollapsed/);
+  const sidebarPreferenceStore = new Map([
+    ['hardwarestatus.sidebarWidth', '322'],
+    ['hardwarestatus.sidebarCollapsed', 'false']
+  ]);
+  const sidebarStorage = {getItem: key => sidebarPreferenceStore.get(key) ?? null};
+  assert.deepEqual(app.sidebarLayoutPreferences(sidebarStorage, true, false, false), {
+    width: 322, manuallyCollapsed: false, autoCollapsed: true, collapsed: true, visuallyCollapsed: true
+  });
+  assert.deepEqual(app.sidebarLayoutPreferences(sidebarStorage, true, false, true), {
+    width: 322, manuallyCollapsed: false, autoCollapsed: false, collapsed: false, visuallyCollapsed: false
+  });
+  assert.deepEqual(app.sidebarLayoutPreferences(sidebarStorage, false, false, false), {
+    width: 322, manuallyCollapsed: false, autoCollapsed: false, collapsed: false, visuallyCollapsed: false
+  });
+  assert.equal(sidebarPreferenceStore.get('hardwarestatus.sidebarWidth'), '322');
+  assert.deepEqual(app.sidebarLayoutPreferences(sidebarStorage, false, true, false), {
+    width: 322, manuallyCollapsed: false, autoCollapsed: false, collapsed: false, visuallyCollapsed: false
+  });
+  assert.deepEqual(app.sidebarLayoutPreferences({getItem: key => key === 'hardwarestatus.sidebarWidth' ? '999' : 'true'}, false, false, false), {
+    width: null, manuallyCollapsed: true, autoCollapsed: false, collapsed: true, visuallyCollapsed: true
+  });
   assert.doesNotMatch(indexMarkup, /Lucky Monitoring|luckyHomeSummary|luckyHomeMeta/);
   assert.match(appSource, /<h2>EasyTier运行状态\/版本<\/h2>/);
   assert.match(appSource, /<h2>系统已运行时间<\/h2>/);
@@ -594,7 +709,7 @@ async function run(){
     identity: {model: 'UniFi Dream Machine PRO SE'}
   }}});
   assert.match(modelFallbackCards, /title="设备名称未观测">设备名称未观测<\/div>[\s\S]*<div class="card-subvalue" title="UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261204-1/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261207-2/);
   assert.match(systemCards, /<h2>内存<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>CPU 使用率<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>内存使用率<\/h2>/);
@@ -727,15 +842,14 @@ async function run(){
 	assert.match(unconfiguredDiagnostics, /EasyTier 预期已配置[\s\S]*否/);
 	assert.doesNotMatch(unconfiguredDiagnostics, /must-not-render/);
 	assert.doesNotMatch(unconfiguredDiagnostics, /192\.168\.68\.0\/24/);
-  const provenanceMarkup = app.buildProvenanceMarkup({
-    document: {schema_version: 2, build: {environment: 'staging', version: '2.3', revision: '0123456789abcdef', token: 'must-not-render'}},
-    host: {protocol_mode: 'device_v2'},
-    hardware: {client_build: {version: '2.3', revision: 'fedcba9876543210', protocol: 'device_v2'}}
+  const virtualDeviceInfo = app.deviceDiagnosticsMarkup({
+    host: {device_id: 'site-68', client_type: 'virtual', execution_location: 'runner-a', client_build: {version: '3.2-dev', revision: '0123456789abcdef'}},
+    hardware: {}
   });
-  assert.match(provenanceMarkup, /0123456789ab/);
-  assert.match(provenanceMarkup, /fedcba987654/);
-  assert.doesNotMatch(provenanceMarkup, /must-not-render/);
-  assert.doesNotMatch(provenanceMarkup, /preview/i);
+  assert.match(virtualDeviceInfo, /Virtual/);
+  assert.match(virtualDeviceInfo, /runner-a/);
+  assert.match(virtualDeviceInfo, /3\.2-dev/);
+  assert.match(virtualDeviceInfo, /0123456789ab/);
 
   const empty = app.buildViewModel(statsDocument('empty'));
   assert.equal(empty.profiles.length, 0);
@@ -874,6 +988,16 @@ async function run(){
   assert.match(escapedMarkup, /&lt;script&gt;/);
 
   assert.equal(app.buildViewModel({ servers: [] }).host, null);
+  const registrylessStats = {
+    servers: [{name: 'legacy-registryless', online4: true, online6: false, cpu: 17}]
+  };
+  assert.equal(app.dashboardPageForDocument(registrylessStats, 'devices', 'unknown'), 'home');
+  assert.equal(app.dashboardPageForDocument(registrylessStats, 'tokens', 'disabled'), 'home');
+  assert.equal(app.dashboardPageForDocument(registrylessStats, 'tokens', 'available'), 'tokens');
+  assert.equal(app.dashboardPageForDocument(registrylessStats, 'hardware', 'disabled'), 'hardware');
+  assert.equal(app.dashboardPageForDocument(statsDocument('normal'), 'devices', 'unknown'), 'devices');
+  assert.equal(app.dashboardPageForDocument(statsDocument('normal'), 'tokens', 'disabled'), 'devices');
+  assert.equal(app.buildViewModel(registrylessStats).host.name, 'legacy-registryless');
   const firstDisabled = { name: 'disabled', disabled: true };
   const firstEnabled = { name: 'enabled', disabled: false };
   assert.equal(app.selectSingleHost([firstDisabled, firstEnabled]).name, 'enabled');
@@ -1113,8 +1237,8 @@ async function run(){
   assert.match(css, /@media \(max-width:720px\)[\s\S]*\.detail-list\.unifi-summary\{grid-template-columns:1fr\}/);
   assert.match(css, /\.device-buttons\{[^}]*overflow-x:auto/);
   assert.match(css, /\.nav\{[^}]*overflow-x:auto/);
-  assert.match(css, /@media \(max-width:720px\)\{[\s\S]*\.device-buttons\{display:none\}/);
-  assert.match(css, /@media \(max-width:720px\)\{[\s\S]*\.device-select-label\{display:block\}/);
+  assert.match(css, /@media \(max-width:720px\)[\s\S]*\.device-buttons[^}]*display:flex/);
+  assert.match(css, /@media \(max-width:720px\)\{[\s\S]*\.device-select-label\{display:none\}/);
 
   assert.match(indexMarkup, /id="refreshButton"/);
   assert.match(indexMarkup, /id="deviceSelector"/);
@@ -1123,8 +1247,12 @@ async function run(){
   assert.match(indexMarkup, /id="deviceSelectionNotice"[^>]*aria-live="polite"/);
   assert.match(indexMarkup, /id="deviceDiagnosticsButton"[^>]*aria-haspopup="dialog"/);
   assert.match(indexMarkup, /id="deviceDiagnosticsModal"[^>]*hidden/);
-  assert.match(indexMarkup, /id="aboutButton"[^>]*aria-haspopup="dialog"/);
-  assert.match(indexMarkup, /id="aboutModal"[^>]*hidden/);
+  assert.doesNotMatch(indexMarkup, /aboutButton|aboutModal|aboutClose/);
+  assert.match(indexMarkup, /id="devicesTab"[^>]*data-page-target="devices"/);
+  assert.match(indexMarkup, /id="devicesPage"[^>]*data-page="devices"/);
+  assert.match(indexMarkup, /id="sidebarResizeHandle"/);
+  assert.match(indexMarkup, /id="deviceHeader"/);
+  assert.match(indexMarkup, /id="serverBuildFooter"/);
   assert.match(indexMarkup, /id="homeTab"[^>]*>主页<\/button>/);
   assert.match(indexMarkup, /id="hardwareTab"[^>]*>硬件信息<\/button>/);
   assert.match(indexMarkup, /id="dockerTab"[^>]*>Docker<\/button>/);
@@ -1182,8 +1310,14 @@ async function run(){
   assert.doesNotMatch(hardwareMarkup, /hardwareMemoryPrimary|hardwareMemorySecondary|hardwareMemoryTertiary/);
   assert.match(hardwareMarkup, /id="hardwareFilesystemsBody"/);
   assert.match(hardwareMarkup, /卷 \/ 文件系统/);
-  assert.match(indexMarkup, /css\/app\.css\?v=20261202-1/);
-  assert.match(indexMarkup, /js\/app\.js\?v=20261204-1/);
+  assert.match(indexMarkup, /css\/app\.css\?v=20261207-2/);
+  assert.match(indexMarkup, /js\/app\.js\?v=20261207-2/);
+  assert.match(cssSource, /--dashboard-content-max:1450px/);
+  assert.match(cssSource, /max-width:var\(--dashboard-content-max\)/);
+  assert.match(cssSource, /@container global-device-content \(min-width:894px\)/);
+  assert.match(cssSource, /@container global-device-content \(min-width:1348px\)/);
+  assert.doesNotMatch(cssSource, /global-device-grid\{display:grid;grid-template-columns:repeat\(auto-fit/);
+  assert.match(indexMarkup, /id="globalModuleStatus"[^>]*role="status"/);
   assert.match(indexMarkup, /id="tokensTab"[^>]*data-page-target="tokens"[^>]*hidden/);
   assert.match(indexMarkup, /id="tokensPage"[^>]*data-page="tokens"[^>]*hidden/);
   assert.match(hardwareMarkup, /id="hardwareDisksBody"/);
@@ -1224,7 +1358,7 @@ async function run(){
   assert.match(homeHardwareSource, /maxDiskBy\(physicalDisks, diskTemperatureC\)/);
   assert.match(homeHardwareSource, /maximumTemperature\(temperatureSensorEntries\(hardware\)\)/);
   assert.match(appSource, /function deviceDiagnosticsMarkup\(view\)/);
-  assert.match(appSource, /function buildProvenanceMarkup\(view\)/);
+  assert.doesNotMatch(appSource, /function buildProvenanceMarkup\(view\)/);
   assert.match(appSource, /function cpuDetailsForView\(hardware\)/);
   assert.match(appSource, /function cpuLogicalProcessorText\(cpu\)/);
   assert.match(css, /\.hardware-cpu-columns\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
@@ -1263,11 +1397,11 @@ async function run(){
   assert.match(appSource, /function diskSmartMarkup\(disk\)/);
   assert.match(appSource, /属性检查/);
   assert.doesNotMatch(
-    appSource.slice(appSource.indexOf('function deviceDiagnosticsMarkup'), appSource.indexOf('function buildProvenanceMarkup')),
+    appSource.slice(appSource.indexOf('function deviceDiagnosticsMarkup'), appSource.indexOf('function renderDeviceDiagnostics')),
     /source_ip|fqdn|token|digest|credential|Authorization/i
   );
   assert.match(appSource, /if\(!byId\('deviceDiagnosticsModal'\)\.hidden\) closeDeviceDiagnostics\(\)/);
-  assert.match(appSource, /else if\(!byId\('aboutModal'\)\.hidden\) closeAbout\(\)/);
+  assert.doesNotMatch(appSource, /aboutModal|aboutButton|openAbout|closeAbout/);
   assert.doesNotMatch(appSource, /renderDockerSummary|renderLuckyOverview/);
   const pageSwitchSource = appSource.slice(appSource.indexOf('function setActivePage'), appSource.indexOf('function detailRow'));
   assert.doesNotMatch(pageSwitchSource, /fetchStats|controller\.refresh|setInterval/);
@@ -1304,7 +1438,7 @@ async function run(){
   assert.match(appSource, /event\.target === byId\('profileModal'\)/);
 
   assert.equal(app.parseDashboardHash('#tokens?device=device-alpha').page, 'tokens');
-  assert.equal(app.canonicalDashboardHash('tokens', 'device-alpha'), '#tokens?device=device-alpha');
+  assert.equal(app.canonicalDashboardHash('tokens', 'device-alpha'), '#tokens');
   const tokenSnapshot = {
     account: {username: 'public-user', rank: 0},
     history_window_days: 90,

@@ -6,6 +6,8 @@
   "required": ["schema_version", "server", "device", "collectors"],
   "properties": {
     "schema_version": {"const": 1},
+    "mode": {"enum": ["physical", "virtual"], "default": "physical"},
+    "execution_location": {"type": "string", "minLength": 1, "maxLength": 128},
     "server": {
       "type": "object", "additionalProperties": false,
       "required": ["url", "verify_tls", "connect_timeout_seconds", "read_timeout_seconds"],
@@ -46,6 +48,30 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": {"properties": {"mode": {"const": "virtual"}}, "required": ["mode"]},
+      "then": {
+        "required": ["execution_location"],
+        "properties": {
+          "collectors": {
+            "properties": {
+              "hardware": {"properties": {"enabled": {"const": false}}},
+              "filesystem": {"properties": {"enabled": {"const": false}}, "not": {"required": ["probes"]}},
+              "smart": {"properties": {"enabled": {"const": false}}},
+              "docker": {"properties": {"enabled": {"const": false}}},
+              "hermes": {"properties": {"enabled": {"const": false}}}
+            },
+            "allOf": [
+              {"if": {"properties": {"unifi": {"properties": {"enabled": {"const": true}}}}}, "then": {"properties": {"unifi": {"required": ["target_id"]}}}},
+              {"if": {"properties": {"lucky": {"properties": {"enabled": {"const": true}}}}}, "then": {"properties": {"lucky": {"required": ["target_id"]}}}},
+              {"if": {"properties": {"easytier": {"properties": {"enabled": {"const": true}}}}}, "then": {"properties": {"easytier": {"required": ["target_id"]}}}}
+            ]
+          }
+        }
+      }
+    }
+  ],
   "$defs": {
     "enabled": {
       "type": "object", "additionalProperties": false,
@@ -86,7 +112,10 @@
         {"type": "object", "required": ["enabled"], "properties": {"enabled": {"const": false}}, "additionalProperties": false},
         {"type": "object", "required": ["enabled", "base_url", "auth_mode", "verify_tls", "timeout_seconds", "warning_days", "version_check_ttl"], "properties": {
           "enabled": {"const": true},
-          "base_url": {"type": "string", "pattern": "^(https?|http)://(127\\.0\\.0\\.1|localhost|\\[?::1\\]?)(:[0-9]{1,5})?/?$"},
+          "source": {"enum": ["local", "remote_api"], "default": "local"},
+          "target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
+          "ca_file": {"type": ["string", "null"], "pattern": "^/[^\\u0000]*$"},
+          "base_url": {"type": "string", "maxLength": 2048},
           "auth_mode": {"enum": ["none", "open_token", "admin_token"]},
           "verify_tls": {"type": "boolean"},
           "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 30},
@@ -96,7 +125,8 @@
         },
         "allOf": [
             {"if": {"properties": {"auth_mode": {"const": "none"}}}, "then": {"not": {"required": ["open_token"]}}},
-            {"if": {"properties": {"auth_mode": {"enum": ["open_token", "admin_token"]}}}, "then": {"required": ["open_token"]}}
+            {"if": {"properties": {"auth_mode": {"enum": ["open_token", "admin_token"]}}}, "then": {"required": ["open_token"]}},
+            {"if": {"required": ["source"], "properties": {"source": {"const": "remote_api"}}}, "then": {"required": ["target_id"], "properties": {"verify_tls": {"const": true}, "base_url": {"pattern": "^https://[^/?#]+(?::[0-9]{1,5})?/?$"}}}}
           ],
           "additionalProperties": false}
       ]
@@ -104,14 +134,29 @@
     "easytier": {
       "oneOf": [
         {"type": "object", "required": ["enabled"], "properties": {"enabled": {"const": false}}, "additionalProperties": false},
-        {"type": "object", "required": ["enabled", "cli_path", "rpc_portal", "timeout_seconds", "interval_seconds", "administrative_role"], "properties": {
+        {"type": "object", "required": ["enabled", "timeout_seconds", "interval_seconds", "administrative_role"], "properties": {
           "enabled": {"const": true},
+          "source": {"enum": ["local", "push"], "default": "local"},
+          "target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
           "cli_path": {"enum": ["/usr/local/bin/easytier-cli", "/usr/local/libexec/hermesstatus/easytier-cli"]},
           "rpc_portal": {"const": "127.0.0.1:15888"},
           "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 30},
           "interval_seconds": {"type": "integer", "minimum": 5, "maximum": 3600},
-          "administrative_role": {"enum": [null, "", "site_router", "endpoint", "bootstrap_listener", "relay_capable", "observer"]}
-        }, "additionalProperties": false}
+          "administrative_role": {"enum": [null, "", "site_router", "endpoint", "bootstrap_listener", "relay_capable", "observer"]},
+          "receiver": {"type": "object", "required": ["enabled", "site_id", "source_id", "listen_host", "listen_port", "certificate_file", "private_key_file", "reporter_token", "state_file", "stale_seconds"], "properties": {
+            "enabled": {"const": true}, "site_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
+            "source_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
+            "listen_host": {"type": "string", "format": "ipv4", "description": "Receiver container interface address in RFC1918 LAN or 100.64.0.0/10 overlay space; never bind a host-published address inside a bridge container."}, "listen_port": {"type": "integer", "minimum": 1024, "maximum": 65535},
+            "certificate_file": {"type": "string", "pattern": "^/[^\\u0000]*$"}, "private_key_file": {"type": "string", "pattern": "^/[^\\u0000]*$"},
+            "reporter_token": {"type": "string", "minLength": 32, "maxLength": 4096}, "state_file": {"type": "string", "pattern": "^/[^\\u0000]*$"},
+            "stale_seconds": {"type": "integer", "minimum": 60, "maximum": 3600}, "client_ca_file": {"type": "string", "pattern": "^/[^\\u0000]*$"}
+          }, "additionalProperties": false}
+        },
+          "allOf": [
+            {"if": {"required": ["source"], "properties": {"source": {"const": "push"}}}, "then": {"required": ["target_id", "receiver"]}},
+            {"if": {"anyOf": [{"not": {"required": ["source"]}}, {"properties": {"source": {"const": "local"}}}]}, "then": {"required": ["cli_path", "rpc_portal"], "not": {"required": ["receiver"]}}}
+          ],
+        "additionalProperties": false}
       ]
     },
     "unifi": {
@@ -119,6 +164,7 @@
         {"type": "object", "required": ["enabled"], "properties": {"enabled": {"const": false}}, "additionalProperties": false},
         {"type": "object", "required": ["enabled", "host", "port", "interval_seconds", "ssh", "api"], "properties": {
           "enabled": {"const": true},
+          "target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
           "profile": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "default": "auto", "description": "Optional configured hint only; omitted means auto and does not establish hardware identity."},
           "host": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$"},
           "port": {"type": "integer", "minimum": 1, "maximum": 65535},
@@ -138,7 +184,8 @@
               "tls_sha256": {"type": "string", "pattern": "^[0-9A-Fa-f]{64}$"}, "timeout_seconds": {"type": "integer", "minimum": 3, "maximum": 30},
               "site_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"}
             }, "additionalProperties": false}
-          ]},
+          ]}
+        },
           "allOf": [
             {"anyOf": [
               {"properties": {"ssh": {"required": ["enabled"], "properties": {"enabled": {"const": true}}}}},
@@ -146,8 +193,8 @@
             ]},
             {"if": {"properties": {"api": {"required": ["enabled"], "properties": {"enabled": {"const": true}}}}},
              "then": {"properties": {"ssh": {"required": ["enabled"], "properties": {"enabled": {"const": true}}}}}}
-          ]
-        }, "additionalProperties": false}
+          ],
+        "additionalProperties": false}
       ]
     }
   }

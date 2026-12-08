@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 CLIENT_DIR = Path(__file__).resolve().parent
@@ -19,6 +20,7 @@ from device_client_transport import (  # noqa: E402
     DeviceV2Runner,
     MonitorCache,
     install_monitor_definitions,
+    run_device_v2_with_collector,
 )
 from multi_device_contracts import (  # noqa: E402
     ClientContractError,
@@ -540,6 +542,40 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(applied, [[]])
         self.assertTrue(all(TOKEN not in entry for entry in logs))
 
+    def test_virtual_runner_never_reads_container_hostname(self):
+        config = ClientV2Config(
+            server_url="https://status.example.invalid",
+            device_id="site-68",
+            device_name=None,
+            device_fqdn=None,
+            token_file="/synthetic/not-read-by-stub",
+            mode="virtual",
+            execution_location="synthetic-runner",
+            unified_collectors={
+                "unifi": {"enabled": True, "target_id": "udw-test",
+                          "ssh": {"enabled": True}, "api": {"enabled": False}}
+            },
+        )
+        captured = []
+
+        class StubClient:
+            def send(self, envelope):
+                captured.append(envelope)
+                return success_document()
+
+        runner = DeviceV2Runner(
+            config=config,
+            collect_stats=lambda: {"extension_version": "1.0-draft", "unifi": {}},
+            apply_monitors=lambda _monitors: None,
+            client=StubClient(),
+            cache=MonitorCache(),
+            logger=lambda _message: None,
+        )
+        with patch("device_client_transport.socket.gethostname", side_effect=AssertionError("hostname read")):
+            runner.run_once()
+        self.assertNotIn("hostname", captured[0]["device"])
+        self.assertEqual(captured[0]["collection_context"]["execution_location"], "synthetic-runner")
+
     def test_authorization_failure_preserves_last_known_good_monitors(self):
         monitor = {
             "name": "safe",
@@ -609,6 +645,40 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(stop.is_set())
         self.assertEqual(applied, [[]])
 
+    def test_client_runtime_starts_and_stops_extension_collector(self):
+        events = []
+
+        class Collector:
+            def start(self):
+                events.append("start")
+
+            def stop(self):
+                events.append("stop")
+
+        class Runner:
+            def run_forever(self):
+                events.append("run")
+
+        run_device_v2_with_collector(Runner(), Collector(), lambda: events.append("before-run"))
+        self.assertEqual(events, ["start", "before-run", "run", "stop"])
+
+    def test_client_runtime_stops_extension_collector_when_runner_raises(self):
+        events = []
+
+        class Collector:
+            def start(self):
+                events.append("start")
+
+            def stop(self):
+                events.append("stop")
+
+        class Runner:
+            def run_forever(self):
+                raise RuntimeError("synthetic runner stop")
+
+        with self.assertRaisesRegex(RuntimeError, "synthetic runner stop"):
+            run_device_v2_with_collector(Runner(), Collector())
+        self.assertEqual(events, ["start", "stop"])
 
 if __name__ == "__main__":
     unittest.main()

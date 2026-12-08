@@ -107,6 +107,8 @@ ENV_ALIAS_PAIRS = tuple(
     for key in _LEGACY_ENV_TO_FIELD
 )
 ALLOWED_FIELDS = {
+    "mode",
+    "execution_location",
     "server_url",
     "device_id",
     "device_name",
@@ -174,6 +176,7 @@ class UniFiConfig:
     connect_timeout_seconds: int
     interval_seconds: int
     api: UniFiAPIConfig | None = None
+    target_id: str | None = None
 
     @property
     def profile_id(self) -> str:
@@ -200,6 +203,10 @@ class ClientV2Config:
     loopback_test_profile: bool = False
     platform: str = "linux"
     unified_collectors: Mapping[str, Any] | None = None
+    # Runtime mode is independent of the Device v2 transport. Missing mode is
+    # intentionally Physical for existing configuration compatibility.
+    mode: str = "physical"
+    execution_location: str | None = None
 
 
 class MockTransport(Protocol):
@@ -231,7 +238,7 @@ def parse_config_json(data: str | bytes) -> dict[str, Any]:
     _require_fields(
         document,
         {"version", "server", "device", "collection"},
-        {"hardware", "unifi"},
+        {"hardware", "unifi", "mode", "execution_location"},
         "config",
     )
     if document["version"] != 1:
@@ -258,6 +265,8 @@ def parse_config_json(data: str | bytes) -> dict[str, Any]:
         "device_fqdn": device["fqdn"],
         "token_file": device["token_file"],
         "collection_interval_seconds": collection["interval_seconds"],
+        "mode": document.get("mode", "physical"),
+        "execution_location": document.get("execution_location"),
     }
     if "hardware" in document:
         hardware = _object(document["hardware"], "hardware")
@@ -322,6 +331,7 @@ def resolve_client_config(
                 break
 
     merged: dict[str, Any] = {
+        "mode": "physical",
         "verify_tls": True,
         "connect_timeout_seconds": 10,
         "read_timeout_seconds": 30,
@@ -343,6 +353,34 @@ def resolve_client_config(
         raise ClientContractError(
             "incomplete v2 configuration: missing " + ",".join(sorted(missing))
         )
+
+    mode = merged.get("mode", "physical")
+    if not isinstance(mode, str) or mode not in {"physical", "virtual"}:
+        raise ClientContractError("mode must be physical or virtual")
+    execution_location = merged.get("execution_location")
+    if execution_location is not None:
+        execution_location = _optional_text(execution_location, "execution_location", 128)
+    if mode == "virtual":
+        collectors = merged.get("unified_collectors")
+        if not isinstance(collectors, Mapping):
+            raise ClientContractError("virtual mode requires explicit unified collector configuration")
+        local_only = ("hardware", "filesystem", "smart", "docker", "hermes")
+        if any(bool((collectors.get(name) or {}).get("enabled")) for name in local_only):
+            raise ClientContractError("virtual mode cannot enable local host collectors")
+        if merged.get("smart_devices") or merged.get("filesystem_probes"):
+            raise ClientContractError("virtual mode cannot configure local SMART or filesystem probes")
+        if not execution_location:
+            raise ClientContractError("virtual mode requires execution_location")
+        configured = [
+            name for name in ("unifi", "lucky", "easytier")
+            if bool((collectors.get(name) or {}).get("enabled"))
+        ]
+        if not configured:
+            raise ClientContractError("virtual mode requires at least one configured site collector")
+        for name in configured:
+            collector = collectors.get(name) or {}
+            if not collector.get("target_id"):
+                raise ClientContractError("virtual collector requires an explicit target ID")
 
     verify_tls = _bool_value(merged["verify_tls"], "verify_tls")
     connect_timeout = _int_range(
@@ -410,6 +448,8 @@ def resolve_client_config(
         loopback_test_profile=loopback_test_profile,
         platform=str(merged.get("platform") or "linux"),
         unified_collectors=merged.get("unified_collectors"),
+        mode=mode,
+        execution_location=execution_location,
     )
 
 
@@ -587,8 +627,14 @@ def _unifi_config_value(value: Any) -> UniFiConfig | None:
         "known_hosts_file", "connect_timeout_seconds", "interval_seconds",
     }
     allowed = required | {"profile", "api"}
+    allowed.add("target_id")
     if set(config) - allowed or not required <= set(config):
         raise ClientContractError("unifi contains unknown or missing fields")
+    target_id = config.get("target_id")
+    if target_id is not None and (
+        not isinstance(target_id, str) or not DEVICE_ID_RE.fullmatch(target_id)
+    ):
+        raise ClientContractError("unifi.target_id is invalid")
     profile_hint = config.get("profile", "auto")
     if (not isinstance(profile_hint, str) or not profile_hint
             or len(profile_hint) > MAX_UNIFI_PROFILE_HINT_LENGTH
@@ -616,6 +662,7 @@ def _unifi_config_value(value: Any) -> UniFiConfig | None:
         connect_timeout_seconds=connect_timeout,
         interval_seconds=interval,
         api=api,
+        target_id=target_id,
     )
 
 
@@ -703,7 +750,17 @@ def build_envelope(
     _parse_rfc3339_utc(collected_at, "collected_at")
     if not isinstance(stats, Mapping) or not stats:
         raise ClientContractError("stats must be a non-empty object")
-    if not REQUIRED_STATS_FIELDS.issubset(stats):
+    collectors = config.unified_collectors or {}
+    virtual_collectors = {
+        name for name in ("unifi", "lucky", "easytier")
+        if isinstance(collectors.get(name), Mapping) and collectors[name].get("enabled")
+    }
+    required_stats = (
+        {"extension_version", *virtual_collectors}
+        if config.mode == "virtual"
+        else REQUIRED_STATS_FIELDS
+    )
+    if not required_stats.issubset(stats):
         raise ClientContractError("stats is missing required fields")
     if set(stats) - ALLOWED_STATS_FIELDS:
         raise ClientContractError("stats contains unknown fields")
@@ -748,6 +805,8 @@ def build_envelope(
         device["reported_name"] = config.device_name
     if config.device_fqdn is not None:
         device["reported_fqdn"] = config.device_fqdn
+    if config.mode == "virtual" and hostname is not None:
+        raise ClientContractError("virtual reports must not include the execution hostname")
     if hostname is not None:
         device["hostname"] = _optional_text(hostname, "hostname", 253)
     envelope = {
@@ -756,6 +815,35 @@ def build_envelope(
         "collected_at": collected_at,
         "stats": dict(stats),
     }
+    if config.mode == "virtual":
+        if not config.execution_location or not virtual_collectors:
+            raise ClientContractError("virtual collection context is incomplete")
+        collector_context = {}
+        for name in sorted(virtual_collectors):
+            item = collectors[name]
+            sources = []
+            if name == "unifi":
+                ssh = item.get("ssh") or {}
+                api = item.get("api") or {}
+                if ssh.get("enabled"):
+                    sources.append("remote_ssh")
+                if api.get("enabled"):
+                    sources.append("remote_api")
+            elif name == "easytier":
+                sources.append(item.get("source", "local"))
+            elif name == "lucky":
+                sources.append(item.get("source", "local"))
+            target_id = item.get("target_id")
+            if not isinstance(target_id, str) or not DEVICE_ID_RE.fullmatch(target_id) or not sources:
+                raise ClientContractError("virtual collector source or target is not configured")
+            collector_context[name] = {"target_id": target_id, "sources": sources}
+        if set(stats) - {"extension_version", "client_build", *virtual_collectors}:
+            raise ClientContractError("virtual report contains an unauthorized collector domain")
+        envelope["collection_context"] = {
+            "client_type": "virtual",
+            "execution_location": config.execution_location,
+            "collectors": collector_context,
+        }
     try:
         encoded = json.dumps(
             envelope,

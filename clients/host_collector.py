@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import PurePosixPath
 
-from lucky_collector import collector_from_environment, not_configured_lucky
+from lucky_collector import collector_from_environment, not_configured_lucky, unavailable_lucky
 from easytier_collector import collector_from_environment as easytier_collector_from_environment
 from easytier_collector import not_configured_easytier
 from unifi_collector import not_configured_unifi, not_collected_unifi
@@ -2243,7 +2243,10 @@ class HostExtensionCollector(object):
         self.docker_request = docker_request
         self.lucky_collector = lucky_collector or collector_from_environment()
         self.lucky_interval = lucky_interval or _env_int("LUCKY_INTERVAL", 600)
-        self.easytier_collector = easytier_collector or easytier_collector_from_environment(easytier_args)
+        self.easytier_collector = (
+            easytier_collector if easytier_collector is not None
+            else easytier_collector_from_environment(easytier_args)
+        )
         if easytier_interval is None:
             resolved_config = getattr(self.easytier_collector, "config", {})
             self.easytier_interval = resolved_config.get(
@@ -2360,6 +2363,10 @@ class HostExtensionCollector(object):
         return payload
 
     def collect_lucky_once(self):
+        if self.lucky_collector is None:
+            payload = not_configured_lucky()
+            self._store("lucky", payload)
+            return payload
         try:
             payload = self.lucky_collector.collect()
         except Exception:
@@ -2375,6 +2382,10 @@ class HostExtensionCollector(object):
         return payload
 
     def collect_easytier_once(self):
+        if self.easytier_collector is None:
+            payload = not_configured_easytier()
+            self._store("easytier", payload)
+            return payload
         try:
             payload = self.easytier_collector.collect()
         except Exception:
@@ -2441,6 +2452,12 @@ class HostExtensionCollector(object):
         if self._started:
             return
         self._started = True
+        start_receiver = getattr(self.easytier_collector, "start", None)
+        if callable(start_receiver):
+            try:
+                start_receiver()
+            except Exception:
+                pass
         tasks = []
         if self.hardware_enabled:
             tasks.append((self.collect_hardware_once, self.hardware_interval, "hardware-collector"))
@@ -2474,6 +2491,12 @@ class HostExtensionCollector(object):
 
     def stop(self):
         self._stop.set()
+        stop_receiver = getattr(self.easytier_collector, "stop", None)
+        if callable(stop_receiver):
+            try:
+                stop_receiver()
+            except Exception:
+                pass
 
     def extension_payload(self):
         with self._lock:
@@ -2505,6 +2528,185 @@ class HostExtensionCollector(object):
             hardware = copy.deepcopy(self._hardware)
         selected = preferred_filesystem_usage(hardware)
         return selected if selected is not None else (fallback_total, fallback_used)
+
+
+class VirtualExtensionCollector(object):
+    """Site-scoped collector scheduler with no HostExtensionCollector setup.
+
+    This class deliberately has no path to host OS/CPU, filesystem, SMART,
+    Docker, process, or Hermes readers. Only explicitly configured site
+    collectors are constructed by the Client entrypoint and passed here.
+    """
+
+    SUPPORTED = frozenset(("unifi", "lucky", "easytier"))
+
+    def __init__(self, *, collectors, unifi_collector=None, lucky_collector=None,
+                 easytier_collector=None, client_build=None, lucky_interval=600,
+                 easytier_interval=30, unifi_interval=None, clock=None):
+        selected = tuple(sorted(set(collectors or ())))
+        if not selected or set(selected) - self.SUPPORTED:
+            raise ValueError("Virtual Client collector scope is invalid")
+        configured = {
+            "unifi": unifi_collector,
+            "lucky": lucky_collector,
+            "easytier": easytier_collector,
+        }
+        if any(configured[name] is None for name in selected):
+            raise ValueError("Virtual Client collector is enabled without a configured source")
+        self.virtual_collectors = selected
+        self.client_build = copy.deepcopy(client_build) if client_build is not None else None
+        self.unifi_collector = unifi_collector if "unifi" in selected else None
+        self.lucky_collector = lucky_collector if "lucky" in selected else None
+        self.easytier_collector = easytier_collector if "easytier" in selected else None
+        self.unifi_interval = int(unifi_interval or getattr(getattr(unifi_collector, "config", None), "interval_seconds", 60))
+        self.lucky_interval = int(lucky_interval)
+        self.easytier_interval = int(easytier_interval)
+        self._clock = clock or time.monotonic
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._started = False
+        self._threads = []
+        self._unifi_collect_lock = threading.Lock()
+        self._unifi_failure_streak = 0
+        self._unifi_retry_after = 0.0
+        self._payloads = {}
+        if self.unifi_collector is not None:
+            hint = getattr(self.unifi_collector.config, "profile_hint", getattr(self.unifi_collector.config, "profile_id", "auto"))
+            self._payloads["unifi"] = not_collected_unifi(hint)
+        if self.lucky_collector is not None:
+            self._payloads["lucky"] = not_configured_lucky()
+        if self.easytier_collector is not None:
+            self._payloads["easytier"] = not_configured_easytier()
+
+    def _store(self, name, payload):
+        with self._lock:
+            self._payloads[name] = copy.deepcopy(payload)
+
+    def collect_unifi_once(self):
+        if self.unifi_collector is None:
+            return None
+        if not self._unifi_collect_lock.acquire(blocking=False):
+            with self._lock:
+                return copy.deepcopy(self._payloads.get("unifi"))
+        try:
+            now = self._clock()
+            if now < self._unifi_retry_after:
+                with self._lock:
+                    return copy.deepcopy(self._payloads.get("unifi"))
+            try:
+                payload = self.unifi_collector.collect()
+            except Exception:
+                hint = getattr(self.unifi_collector.config, "profile_hint", getattr(self.unifi_collector.config, "profile_id", "auto"))
+                payload = not_collected_unifi(hint)
+                payload["transport"]["status"] = "unavailable"
+                payload["error"] = _error("collector_failure", "UniFi observation is unavailable", "unifi", True)
+            error = payload.get("error") if isinstance(payload, dict) else None
+            error_code = error.get("code") if isinstance(error, dict) else None
+            if not payload.get("stale"):
+                self._unifi_failure_streak = 0
+                self._unifi_retry_after = 0.0
+            elif error_code in UNIFI_BACKOFF_CODES:
+                self._unifi_failure_streak += 1
+                delay_index = min(self._unifi_failure_streak - 1, len(UNIFI_BACKOFF_DELAYS_SECONDS) - 1)
+                self._unifi_retry_after = now + UNIFI_BACKOFF_DELAYS_SECONDS[delay_index]
+            else:
+                self._unifi_failure_streak = 0
+                self._unifi_retry_after = 0.0
+            self._store("unifi", payload)
+            return payload
+        finally:
+            self._unifi_collect_lock.release()
+
+    def collect_lucky_once(self):
+        if self.lucky_collector is None:
+            return None
+        try:
+            payload = self.lucky_collector.collect()
+        except Exception:
+            payload = unavailable_lucky("internal_error", source=getattr(self.lucky_collector, "source", "remote_api"))
+        self._store("lucky", payload)
+        return payload
+
+    def collect_easytier_once(self):
+        if self.easytier_collector is None:
+            return None
+        try:
+            payload = self.easytier_collector.collect()
+        except Exception:
+            payload = not_configured_easytier()
+            payload.update({
+                "status": "unavailable",
+                "source": getattr(self.easytier_collector, "source", "unavailable"),
+                "error": _error("source_error", "EasyTier data is unavailable", "easytier-collector", True),
+            })
+        self._store("easytier", payload)
+        return payload
+
+    def _run_periodically(self, function, interval):
+        if self._stop.wait(interval):
+            return
+        while not self._stop.is_set():
+            try:
+                function()
+            except Exception:
+                pass
+            self._stop.wait(interval)
+
+    def start(self):
+        if self._started:
+            return
+        self._started = True
+        if self.easytier_collector is not None:
+            start_receiver = getattr(self.easytier_collector, "start", None)
+            if callable(start_receiver):
+                try:
+                    start_receiver()
+                except Exception:
+                    pass
+        task_map = {
+            "unifi": (self.collect_unifi_once, self.unifi_interval),
+            "lucky": (self.collect_lucky_once, self.lucky_interval),
+            "easytier": (self.collect_easytier_once, self.easytier_interval),
+        }
+        tasks = [task_map[name] for name in self.virtual_collectors]
+        for function, _interval in tasks:
+            try:
+                function()
+            except Exception:
+                pass
+        for index, (function, interval) in enumerate(tasks):
+            thread = threading.Thread(
+                target=self._run_periodically,
+                args=(function, interval),
+                name="virtual-%s-collector" % self.virtual_collectors[index],
+                daemon=True,
+            )
+            thread.start()
+            self._threads.append(thread)
+
+    def stop(self):
+        self._stop.set()
+        if self.easytier_collector is not None:
+            stop_receiver = getattr(self.easytier_collector, "stop", None)
+            if callable(stop_receiver):
+                try:
+                    stop_receiver()
+                except Exception:
+                    pass
+        for thread in self._threads:
+            thread.join(timeout=5)
+        self._threads.clear()
+
+    def extension_payload(self):
+        with self._lock:
+            result = {"extension_version": EXTENSION_VERSION}
+            result.update(copy.deepcopy(self._payloads))
+        if self.client_build is not None:
+            result["client_build"] = copy.deepcopy(self.client_build)
+        return result
+
+    def virtual_extension_payload(self):
+        return self.extension_payload()
 
 
 def add_extension_payload(update, collector):

@@ -1,63 +1,32 @@
-# Operations
+# Operations and troubleshooting
 
-## Read status correctly
+## Interpret the current projection
 
-The Server clock determines Device v2 lifecycle and freshness. A restored
-state is useful evidence but stale until the next accepted report. Collection
-success, data freshness, and business/hardware health are separate signals.
+The Server lifecycle clock determines whether an authenticated Client is online/offline and whether its last accepted report is stale. A restored state remains historical/stale until a new natural report is accepted. Collection success, data freshness, and hardware/service health are separate signals.
 
-Examples of non-fault limitations include an optional component that is not
-configured, a valid empty EasyTier set, and USB SMART that provides a trusted
-attribute-based health result but not native return status. These remain visible
-as partial/limited diagnostics. A SMART `failed` health result, invalid SMART
-field, rejected Device v2 update, authentication failure, or required transport
-failure remains fault evidence.
+For each component, read configuration/enablement, runtime state, collection result, timestamp/freshness, and diagnostics together. A recent `device.received_at` only proves that the Server received a report; it is not evidence that every Collector succeeded in that report.
 
-## Use the diagnostics tab
+Diagnostic status values include `available`, `degraded`, `unavailable`, `stale`, `not_reported`, `not_configured`, `not_installed`, `unsupported`, `partial`, and `not_observed`. Use the current API schema as the enum authority. Missing numeric observations are not zero. A valid empty set or an optional component that is unconfigured is not automatically an error. A SMART failure, malformed observation, TLS/SSH identity failure, authentication rejection, or required-transport failure is fault evidence.
 
-The Diagnostics tab is a Server-side explanation of the current stats
-projection. Read the affected component, stable resource identity, source,
-field, code, and bounded reason together. It is not a request log and should
-not contain credentials or complete raw payloads.
+## Physical and Virtual scope
 
-`observed_count`, `displayed_count`, and `truncated` distinguish a bounded UI
-list from the complete observed set. A healthy-looking first rows list does not
-cancel a retained fault from another resource. After a valid recovery report,
-current diagnostics resolve; any historical audit belongs outside the current
-projection.
+For Physical devices, compare accepted collection time, Server receive time, exact image digest/revision, and relevant per-domain diagnostics. Local SMART/filesystem/Docker observations are only available when explicitly configured and correctly mounted.
 
-## Routine diagnosis
+For Virtual devices, check three independent layers: Client online/freshness; network/target reachability; and each Collector's configured, collection, and stale state. UniFi, Lucky, and EasyTier targets have separate identities and credentials. A remote target outage should remain a scoped module condition, not make the Client exit or cause host telemetry to be substituted. The execution container's resources do not describe the remote site.
 
-Compare the Client's accepted collection time, Server receive time, current
-image digest/OCI revision, component freshness, and resource diagnostics. Do
-not diagnose a display issue by opening an arbitrary shell in a container,
-changing a router, changing a disk setting, or executing an undocumented
-command. Use fixed read-only diagnostics only.
+## Troubleshooting checklist
 
-For EasyTier, use `null`/not observable rather than false when direct/relay or
-IPv6 UDP evidence is insufficient. For UniFi, verify device/interface identity
-before associating a WAN result, fan, port, or static capability.
+1. Confirm the exact Device ID and Registry display name/type; do not use an observed hostname to repair identity.
+2. Verify one active Client writer per Device ID and matching digest/revision. Never run old and new instances concurrently with the same identity/token.
+3. Check TLS CA/name validation; for UniFi also check the configured certificate pin and SSH `known_hosts`. Do not disable verification.
+4. Compare the specific Collector's last attempt/success and diagnostic source/target; do not infer module success from another Collector or the overall receive time.
+5. For `not_configured`, verify the config and Registry policy; for `unsupported`, verify platform and mode; for `not_observed`, verify the target/field actually returned evidence; for `stale`, check the relevant collection interval and last successful timestamp.
+6. For Tokens Global, distinguish explicit disabled (module absent/endpoint 404) from transient module-discovery/API failure and stale last-good data. Dashboard refresh reads cache only and does not force an upstream request.
 
-Client `io_read`/`io_write` are non-negative byte deltas accumulated over one
-configured sampling interval, not bytes per second. Linux aggregation excludes
-partitions and block devices with upper-layer holders to avoid counting both a
-whole disk and its partitions or both RAID/device-mapper layers and members.
-The process field counts visible PIDs; the thread field is the total Linux
-scheduling-entity count from `/proc/loadavg`. The collector does not inspect
-per-PID I/O, command lines, or usernames. Unavailable observations are omitted
-instead of being sent as fabricated zeroes.
+Use fixed read-only diagnostics. Do not scan arbitrary networks, execute ad hoc remote commands, change a router/disk setting, or trigger hardware self-tests to explain a dashboard value.
 
-## Backup, restart, and rollback
+## Snapshot and recovery
 
-Before changing a Server, privately back up the exact state file and its `~`
-backup, configuration/Registry revision, and prior immutable image digests.
-Ensure the copy is consistent and checksum it. A controlled Server restart
-must preserve persisted state, then receive a natural report before freshness
-is declared current.
+Use the reviewed [state snapshot and rollback procedure](DEPLOYMENT.md#state-snapshot-and-qualification-preflight). Metadata inventory is non-consistent and is not a backup. A consistent snapshot/restore requires the target Server stopped, automatic restart and scheduled deploys suspended, no conflicting writers, and the operator lifecycle boundary maintained through completion. `--lifecycle-frozen` is an operator attestation, not a lock or process supervisor. Target paths are checked against other Server state roots; unknown or overlapping paths fail closed.
 
-`version: 2` in a state file is not a universal downgrade promise. Newer
-collection-diagnostics state can be accepted by the current Server while an
-exact pre-change 2.7 Server may retain affected data as a corrupt orphan.
-Rollback requires the matching previous Server/Client images, configuration,
-and pre-upgrade state. Stop the newer Client first, preserve single-writer
-identity, then restore the older Server state before restarting it.
+The archive preserves and verifies UID/GID, mode, and readable xattrs. That alone does not qualify DSM ACL inheritance/permission semantics; actual isolated DSM ACL round-trip must pass before production restoration is qualified. Configuration, Registry, credentials, TLS, and Compose are separate backup inputs. Restoring an older state can lose reports accepted after the snapshot point; retain the newer state separately before rollback.

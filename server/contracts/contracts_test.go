@@ -102,6 +102,142 @@ func TestRegistryNormalizesFQDNAndDisplayName(t *testing.T) {
 	}
 }
 
+func TestVirtualRegistryRequiresExplicitScopeAndTargetAuthority(t *testing.T) {
+	data := fixture(t, "valid", "registry-single.json")
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	devices := raw["devices"].([]any)
+	device := devices[0].(map[string]any)
+	device["client_type"] = "virtual"
+	device["execution_location"] = "synthetic-runner"
+	device["allowed_collectors"] = []string{"unifi"}
+	device["configured_collectors"] = []string{"unifi"}
+	device["allowed_sources"] = map[string]any{"unifi": []string{"remote_ssh"}}
+	device["allowed_targets"] = map[string]any{"unifi": []string{"udw-test"}}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := DecodeRegistry(encoded, fixtureNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := registry.Devices[0].ClientType; got != "virtual" {
+		t.Fatalf("registry client type = %q", got)
+	}
+	for name, mutate := range map[string]func(*RegistryDevice){
+		"missing-execution-location":    func(value *RegistryDevice) { value.ExecutionLocation = "" },
+		"missing-configured-collectors": func(value *RegistryDevice) { value.ConfiguredCollectors = nil },
+		"wrong-collector":               func(value *RegistryDevice) { value.AllowedCollectors = []string{"unifi", "docker"} },
+		"missing-target":                func(value *RegistryDevice) { value.AllowedTargets = nil },
+		"legacy-ingestion": func(value *RegistryDevice) {
+			value.Ingestion = IngestionOwnership{Mode: "legacy", ActiveProtocol: stringPointer("legacy_single_device")}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := *registry
+			candidate.Devices = append([]RegistryDevice(nil), registry.Devices...)
+			mutate(&candidate.Devices[0])
+			if err := ValidateRegistry(&candidate, fixtureNow); err == nil {
+				t.Fatal("invalid Virtual registry authority was accepted")
+			}
+		})
+	}
+}
+
+func TestPhysicalRegistryMayDeclareConfiguredCollectors(t *testing.T) {
+	registry, err := DecodeRegistry(fixture(t, "valid", "registry-single.json"), fixtureNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry.Devices[0].ConfiguredCollectors = []string{"hardware", "docker", "unifi"}
+	if err := ValidateRegistry(registry, fixtureNow); err != nil {
+		t.Fatalf("valid Physical configured collector list rejected: %v", err)
+	}
+	registry.Devices[0].ConfiguredCollectors = []string{"hardware", "unsupported"}
+	if err := ValidateRegistry(registry, fixtureNow); err == nil {
+		t.Fatal("unknown Physical collector was accepted")
+	}
+}
+
+func TestVirtualEnvelopeMustMatchRegisteredCollectionAuthority(t *testing.T) {
+	data := fixture(t, "valid", "registry-single.json")
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	device := raw["devices"].([]any)[0].(map[string]any)
+	device["client_type"] = "virtual"
+	device["execution_location"] = "synthetic-runner"
+	device["allowed_collectors"] = []string{"unifi"}
+	device["configured_collectors"] = []string{"unifi"}
+	device["allowed_sources"] = map[string]any{"unifi": []string{"remote_ssh"}}
+	device["allowed_targets"] = map[string]any{"unifi": []string{"udw-test"}}
+	encoded, _ := json.Marshal(raw)
+	registry, err := DecodeRegistry(encoded, fixtureNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := registry.Devices[0]
+	envelope := &DeviceUpdateEnvelope{
+		SchemaVersion: 2,
+		Device:        EnvelopeDevice{ID: registered.ID},
+		CollectedAt:   "2026-12-06T00:00:00Z",
+		CollectionContext: &CollectionContext{
+			ClientType: "virtual", ExecutionLocation: "synthetic-runner",
+			Collectors: map[string]CollectionSourceContext{"unifi": {TargetID: "udw-test", Sources: []string{"remote_ssh"}}},
+		},
+		Stats: map[string]json.RawMessage{
+			"extension_version": json.RawMessage(`"1.0-draft"`),
+			"unifi":             json.RawMessage(`{"collection_status":"available"}`),
+		},
+	}
+	if err := ValidateDeviceUpdateEnvelope(envelope); err != nil {
+		t.Fatalf("valid Virtual envelope rejected: %v", err)
+	}
+	if err := ValidateRegisteredCollectionContext(registered, envelope); err != nil {
+		t.Fatalf("matching registered Virtual envelope rejected: %v", err)
+	}
+	mutations := map[string]func(*DeviceUpdateEnvelope){
+		"wrong-location": func(value *DeviceUpdateEnvelope) { value.CollectionContext.ExecutionLocation = "other-runner" },
+		"wrong-target": func(value *DeviceUpdateEnvelope) {
+			item := value.CollectionContext.Collectors["unifi"]
+			item.TargetID = "other-device"
+			value.CollectionContext.Collectors["unifi"] = item
+		},
+		"wrong-source": func(value *DeviceUpdateEnvelope) {
+			item := value.CollectionContext.Collectors["unifi"]
+			item.Sources = []string{"remote_api"}
+			value.CollectionContext.Collectors["unifi"] = item
+		},
+		"host-metric": func(value *DeviceUpdateEnvelope) { value.Stats["cpu"] = json.RawMessage(`50`) },
+		"hostname":    func(value *DeviceUpdateEnvelope) { value.Device.Hostname = stringPointer("container-host") },
+	}
+	for name, mutate := range mutations {
+		t.Run(name, func(t *testing.T) {
+			candidate := *envelope
+			context := *envelope.CollectionContext
+			context.Collectors = map[string]CollectionSourceContext{}
+			for key, value := range envelope.CollectionContext.Collectors {
+				value.Sources = append([]string(nil), value.Sources...)
+				context.Collectors[key] = value
+			}
+			candidate.CollectionContext = &context
+			candidate.Device = envelope.Device
+			candidate.Stats = map[string]json.RawMessage{}
+			for key, value := range envelope.Stats {
+				candidate.Stats[key] = append(json.RawMessage(nil), value...)
+			}
+			mutate(&candidate)
+			if err := ValidateRegisteredCollectionContext(registered, &candidate); err == nil {
+				t.Fatal("mismatched Virtual envelope was accepted")
+			}
+		})
+	}
+}
+
 func TestRegistryNormalizesAndBoundsEasyTierExpectationCIDRs(t *testing.T) {
 	data := fixture(t, "valid", "registry-v2-only.json")
 	data = []byte(strings.Replace(

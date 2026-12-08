@@ -18,12 +18,13 @@ parse_workflow = publish_state_tests.parse_workflow
 
 
 PUBLISHER_PATH = ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml"
+PUBLISHER_3_2_PATH = ROOT / ".github/workflows/publish-hardwarestatus-3.2-candidate.yml"
 CI_PATH = ROOT / ".github/workflows/ci.yml"
 SERVER_DIGEST = "sha256:" + "a" * 64
 CLIENT_DIGEST = "sha256:" + "b" * 64
 
 STEP_OUTPUT_KEYS = {
-    ("source", "trust"): {"SOURCE_SHA", "TRUSTED_PULL_REQUEST", "FULL_CI_RUN_ID"},
+    ("source", "trust"): {"SOURCE_SHA", "TRUSTED_PULL_REQUEST", "FULL_CI_RUN_ID", "FULL_CI_RUN_ATTEMPT", "FULL_CI_EVENT", "FULL_CI_BRANCH"},
     ("catalog", "lock"): {"revision", "schema_version", "sha256"},
     ("publish", "plan"): {"CANDIDATE_TAG", "CREATED", "PUBLISH_SERVER", "PUBLISH_CLIENT"},
     ("publish", "verify"): {"SERVER_DIGEST", "CLIENT_DIGEST"},
@@ -62,7 +63,7 @@ def _needs(job):
     return set(needs or [])
 
 
-def assert_publisher_output_contract(workflow, root=ROOT):
+def assert_publisher_output_contract(workflow, root=ROOT, version="3.0"):
     jobs = workflow.get("jobs", {})
     if not set(EXPECTED_NEEDS).issubset(jobs):
         raise AssertionError("3.0 publisher is missing a required publication job")
@@ -176,7 +177,7 @@ def assert_publisher_output_contract(workflow, root=ROOT):
             uses = step.get("uses", "")
             if uses.startswith("actions/upload-artifact@") or uses.startswith("actions/download-artifact@"):
                 artifacts.append((job_id, uses.split("@", 1)[0], step.get("with", {}).get("name")))
-    expected_artifact = "hardwarestatus-3.0-catalog-${{ needs.source.outputs.source_sha }}"
+    expected_artifact = "hardwarestatus-" + version + "-catalog-${{ needs.source.outputs.source_sha }}"
     if artifacts.count(("catalog", "actions/upload-artifact", expected_artifact)) != 1:
         raise AssertionError("Catalog artifact must be uploaded once with the trusted source SHA")
     for consumer in ("validate", "publish"):
@@ -189,6 +190,52 @@ def assert_publisher_output_contract(workflow, root=ROOT):
 class CandidatePublisherOutputContractTests(unittest.TestCase):
     def setUp(self):
         self.workflow = parse_workflow(PUBLISHER_PATH)
+
+    def test_3_2_publisher_is_manual_paired_digest_only_and_approval_gated(self):
+        workflow = parse_workflow(PUBLISHER_3_2_PATH)
+        assert_publisher_output_contract(workflow, version="3.2")
+        self.assertEqual(set(workflow["on"]), {"workflow_dispatch"})
+        source_sha = workflow["on"]["workflow_dispatch"]["inputs"]["source_sha"]
+        self.assertTrue(source_sha["required"])
+        self.assertEqual(source_sha["type"], "string")
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        self.assertEqual(workflow["jobs"]["source"]["if"], "${{ github.ref == 'refs/heads/3.0' }}")
+        trust = next(step for step in workflow["jobs"]["source"]["steps"] if step.get("id") == "trust")
+        self.assertIn("--policy production-mainline", trust["run"])
+        self.assertIn("exact successful branch CI", trust["name"])
+        publish = workflow["jobs"]["publish"]
+        self.assertEqual(publish["environment"]["name"], "hardwarestatus-3.0-candidate-publish")
+        self.assertEqual(publish["permissions"], {"contents": "read", "packages": "write"})
+        for job_id, job in workflow["jobs"].items():
+            if job_id != "publish":
+                self.assertNotEqual(job.get("permissions", {}).get("packages"), "write")
+        publish_text = "\n".join(step.get("run", "") for step in publish["steps"])
+        validation_text = "\n".join(step.get("run", "") for step in workflow["jobs"]["published-image-validation"]["steps"])
+        self.assertIn("--version 3.2", publish_text)
+        build_steps = [
+            step for step in publish["steps"]
+            if step.get("uses", "").startswith("docker/build-push-action@")
+        ]
+        self.assertEqual(len(build_steps), 2)
+        for step in build_steps:
+            self.assertIn("VERSION=3.2", step.get("with", {}).get("build-args", ""))
+            self.assertIn("org.opencontainers.image.version=3.2", step.get("with", {}).get("labels", ""))
+        self.assertIn("--reference-mode registry-digest", validation_text)
+        validation = workflow["jobs"]["published-image-validation"]
+        validation_steps = validation["steps"]
+        shared = next(step for step in validation_steps if step.get("name") == "Run shared qualification against published immutable digests")
+        record_index = next(index for index, step in enumerate(validation_steps) if step.get("name") == "Create paired candidate qualification record")
+        qualification_upload = next(step for step in validation_steps if step.get("uses", "").startswith("actions/upload-artifact@") and "qualification-${{" in step.get("with", {}).get("name", ""))
+        self.assertGreater(record_index, validation_steps.index(shared))
+        self.assertEqual(qualification_upload.get("if"), "success()")
+        self.assertIn("${{ github.run_id }}", qualification_upload["with"]["name"])
+        self.assertIn("${{ github.run_attempt }}", qualification_upload["with"]["name"])
+        self.assertIn("server-vulnerabilities.json", qualification_upload["with"]["path"])
+        self.assertIn("client.spdx.json", qualification_upload["with"]["path"])
+        self.assertIn("candidate_qualification_record.py", next(step for step in validation_steps if step.get("name") == "Create paired candidate qualification record")["run"])
+        raw = PUBLISHER_3_2_PATH.read_text(encoding="utf-8")
+        self.assertNotIn("refs/heads/3.2", raw)
+
 
     def test_all_five_jobs_have_consistent_steps_outputs_needs_and_artifacts(self):
         assert_publisher_output_contract(self.workflow)
@@ -244,6 +291,15 @@ class CandidatePublisherOutputContractTests(unittest.TestCase):
         state_machine = (ROOT / "scripts/candidate_publish_state.py").read_text(encoding="utf-8")
         self.assertIn('print(f"SERVER_DIGEST={server.digest}")', state_machine)
         self.assertIn('print(f"CLIENT_DIGEST={client.digest}")', state_machine)
+
+    def test_production_source_gate_is_distinct_from_preview_pr_head_policy(self):
+        workflow = parse_workflow(PUBLISHER_3_2_PATH)
+        trust = next(step for step in workflow["jobs"]["source"]["steps"] if step.get("id") == "trust")
+        self.assertIn("production-mainline", trust["run"])
+        validator = (ROOT / "scripts/validate_candidate_source.py").read_text(encoding="utf-8")
+        self.assertIn("source must be the exact merge commit", validator)
+        self.assertIn("no push CI run exists for the exact source SHA", validator)
+        self.assertIn("preview-pr", validator)
 
     def test_state_machine_verify_mode_emits_both_registry_digests(self):
         state_machine = publish_state_tests.MODULE

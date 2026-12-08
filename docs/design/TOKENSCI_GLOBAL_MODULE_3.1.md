@@ -14,12 +14,16 @@ enable it in production based solely on branch tests.
 Current implementation contracts live in `server/tokens_collector.go`,
 `server/tokens_model.go`, `schemas/global-tokens-api-v1.schema.json`,
 `schemas/global-tokens-v1.schema.json`, and `docs/TOKENSCI_GLOBAL_MODULE.md`.
-Current checks are `go test ./...`,
+The design-only sections below preserve the original 3.1 proposal and probe
+record; where they conflict with the implementation status above or the
+current user-facing module guide, the implemented source/schema/tests and
+current guide are authoritative. This historical design note is not a 3.2
+release or deployment qualification. Current checks include `go test ./...`,
 `python3 -m unittest scripts.tests.test_tokens_design_schemas`, and
 `node web/js/app.test.js`; the full CI and image/persistence qualification
 remain pending a verified 3.0 mainline and PR.
 
-Status: design only. This branch contains no collector, route, UI, persistence migration, or production configuration. Keep it separate from HardwareStatus 3.0 PR #40; begin implementation only after 3.0 is formally merged and released.
+Historical proposal status (superseded): the original design branch contained no collector, route, UI, persistence migration, or production configuration. Tokens.ci was later implemented and qualified on the 3.1 line; see the current module guide and the implementation status above. The proposal text below is retained as design history, not as current implementation status.
 
 ## Scope and privacy
 

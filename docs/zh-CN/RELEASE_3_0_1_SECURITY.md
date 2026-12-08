@@ -1,20 +1,27 @@
-# HardwareStatus 3.0.1 安全维护候选（提案）
+# 历史记录：HardwareStatus 3.0.1 安全资格
 
-本文记录成对发布 3.0.1 维护候选的建议范围，不是正式发布公告，也不授权生产部署。
+本文记录已完成的 3.0.1 现场资格，不是 3.2 发布公告。候选源码为 `f1c968be3eda7fb932197acf1e7b86d9f01bfbf9`，可信 Publisher revision 为 `7239c33c18ccc2a1d67bbc437e66e8cab6b9804a`，Publisher Run 为 [47064249422](https://github.com/404404/HardwareStatus/actions/runs/47064249422)（五项资格 Job）。3.0.1 生产 Dashboard 已由操作员验收；该历史结果不能替代 3.2 候选资格。
 
-## 范围与源码边界
+## 成对镜像身份
 
-- Server 与 Client 必须由同一个经过审查的完整源码 SHA 构建。
-- 基于已审查且不含 Tokens 功能的 3.0 基线，不混入 Tokens.ci 3.1 功能。
-- Alpine 3.24.4、Go 1.27.4、Python 3.14.10、Catalog V2、Device v2 及持久化合同保持不变。
-- 候选必须使用新的不可变标签 `3.0.1-<完整源码SHA>`，不得覆盖历史镜像或移动 `stable`、`latest` 及正式版本标签。
+| 组件 | OCI index digest | linux/amd64 manifest | config |
+| --- | --- | --- | --- |
+| Server | `sha256:2c56da3e0965885a5ac20e1793bac3ccbf4a0d7b59aa4f8814d9aa887e2baaf0` | 见精确 Publisher 资格 Artifact | `sha256:2a4e0abbfe6ad9d41cede62ec7e0b4b55e595ab8f6be7d946ef8741e2d73383e` |
+| Client | `sha256:b56ed25cb1fff2ba99d872fad2f9788fcdf654b17dced24cb7cd985f175c390c` | `sha256:c4befdb1dbf21c7976a79ffa8a092614650b01030fd058bdb531975622609e8f` | `sha256:dd7f91327bb53dce730468002584b8eb3c748e0bc69c714db57b80577605b881` |
 
-## 安全资格验证
+候选源码 SHA 仍是实际 OCI revision。后续 PR/归档合并 SHA 不得替换为这些已构建镜像的 revision。完整 manifest 证据以精确 Publisher Artifact 和 Registry 身份链为准。
 
-Server 和 Client 的 Dockerfile 均要求 `busybox`、`busybox-binsh`、`ssl_client` 版本不低于 `1.37.0-r32`。候选资格验证必须检查实际镜像中的已安装 APK 数据库，并使用 Alpine `apk version` 比较；仅检查 Dockerfile 或软件包缓存不够。
+## 安全与运行时证据
 
-Server 与 Client 均须通过 digest 固定的 Registry 验证、OCI 源码/修订/Catalog provenance、运行时检查、SPDX SBOM 生成及 HIGH/CRITICAL Trivy 门禁。既有 OpenSSL 包版本检查、认证 Device v2 smoke、旧 Client 兼容性与持久化检查仍为必需项。任一组件失败，成对候选即不具备资格。
+- `busybox`、`busybox-binsh`、`ssl_client` 使用 Alpine 包版本比较通过已安装版本 `1.37.0-r32` 或更高门槛。
+- 两组镜像的 `libcrypto3`、`libssl3` 均记录为 `3.5.10-r0`；最终扫描报告未发现 CVE-2026-124709 和 CVE-2026-140044。
+- Server 和 Client 分别通过发布后 provenance、runtime、SPDX SBOM 和 Trivy HIGH/CRITICAL 门禁。每个镜像的扫描 Artifact 及数据库元数据见 Publisher Run 47064249422。
+- 资格记录保留 Alpine 3.24.4、Server Go 1.27.4、Client Python 3.14.10、Device v2 认证、持久化及旧 Client 兼容合同。
 
-## 部署边界
+## 现场资格
 
-只有可信 Publisher 的五个阶段全部成功，才可考虑进入独立的受控部署资格验证。必须保留当前生产镜像、配置、状态、凭据及回滚点。本文未记录任何候选 digest，也不声称 3.0.1 候选已构建、发布或部署。
+3.0.1 Server-first 部署已在 GK50/RS820 验收。RS820 Client 经核验为上表的 Client index/config 身份，并通过 Docker 检查范围内单 writer 核验及操作员 Dashboard 验收。用户记录生产浏览器检查为 6/6。以上都是历史 3.0.1 证据，不能复用于 3.2 现场资格。
+
+## 范围边界
+
+该维护候选不包含 Tokens.ci 功能代码、不修改 UniFi Catalog，也不授权移动 `stable`/`latest`。应保留本记录及其 digest 不变；后续发布决策必须使用精确 3.2 候选源码及其自身资格 Artifact。

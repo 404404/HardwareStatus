@@ -119,6 +119,13 @@ func persistedDeviceFromNode(
 		}
 		observations["stats"] = stats
 	}
+	if node.CollectionContext != nil {
+		context, err := rawJSON(node.CollectionContext)
+		if err != nil {
+			return contracts.PersistedDevice{}, err
+		}
+		observations["collection_context"] = context
+	}
 	for key, value := range map[string]any{
 		"last_network_in":              node.LastNetworkIn,
 		"last_network_out":             node.LastNetworkOut,
@@ -389,6 +396,36 @@ func restorePersistedDeviceFields(node *NodeState, persisted contracts.Persisted
 			return err
 		}
 		node.HasUpdate = true
+	}
+	if raw, exists := persisted.RuntimeObservations["collection_context"]; exists {
+		var context contracts.CollectionContext
+		if err := decodeStrictRuntime(raw, &context); err != nil ||
+			context.ClientType != "virtual" || context.ExecutionLocation == "" {
+			return errors.New("persisted collection context is invalid")
+		}
+		if node.ClientType != "virtual" {
+			return errors.New("persisted collection context does not match the registry")
+		}
+		collectedAt := time.Now().UTC().Format(time.RFC3339)
+		if persisted.CollectedAt != nil {
+			collectedAt = *persisted.CollectedAt
+		}
+		validationStats := map[string]json.RawMessage{
+			"extension_version": json.RawMessage(`"1.0-draft"`),
+		}
+		for collector := range context.Collectors {
+			validationStats[collector] = json.RawMessage(`{}`)
+		}
+		if err := contracts.ValidateRegisteredCollectionContext(node.RegistryDefinition, &contracts.DeviceUpdateEnvelope{
+			SchemaVersion:     2,
+			Device:            contracts.EnvelopeDevice{ID: node.DeviceID},
+			CollectedAt:       collectedAt,
+			CollectionContext: &context,
+			Stats:             validationStats,
+		}); err != nil {
+			return errors.New("persisted collection context does not match the registry")
+		}
+		node.CollectionContext = &context
 	}
 	if err := decodeOptionalObservation(
 		persisted.RuntimeObservations, "last_network_in", &node.LastNetworkIn,

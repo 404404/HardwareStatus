@@ -56,6 +56,9 @@
             "last_request_digest": {
               "type": "string",
               "pattern": "^[0-9a-f]{64}$"
+            },
+            "collection_context": {
+              "$ref": "device-update-v2.schema.json#/properties/collection_context"
             }
           },
           "additionalProperties": true

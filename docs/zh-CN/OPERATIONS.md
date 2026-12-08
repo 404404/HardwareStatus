@@ -1,44 +1,32 @@
-# 运维
+# 运维与故障排查
 
-## 正确理解状态
+## 解读当前投影
 
-Server 时钟决定 Device v2 生命周期和 freshness。恢复的 state 是有用证据，但在下一次 report
-被接受前仍为 stale。采集成功、数据 freshness 与业务/硬件健康是独立信号。
+Server 生命周期时钟决定已认证 Client 的 online/offline 及最近接受报告是否 stale。恢复出的状态仍是历史/stale，直到新的自然上报被接受。采集成功、数据新鲜度和硬件/服务健康是不同信号。
 
-非故障限制包括：未配置的可选组件、合法空 EasyTier 集合，以及 USB SMART 能提供可信属性健康
-结果但没有 native return status。这些会以 partial/limited 诊断保留。SMART `failed`、SMART
-字段非法、Device v2 上报被拒绝、认证失败或必需 transport 失败仍是故障证据。
+对每个组件，应同时查看配置/启用状态、运行状态、采集结果、时间戳/新鲜度和诊断。近期的 `device.received_at` 只证明 Server 收到一份报告，不能证明该报告中的每个 Collector 都采集成功。
 
-## 使用组件诊断页
+诊断状态包括 `available`、`degraded`、`unavailable`、`stale`、`not_reported`、`not_configured`、`not_installed`、`unsupported`、`partial` 和 `not_observed`。枚举以当前 API Schema 为准。缺失数值不等于零。合法空集合或未配置的可选组件不会自动成为错误。SMART 故障、非法观测、TLS/SSH 身份失败、认证拒绝或必需传输失败则是故障证据。
 
-组件诊断页是 Server 对当前 stats 投影的解释。应同时查看 component、稳定 resource identity、
-source、field、code 与有界 reason。它不是请求日志，不能含有凭据或完整原始 payload。
+## Physical 与 Virtual 范围
 
-`observed_count`、`displayed_count` 和 `truncated` 区分有界 UI 列表与完整观测集合。第一行看似
-健康不能取消其他资源保留的 fault。有效恢复 report 到达后，当前诊断会消失；历史审计应在当前
-投影之外保存。
+Physical 设备应对照已接受采集时间、Server 接收时间、精确镜像 digest/revision 和相关域诊断。只有显式配置且挂载正确的本地 SMART/文件系统/Docker 观测才有效。
 
-## 日常诊断
+Virtual 设备应检查三个独立层面：Client online/freshness、网络/目标可达性，以及每个 Collector 的配置、采集和 stale 状态。UniFi、Lucky 和 EasyTier 使用独立身份与凭据。远端目标故障应限制在对应模块，不能让 Client 退出或用宿主机指标替代。执行容器资源不代表远端站点。
 
-比较 Client accepted collection time、Server receive time、运行 image digest/OCI revision、组件
-freshness 和资源诊断。不要通过进入容器执行任意 shell、改 router、改磁盘设置或执行未文档化
-命令排查展示问题；仅使用固定只读诊断。
+## 排障清单
 
-EasyTier 对 Direct/Relay/IPv6 UDP 缺乏证据时应显示 `null`/不可观测，而不是 false。UniFi 在关联
-WAN、风扇、端口或静态能力前必须先核对设备/接口 identity。
+1. 核实 Device ID 与 Registry 的显示名/类型；不要用上报 hostname 修复身份。
+2. 确认每个 Device ID 只有一个活动 Client writer，且 digest/revision 匹配。旧、新实例不能共用同一身份/token 并行运行。
+3. 验证 TLS CA/名称；UniFi 还需检查证书 pin 和 SSH `known_hosts`。不要关闭验证。
+4. 检查具体 Collector 的最近尝试/成功及诊断 source/target；不能依据其他 Collector 或整体接收时间推断成功。
+5. `not_configured` 时检查配置及 Registry 策略；`unsupported` 时检查平台/模式；`not_observed` 时确认目标/字段是否提供证据；`stale` 时核对该组件周期和最近成功时间。
+6. 对 Tokens Global，区分明确禁用（模块缺失/endpoint 404）、模块发现/API 短暂失败和 stale last-good 数据。Dashboard 刷新仅读缓存，不会强制上游请求。
 
-Client 的 `io_read`/`io_write` 是每个配置采样间隔内累计的非负字节增量，不是字节/秒。Linux
-汇总会排除分区以及被上层 block device 持有的设备，避免整盘与分区、RAID/device-mapper 与成员盘
-重复累计。`process` 是当前可见 PID 数；`thread` 使用 `/proc/loadavg` 中 Linux scheduling entity
-总数。采集器不读取逐 PID I/O、命令行或用户名。观测不可用时省略字段，不发送伪造的零值。
+仅使用固定只读诊断。不要为了说明页面数值而扫描任意网络、执行临时远端命令、修改路由器/磁盘设置或触发硬件自检。
 
-## 备份、重启与回滚
+## 快照与恢复
 
-修改 Server 前，私有备份并校验准确 state 文件及其 `~` 备份、配置/Registry revision 和旧不可变
-image digest。受控 Server restart 必须保留 persistence，并在收到自然 report 后才宣布 freshness
-恢复。
+遵循[状态快照及回滚流程](DEPLOYMENT.md#状态快照与候选资格预检)。元数据 inventory 不一致且不是备份。一致性 snapshot/restore 要求目标 Server 已停止、自动重启及计划部署已暂停、不存在冲突 writer，并在操作全程保持人工生命周期控制。`--lifecycle-frozen` 是操作人员声明，不是锁或进程管理器。工具会将目标路径与其他 Server 状态根比较；路径未知或重叠则 fail closed。
 
-state 的 `version: 2` 不是通用降级承诺。新的 collection-diagnostics state 可由当前 Server
-读取，而 exact pre-change 2.7 Server 可能将受影响数据保留为 corrupt orphan。回滚需要匹配的旧
-Server/Client image、配置和升级前 state：先停新 Client 保证单 writer，再恢复旧 Server state 后
-启动旧 Server。
+归档会保存并校验 UID/GID、mode 和可读取 xattr，但这不足以证明 DSM ACL 继承/权限语义。生产恢复资格前必须先在隔离 DSM 上完成实际 ACL 往返验证。配置、Registry、凭据、TLS 与 Compose 属于单独备份输入。回滚恢复旧状态可能丢失快照时点之后接受的报告；应将更新后的状态另行保留。

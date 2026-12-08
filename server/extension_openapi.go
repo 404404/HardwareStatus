@@ -399,7 +399,7 @@ func extensionOpenAPISchemas() map[string]any {
 	}
 
 	luckyStatus := map[string]any{"type": "string", "enum": []string{"ok", "degraded", "error", "not_configured", "unavailable", "stale", "unknown"}}
-	luckySource := map[string]any{"type": "string", "enum": []string{"api", "local_api", "config", "cli", "web_fallback", "unavailable"}}
+	luckySource := map[string]any{"type": "string", "enum": []string{"api", "local_api", "remote_api", "config", "cli", "web_fallback", "unavailable"}}
 	luckyModuleProperties := func(itemsName, itemSchema string) map[string]any {
 		return map[string]any{
 			"total":       map[string]any{"type": "integer", "minimum": 0, "maximum": MaxLuckyItems},
@@ -504,17 +504,37 @@ func extensionOpenAPISchemas() map[string]any {
 		"peer_id": nullableString(MaxEasyTierTextLength, "Peer identifier"), "overlay_ipv4": nullableString(64, "Internal overlay IPv4"), "hostname": nullableString(MaxEasyTierTextLength, "Sanitized route hostname"), "version": nullableString(MaxEasyTierTextLength, "Route version"), "next_hop_peer_id": nullableString(MaxEasyTierTextLength, "Next hop peer identifier"), "cost": map[string]any{"type": []string{"integer", "null"}, "minimum": 0, "maximum": 1000000}, "path_latency_ms": map[string]any{"type": []string{"number", "null"}, "minimum": 0, "maximum": 600000}, "proxy_cidrs": map[string]any{"type": "array", "maxItems": 16, "items": map[string]any{"type": "string", "maxLength": 64}}, "path_state": map[string]any{"type": "string", "enum": []string{"direct", "relayed", "unknown"}}, "is_local": map[string]any{"type": "boolean"},
 	})
 	easyTierConnector := requiredObject([]string{"transport", "address_family", "port", "status"}, map[string]any{
-		"transport": map[string]any{"type": "string", "enum": []string{"udp", "tcp", "quic", "wg", "wss", "unknown"}}, "address_family": map[string]any{"type": "string", "enum": []string{"ipv4", "ipv6", "unknown"}}, "port": map[string]any{"type": []string{"integer", "null"}, "minimum": 1, "maximum": 65535}, "status": map[string]any{"type": "string", "enum": []string{"connected", "connecting", "disconnected", "unknown"}},
+		"url":       nullableString(MaxEasyTierTextLength, "Sanitized EasyTier connector URL"),
+		"endpoint":  nullableString(MaxEasyTierTextLength, "Sanitized EasyTier connector endpoint"),
+		"transport": map[string]any{"type": "string", "enum": []string{"udp", "tcp", "quic", "wg", "wss", "unknown"}}, "address_family": map[string]any{"type": "string", "enum": []string{"ipv4", "ipv6", "unknown"}}, "port": map[string]any{"type": []string{"integer", "null"}, "minimum": 1, "maximum": 65535},
+		"raw_status": nullableInteger(2147483647, "Sanitized numeric status reported by EasyTier"), "status": map[string]any{"type": "string", "enum": []string{"connected", "connecting", "disconnected", "unknown"}},
+	})
+	easyTierMetricSample := requiredObject([]string{"name", "value", "labels"}, map[string]any{
+		"name":  map[string]any{"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9_]{1,64}$"},
+		"value": integerOpenAPISchema(),
+		"labels": map[string]any{
+			"type": "object", "maxProperties": 8,
+			"propertyNames":        map[string]any{"pattern": "^[a-z][a-z0-9_]{0,63}$"},
+			"additionalProperties": map[string]any{"type": "string", "minLength": 1, "maxLength": MaxEasyTierTextLength},
+		},
+	})
+	easyTierReporting := requiredObject([]string{"source_id", "report_id", "received_at", "last_attempt_at", "last_success_at", "last_attempt_status", "stale_after_seconds"}, map[string]any{
+		"source_id":   map[string]any{"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
+		"report_id":   map[string]any{"type": []string{"string", "null"}, "maxLength": 36, "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+		"received_at": nullableString(MaxTimestampLength, "Reporter receive time"), "last_attempt_at": nullableString(MaxTimestampLength, "Most recent Reporter attempt"),
+		"last_success_at":     nullableString(MaxTimestampLength, "Last successful Reporter collection time"),
+		"last_attempt_status": map[string]any{"type": "string", "enum": []string{"healthy", "degraded", "unavailable", "stale", "unsupported_version", "invalid_data", "never_received", "invalid_state", "credential_rotated"}},
+		"stale_after_seconds": map[string]any{"type": "integer", "minimum": 60, "maximum": 3600},
 	})
 	easyTierStats := requiredObject([]string{"status", "source", "node", "peers", "routes", "connectors", "traffic", "command_status", "updated_at", "stale", "error"}, map[string]any{
-		"status": easyTierStatus, "source": map[string]any{"type": "string", "enum": []string{"easytier_cli", "unavailable"}},
+		"status": easyTierStatus, "source": map[string]any{"type": "string", "enum": []string{"easytier_cli", "easytier_reporter", "unavailable"}},
 		"node":           schemaRef("EasyTierNodeStats"),
 		"peers":          requiredObject([]string{"total", "direct", "relay", "unknown_path"}, map[string]any{"total": integerOpenAPISchema(), "displayed_total": nullableInteger(16, "Displayed bounded peer count"), "truncated": map[string]any{"type": "boolean"}, "direct": integerOpenAPISchema(), "relay": integerOpenAPISchema(), "unknown_path": integerOpenAPISchema(), "ipv6_udp_direct": map[string]any{"type": []string{"boolean", "null"}}, "items": map[string]any{"type": "array", "maxItems": 16, "items": easyTierPeer}}),
 		"routes":         requiredObject([]string{"total"}, map[string]any{"total": integerOpenAPISchema(), "displayed_total": nullableInteger(16, "Displayed bounded route count"), "truncated": map[string]any{"type": "boolean"}, "items": map[string]any{"type": "array", "maxItems": 16, "items": easyTierRoute}}),
 		"connectors":     requiredObject([]string{"total", "tcp_configured", "tcp_active"}, map[string]any{"total": integerOpenAPISchema(), "displayed_total": nullableInteger(16, "Displayed bounded connector count"), "truncated": map[string]any{"type": "boolean"}, "tcp_configured": map[string]any{"type": "boolean"}, "tcp_active": map[string]any{"type": "boolean"}, "tcp_listener_available": map[string]any{"type": []string{"boolean", "null"}}, "items": map[string]any{"type": "array", "maxItems": 16, "items": easyTierConnector}}),
-		"traffic":        requiredObject([]string{"bytes_rx", "bytes_tx", "bytes_forwarded"}, map[string]any{"bytes_rx": integerOpenAPISchema(), "bytes_tx": integerOpenAPISchema(), "bytes_forwarded": integerOpenAPISchema(), "packets_rx": integerOpenAPISchema(), "packets_tx": integerOpenAPISchema(), "rx_bps": map[string]any{"type": []string{"number", "null"}, "minimum": 0}, "tx_bps": map[string]any{"type": []string{"number", "null"}, "minimum": 0}, "by_instance_total": nullableInteger(MaxDockerCount, "Observed instance-traffic count"), "by_instance_displayed": nullableInteger(16, "Displayed bounded instance-traffic count"), "by_instance_truncated": map[string]any{"type": "boolean"}, "samples_total": nullableInteger(MaxDockerCount, "Observed metric sample count"), "samples_displayed": nullableInteger(64, "Displayed bounded metric sample count"), "samples_truncated": map[string]any{"type": "boolean"}, "by_instance": map[string]any{"type": "array", "maxItems": 16}, "samples": map[string]any{"type": "array", "maxItems": 64}}),
+		"traffic":        requiredObject([]string{"bytes_rx", "bytes_tx", "bytes_forwarded"}, map[string]any{"bytes_rx": integerOpenAPISchema(), "bytes_tx": integerOpenAPISchema(), "bytes_forwarded": integerOpenAPISchema(), "packets_rx": integerOpenAPISchema(), "packets_tx": integerOpenAPISchema(), "rx_bps": map[string]any{"type": []string{"number", "null"}, "minimum": 0}, "tx_bps": map[string]any{"type": []string{"number", "null"}, "minimum": 0}, "by_instance_total": nullableInteger(MaxDockerCount, "Observed instance-traffic count"), "by_instance_displayed": nullableInteger(16, "Displayed bounded instance-traffic count"), "by_instance_truncated": map[string]any{"type": "boolean"}, "samples_total": nullableInteger(MaxDockerCount, "Observed metric sample count"), "samples_displayed": nullableInteger(64, "Displayed bounded metric sample count"), "samples_truncated": map[string]any{"type": "boolean"}, "by_instance": map[string]any{"type": "array", "maxItems": 16}, "samples": map[string]any{"type": "array", "maxItems": 64, "items": easyTierMetricSample}}),
 		"command_status": requiredObject([]string{"node_info", "peer_list", "route_list", "connector_list", "stats_show"}, map[string]any{"node_info": schemaRef("EasyTierCommandStatus"), "peer_list": schemaRef("EasyTierCommandStatus"), "route_list": schemaRef("EasyTierCommandStatus"), "connector_list": schemaRef("EasyTierCommandStatus"), "stats_show": schemaRef("EasyTierCommandStatus")}),
-		"updated_at":     nullableString(MaxTimestampLength, "Client collection time in RFC3339"), "stale": map[string]any{"type": "boolean"}, "error": nullableRef("ExtensionError"),
+		"updated_at":     nullableString(MaxTimestampLength, "Client collection time in RFC3339"), "stale": map[string]any{"type": "boolean"}, "error": nullableRef("ExtensionError"), "reporting": easyTierReporting,
 	})
 	easyTierExpectationValues := requiredObject([]string{"administrative_role", "network_name", "overlay_ipv4", "proxy_cidrs"}, map[string]any{
 		"administrative_role": nullableString(MaxEasyTierTextLength, "Configured or observed EasyTier administrative role"),
@@ -798,10 +818,15 @@ func extensionOpenAPISchemas() map[string]any {
 	})
 
 	statsServer := requiredObject(
-		[]string{"name", "type", "host", "location", "online4", "online6", "extension_version", "received_at", "hardware", "docker", "hermes", "lucky", "easytier", "unifi"},
+		[]string{"name", "type", "location", "extension_version", "received_at"},
 		map[string]any{
 			"name": stringOpenAPISchema(), "type": stringOpenAPISchema(), "host": stringOpenAPISchema(), "location": stringOpenAPISchema(),
-			"online4": map[string]any{"type": "boolean"}, "online6": map[string]any{"type": "boolean"},
+			"client_type":           map[string]any{"type": "string", "enum": []string{"physical", "virtual"}},
+			"execution_location":    stringOpenAPISchema(),
+			"allowed_collectors":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"configured_collectors": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"collection_context":    map[string]any{"type": "object"},
+			"online4":               map[string]any{"type": "boolean"}, "online6": map[string]any{"type": "boolean"},
 			"enabled": map[string]any{"type": "boolean"}, "ingestion_mode": map[string]any{"type": "string", "enum": []string{"legacy", "device_v2", "cutover"}},
 			"uptime": stringOpenAPISchema(), "load_1": numberOpenAPISchema(), "load_5": numberOpenAPISchema(), "load_15": numberOpenAPISchema(),
 			"tcp_count": integerOpenAPISchema(), "udp_count": integerOpenAPISchema(), "process_count": integerOpenAPISchema(), "thread_count": integerOpenAPISchema(),
@@ -823,6 +848,23 @@ func extensionOpenAPISchemas() map[string]any {
 			"collection_diagnostics": map[string]any{"type": "array", "maxItems": MaxCollectionDiagnostics, "items": schemaRef("CollectionDiagnostic"), "default": []any{}},
 		},
 	)
+	statsServer["allOf"] = []any{map[string]any{
+		"if": map[string]any{"properties": map[string]any{"client_type": map[string]any{"const": "virtual"}}, "required": []string{"client_type"}},
+		"then": map[string]any{
+			"required": []string{"execution_location", "allowed_collectors", "configured_collectors", "collection_context"},
+			"anyOf":    []any{map[string]any{"required": []string{"unifi"}}, map[string]any{"required": []string{"easytier"}}, map[string]any{"required": []string{"lucky"}}},
+			"not": map[string]any{"anyOf": []any{
+				map[string]any{"required": []string{"host"}},
+				map[string]any{"required": []string{"online4"}}, map[string]any{"required": []string{"online6"}},
+				map[string]any{"required": []string{"cpu"}}, map[string]any{"required": []string{"memory_total"}},
+				map[string]any{"required": []string{"hdd_total"}}, map[string]any{"required": []string{"hardware"}},
+				map[string]any{"required": []string{"docker"}}, map[string]any{"required": []string{"hermes"}},
+			}},
+		},
+	}, map[string]any{
+		"if":   map[string]any{"not": map[string]any{"properties": map[string]any{"client_type": map[string]any{"const": "virtual"}}, "required": []string{"client_type"}}},
+		"then": map[string]any{"required": []string{"host", "unifi"}},
+	}}
 	statsDocument := requiredObject(
 		[]string{"servers", "sslcerts", "updated"},
 		map[string]any{

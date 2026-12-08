@@ -16,6 +16,7 @@ type EasyTierSource string
 
 const (
 	EasyTierSourceCLI         EasyTierSource = "easytier_cli"
+	EasyTierSourceReporter    EasyTierSource = "easytier_reporter"
 	EasyTierSourceUnavailable EasyTierSource = "unavailable"
 )
 
@@ -34,6 +35,19 @@ type EasyTierStats struct {
 	UpdatedAt     *string                 `json:"updated_at"`
 	Stale         bool                    `json:"stale"`
 	Error         *ExtensionError         `json:"error"`
+	Reporting     *EasyTierReporting      `json:"reporting,omitempty"`
+}
+
+// EasyTierReporting retains bounded Reporter receive metadata. It contains no
+// credentials and is optional for local CLI collectors and older clients.
+type EasyTierReporting struct {
+	SourceID          string  `json:"source_id"`
+	ReportID          *string `json:"report_id"`
+	ReceivedAt        *string `json:"received_at"`
+	LastAttemptAt     *string `json:"last_attempt_at"`
+	LastSuccessAt     *string `json:"last_success_at"`
+	LastAttemptStatus string  `json:"last_attempt_status"`
+	StaleAfterSeconds int     `json:"stale_after_seconds"`
 }
 
 type EasyTierNodeStats struct {

@@ -121,8 +121,46 @@
           "pattern": "^[a-z0-9][a-z0-9._-]*$"
         },
         "ingestion": {"$ref": "#/$defs/ingestion"},
-        "easytier_expectation": {"$ref": "#/$defs/easytierExpectation"}
+        "easytier_expectation": {"$ref": "#/$defs/easytierExpectation"},
+        "client_type": {"enum": ["physical", "virtual"], "default": "physical"},
+        "execution_location": {"type": "string", "minLength": 1, "maxLength": 128},
+        "allowed_collectors": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"enum": ["unifi", "easytier", "lucky", "hardware", "filesystem", "smart", "docker", "hermes"]}},
+        "configured_collectors": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"enum": ["unifi", "easytier", "lucky", "hardware", "filesystem", "smart", "docker", "hermes"]}},
+        "allowed_sources": {
+          "type": "object",
+          "properties": {
+            "unifi": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"enum": ["remote_api", "remote_ssh"]}},
+            "easytier": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"enum": ["local", "push"]}},
+            "lucky": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"enum": ["local", "remote_api"]}}
+          },
+          "additionalProperties": false
+        },
+        "allowed_targets": {
+          "type": "object",
+          "properties": {
+            "unifi": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/deviceId"}},
+            "easytier": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/deviceId"}},
+            "lucky": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/deviceId"}}
+          },
+          "additionalProperties": false
+        }
       },
+      "allOf": [
+        {
+          "if": {"properties": {"client_type": {"const": "virtual"}}, "required": ["client_type"]},
+          "then": {
+            "required": ["execution_location", "allowed_collectors", "configured_collectors", "allowed_sources", "allowed_targets"],
+            "properties": {
+              "allowed_collectors": {"minItems": 1, "items": {"enum": ["unifi", "easytier", "lucky"]}},
+              "configured_collectors": {"minItems": 1, "items": {"enum": ["unifi", "easytier", "lucky"]}}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"client_type": {"const": "physical"}}, "required": ["client_type"]},
+          "then": {"not": {"anyOf": [{"required": ["execution_location"]}, {"required": ["allowed_collectors"]}, {"required": ["allowed_sources"]}, {"required": ["allowed_targets"]}]}}
+        }
+      ],
       "additionalProperties": false
     },
     "easytierExpectation": {

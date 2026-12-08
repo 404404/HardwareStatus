@@ -105,6 +105,19 @@ func ValidatePersistenceV2(snapshot *PersistenceV2) error {
 		if len(device.RuntimeObservations) > 128 {
 			return contractError(prefix+".runtime_observations", "contains too many fields")
 		}
+		if raw, exists := device.RuntimeObservations["collection_context"]; exists {
+			var context CollectionContext
+			if err := decodeStrict(raw, &context); err != nil {
+				return contractError(prefix+".runtime_observations.collection_context", "is invalid")
+			}
+			collectedAt := snapshot.GeneratedAt
+			if device.CollectedAt != nil {
+				collectedAt = *device.CollectedAt
+			}
+			if err := ValidateCollectionContext(&context, device.DeviceID, collectedAt, collectionContextValidationStats(&context)); err != nil {
+				return contractError(prefix+".runtime_observations.collection_context", "is invalid")
+			}
+		}
 		if raw, exists := device.RuntimeObservations["last_request_digest"]; exists {
 			var digest string
 			if json.Unmarshal(raw, &digest) != nil || len(digest) != 64 {
@@ -161,6 +174,14 @@ func ValidatePersistenceV2(snapshot *PersistenceV2) error {
 		}
 	}
 	return nil
+}
+
+func collectionContextValidationStats(context *CollectionContext) map[string]json.RawMessage {
+	stats := map[string]json.RawMessage{"extension_version": json.RawMessage(`"1.0-draft"`)}
+	for collector := range context.Collectors {
+		stats[collector] = json.RawMessage(`{}`)
+	}
+	return stats
 }
 
 func rawJSONObject(data json.RawMessage) bool {

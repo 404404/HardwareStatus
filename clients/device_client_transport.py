@@ -328,7 +328,7 @@ class DeviceV2Runner:
                 self.config,
                 collected_at=collected_at,
                 stats=stats,
-                hostname=socket.gethostname(),
+                hostname=socket.gethostname() if self.config.mode == "physical" else None,
             )
             response = self.client.send(envelope)
             self.cache.update(response)
@@ -383,6 +383,17 @@ class DeviceV2Runner:
             self.logger("device_v2 transport: " + code)
             self._last_log_code = code
             self._last_log_at = now
+
+
+def run_device_v2_with_collector(runner, extension_collector, before_run=None) -> None:
+    """Run Device v2 with the matching extension collector lifecycle."""
+    extension_collector.start()
+    try:
+        if before_run is not None:
+            before_run()
+        runner.run_forever()
+    finally:
+        extension_collector.stop()
 
 
 def create_device_v2_runner(

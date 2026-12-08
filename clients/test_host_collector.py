@@ -14,6 +14,7 @@ from pathlib import Path
 from host_collector import (
     EXTENSION_VERSION,
     HostExtensionCollector,
+    VirtualExtensionCollector,
     _docker_request,
     add_extension_payload,
     atomic_write_json,
@@ -43,7 +44,7 @@ from host_collector import (
     _smart_probe_is_usable,
 )
 from lucky_collector import not_configured_lucky
-from easytier_collector import not_configured_easytier
+from easytier_collector import EasyTierCollector, collector_from_unified_config, not_configured_easytier
 
 
 CLIENT_DIR = Path(__file__).resolve().parent
@@ -169,6 +170,104 @@ class SemanticSmartRunner(object):
 
 
 class HostCollectorTests(unittest.TestCase):
+    def test_physical_collector_starts_and_stops_push_receiver(self):
+        events = []
+
+        class Receiver:
+            config = {"interval_seconds": 60}
+            source = "easytier_reporter"
+
+            def start(self):
+                events.append("receiver-start")
+
+            def collect(self):
+                events.append("receiver-collect")
+                return not_configured_easytier()
+
+            def stop(self):
+                events.append("receiver-stop")
+
+        class Collector:
+            def collect(self):
+                return not_configured_lucky()
+
+        class FakeThread:
+            def __init__(self, *, target=None, args=(), name=None, daemon=None):
+                self.name = name
+
+            def start(self):
+                events.append("thread-start:" + self.name)
+
+        with patch("host_collector.threading.Thread", FakeThread):
+            collector = HostExtensionCollector(
+                host_os_release_file=str(FIXTURES / "os-release"),
+                status_dir="", collect_build_metadata=False,
+                command_runner=lambda command, timeout: (0, ""), docker_request=lambda path: [],
+                hardware_enabled=False, docker_enabled=False, hermes_enabled=False,
+                lucky_collector=Collector(), easytier_collector=Receiver(),
+            )
+            collector.start()
+            collector.stop()
+        self.assertLess(events.index("receiver-start"), events.index("receiver-collect"))
+        self.assertLess(events.index("receiver-collect"), events.index("receiver-stop"))
+        self.assertEqual(events.count("receiver-start"), 1)
+        self.assertEqual(events.count("receiver-stop"), 1)
+
+    def test_explicit_disabled_easytier_is_not_replaced_from_legacy_environment(self):
+        disabled = collector_from_unified_config(
+            {"enabled": False}, {"EASYTIER_ENABLED": "false"}
+        )
+        with patch("host_collector.easytier_collector_from_environment", side_effect=AssertionError("legacy env fallback")):
+            collector = HostExtensionCollector(
+                host_os_release_file=str(FIXTURES / "os-release"),
+                status_dir="", collect_build_metadata=False,
+                command_runner=lambda command, timeout: (0, ""), docker_request=lambda path: [],
+                hardware_enabled=False, docker_enabled=False, hermes_enabled=False,
+                easytier_collector=disabled,
+            )
+        self.assertIs(collector.easytier_collector, disabled)
+        self.assertEqual(collector.collect_easytier_once(), not_configured_easytier())
+
+    def test_virtual_collector_never_initializes_host_collector_or_probes_host(self):
+        started = []
+
+        class FakeThread:
+            def __init__(self, *, target=None, args=(), name=None, daemon=None):
+                self.name = name
+
+            def start(self):
+                started.append(self.name)
+
+        class RemoteUniFi:
+            config = type("Config", (), {"profile_hint": "auto", "interval_seconds": 60})()
+
+            def collect(self):
+                return {"collection_status": "available", "observed": True}
+
+        with patch("host_collector.collect_host_os", side_effect=AssertionError("host OS read")), \
+             patch("host_collector.collect_system_identity", side_effect=AssertionError("host identity read")), \
+             patch("host_collector.collect_cpu_model", side_effect=AssertionError("CPU read")), \
+             patch("host_collector.collect_cpu_details", side_effect=AssertionError("CPU detail read")), \
+             patch("host_collector.collector_from_environment", side_effect=AssertionError("local Lucky init")), \
+             patch("host_collector.easytier_collector_from_environment", side_effect=AssertionError("local EasyTier init")), \
+             patch("host_collector.threading.Thread", FakeThread):
+            collector = VirtualExtensionCollector(
+                collectors=("unifi",),
+                unifi_collector=RemoteUniFi(),
+            )
+            collector.start()
+        self.assertEqual(started, ["virtual-unifi-collector"])
+        self.assertFalse(hasattr(collector, "host_os"))
+        self.assertFalse(hasattr(collector, "cpu_model"))
+        payload = collector.extension_payload()
+        self.assertEqual(set(payload), {"extension_version", "unifi"})
+
+    def test_virtual_collector_rejects_local_only_collectors(self):
+        with self.assertRaisesRegex(ValueError, "collector scope is invalid"):
+            VirtualExtensionCollector(collectors=("hardware",))
+        with self.assertRaisesRegex(ValueError, "without a configured source"):
+            VirtualExtensionCollector(collectors=("unifi",))
+
     def test_preferred_filesystem_usage_uses_largest_healthy_authorized_probe(self):
         hardware = {
             "storage": {

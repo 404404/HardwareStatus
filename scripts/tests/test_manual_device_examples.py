@@ -44,7 +44,14 @@ class ManualDeviceExampleTests(unittest.TestCase):
         for path in EXAMPLES.rglob("*.json"):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn('"token":', text)
-            self.assertNotIn('"password":', text)
+            if path.name in {"client-virtual-unifi.example.json", "client-virtual-mixed.example.json"}:
+                example = json.loads(text)
+                if path.name == "client-virtual-unifi.example.json":
+                    self.assertEqual(example["collectors"]["unifi"]["ssh"]["password"], "SYNTHETIC_NOT_A_CREDENTIAL")
+                else:
+                    self.assertIn("SYNTHETIC", example["collectors"]["unifi"]["ssh"]["password"])
+            else:
+                self.assertNotIn('"password":', text)
             self.assertNotIn('"authorization":', text.lower())
             self.assertNotIn("BEGIN PRIVATE KEY", text)
 

@@ -1,0 +1,52 @@
+# One isolated Client process and Device v2 identity per logical site.
+# Replace every synthetic path, address, ID, and secret before use. Do not
+# grant host PID, Docker socket, SYS_RAWIO, devices, privileged, or host network.
+services:
+  hardwarestatus-site-client:
+    image: ghcr.io/404404/hardwarestatus-client@${HARDWARESTATUS_CLIENT_DIGEST:?set approved sha256 digest}
+    container_name: hardwarestatus-site-client
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=32m,mode=1777,nosuid,nodev,noexec
+      - /run/hardwarestatus:size=4m,mode=0700,nosuid,nodev,noexec
+      - /run/hermesstatus:size=4m,mode=0700,nosuid,nodev,noexec
+    environment:
+      CLIENT: linux
+      HARDWARESTATUS_CONFIG_FILE: /run/secrets/hardwarestatus/client-config.json
+      CLIENT_STATUS_DIR: /var/lib/hardwarestatus-client
+      HERMES_EXPORT_ENABLED: "false"
+    volumes:
+      - ./config/client-config.json:/run/secrets/hardwarestatus/client-config.json:ro
+      - ./secrets/device-v2-token:/run/secrets/hardwarestatus-device-token:ro
+      - ./secrets/server-ca.crt:/run/secrets/server-ca.crt:ro
+      - ./secrets/lucky-ca.crt:/run/secrets/lucky-ca.crt:ro
+      - ./secrets/reporter-server.crt:/run/secrets/reporter-server.crt:ro
+      - ./secrets/reporter-server.key:/run/secrets/reporter-server.key:ro
+      - ./state:/var/lib/hardwarestatus-client
+    ports:
+      # Host-side LAN/Overlay address; the container receiver itself binds
+      # 172.30.68.2 inside this bridge, never this host address.
+      - "${REPORTER_HOST_BIND_IP:?set an explicit LAN or overlay host IP}:19443:19443"
+    networks:
+      site-client:
+        ipv4_address: 172.30.68.2
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'python3 /app/client-' >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+networks:
+  site-client:
+    driver: bridge
+    internal: false
+    ipam:
+      config:
+        # Check for overlap with existing Docker networks before creating it.
+        - subnet: 172.30.68.0/24

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the shared 3.0 image qualification against local or published images."""
+"""Run shared HardwareStatus candidate image qualification."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ BASELINE_3_0_CLIENT_REVISION = "4a982011f4217aa26e2aabf0e3c3fabb790f8890"
 BASELINE_3_0_CATALOG_REVISION = "1387116c9daa723ef29c7dee6164ee27b696e147"
 BASELINE_3_0_CATALOG_SHA256 = "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6"
 SHA256_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+PREVIEW_VERSION = "3.2-preview"
 REPOSITORIES = {
     "server": "ghcr.io/404404/hardwarestatus-server",
     "client": "ghcr.io/404404/hardwarestatus-client",
@@ -37,7 +38,7 @@ LOCAL_REPOSITORIES = {"server": "hardwarestatus-server", "client": "hardwarestat
 
 OPENSSL_APK_MIN_VERSION = "3.5.9-r2"
 BUSYBOX_APK_MIN_VERSION = "1.37.0-r32"
-BUSYBOX_GATED_RELEASES = frozenset({"3.0.1", "3.1"})
+BUSYBOX_GATED_RELEASES = frozenset({"3.0.1", "3.1", "3.2"})
 TRIVY_VERSION = "0.76.2"
 OPENSSL_APK_PROBE = r"""set -eu
 alpine_release="$(cat /etc/alpine-release)"
@@ -130,6 +131,23 @@ def validate_component_scope(version: str, components: str) -> tuple[str, ...]:
     if requested != RELEASE_COMPONENTS[version]:
         raise QualificationError("requested image component set conflicts with the trusted release map")
     return requested
+
+
+def validate_local_preview_contract(args: argparse.Namespace) -> tuple[str, ...]:
+    """Fence PR image qualification to a local, paired, full-SHA Preview."""
+    if (args.version != PREVIEW_VERSION or args.components != "server-client"
+            or args.reference_mode != "local"):
+        raise QualificationError("local Preview qualification requires paired local 3.2-preview images")
+    if not re.fullmatch(r"[0-9a-f]{40}", args.revision):
+        raise QualificationError("local Preview revision must be a full lowercase Git SHA")
+    expected_tag = PREVIEW_VERSION + "-" + args.revision
+    if args.candidate_tag != expected_tag:
+        raise QualificationError("local Preview tag must bind the exact full source SHA")
+    if args.server_image != f"hardwarestatus-server:{expected_tag}" or args.client_image != f"hardwarestatus-client:{expected_tag}":
+        raise QualificationError("local Preview images must use the fixed local repositories and exact tag")
+    if args.rc3_client_image != RC3_CLIENT_IMAGE:
+        raise QualificationError("RC3 compatibility image must use the approved immutable digest")
+    return ("server", "client")
 
 
 def parse_openssl_apk_probe(component: str, output: str) -> dict:
@@ -328,6 +346,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--catalog-schema-version", type=int, required=True)
     parser.add_argument("--catalog-sha256", required=True)
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--local-preview", action="store_true")
     return parser.parse_args()
 
 
@@ -362,7 +381,10 @@ def main() -> int:
     scripts = Path(__file__).resolve().parent
     output_dir = Path(args.output_dir)
     try:
-        validate_component_scope(args.version, args.components)
+        if args.local_preview:
+            validate_local_preview_contract(args)
+        else:
+            validate_component_scope(args.version, args.components)
         if args.source != SOURCE_URL:
             raise QualificationError("candidate source URL is not the canonical HardwareStatus repository")
         if args.components == "server-client":
@@ -375,7 +397,8 @@ def main() -> int:
                 raise QualificationError("server-only candidate must not accept arbitrary Client references")
             args.client_image = BASELINE_3_0_CLIENT_IMAGE
             args.rc3_client_image = RC3_CLIENT_IMAGE
-        validate_candidate_tag(args.candidate_tag, args.version, args.revision)
+        if not args.local_preview:
+            validate_candidate_tag(args.candidate_tag, args.version, args.revision)
         validate_image_reference(args.server_image, "server", args.reference_mode, args.candidate_tag)
         if args.components == "server-client":
             validate_image_reference(args.client_image, "client", args.reference_mode, args.candidate_tag)
@@ -411,6 +434,8 @@ def main() -> int:
             "--catalog-sha256", args.catalog_sha256,
             "--require-server-catalog-provenance",
         ]
+        if args.local_preview:
+            provenance.append("--local-preview")
         if args.components == "server-client":
             provenance.extend(["--client-image", args.client_image])
         _run("provenance", provenance)

@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "defaults": {
+    "default_device_id": "site-68-preview",
+    "stale_seconds": 300,
+    "offline_seconds": 900
+  },
+  "devices": [
+    {
+      "id": "site-68-preview",
+      "display_name": "Site 68 Preview",
+      "expected_fqdn": null,
+      "enabled": true,
+      "order": 90,
+      "tags": ["virtual", "network", "preview"],
+      "group": "sites",
+      "ingestion": {
+        "mode": "device_v2",
+        "active_protocol": "device_v2",
+        "cutover_not_after": null
+      },
+      "client_type": "virtual",
+      "execution_location": "rs820-preview",
+      "allowed_collectors": ["unifi", "easytier", "lucky"],
+      "configured_collectors": ["unifi", "easytier", "lucky"],
+      "allowed_sources": {
+        "unifi": ["remote_api", "remote_ssh"],
+        "easytier": ["push"],
+        "lucky": ["remote_api"]
+      },
+      "allowed_targets": {
+        "unifi": ["udw-68-preview"],
+        "easytier": ["easytier-router-68-preview"],
+        "lucky": ["lucky-device-68-preview"]
+      }
+    }
+  ]
+}

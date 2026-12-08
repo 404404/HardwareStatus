@@ -39,9 +39,44 @@
       "format": "date-time",
       "maxLength": 40
     },
+    "collection_context": {
+      "type": "object",
+      "required": ["client_type", "execution_location", "collectors"],
+      "properties": {
+        "client_type": {"const": "virtual"},
+        "execution_location": {"type": "string", "minLength": 1, "maxLength": 128},
+        "collectors": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 8,
+          "properties": {
+            "unifi": {
+              "type": "object",
+              "required": ["target_id", "sources"],
+              "properties": {
+                "target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
+                "sources": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"enum": ["remote_api", "remote_ssh"]}}
+              },
+              "additionalProperties": false
+            },
+            "easytier": {
+              "type": "object", "required": ["target_id", "sources"],
+              "properties": {"target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"}, "sources": {"type": "array", "minItems": 1, "maxItems": 1, "uniqueItems": true, "items": {"enum": ["local", "push"]}}},
+              "additionalProperties": false
+            },
+            "lucky": {
+              "type": "object", "required": ["target_id", "sources"],
+              "properties": {"target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"}, "sources": {"type": "array", "minItems": 1, "maxItems": 1, "uniqueItems": true, "items": {"enum": ["local", "remote_api"]}}},
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "stats": {
       "type": "object",
-      "required": ["extension_version", "hardware", "docker", "hermes", "lucky"],
       "properties": {
         "uptime": {"type": "integer"},
         "load_1": {"type": "number"},
@@ -97,6 +132,29 @@
       "additionalProperties": false
     }
   },
+  "allOf": [
+    {
+      "if": {"required": ["collection_context"]},
+      "then": {
+        "properties": {
+          "device": {"not": {"required": ["hostname"]}},
+          "stats": {
+            "required": ["extension_version"],
+            "anyOf": [{"required": ["unifi"]}, {"required": ["easytier"]}, {"required": ["lucky"]}],
+            "properties": {
+              "extension_version": {"const": "1.0-draft"}
+            },
+              "propertyNames": {"enum": ["extension_version", "unifi", "easytier", "lucky", "client_build"]}
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "stats": {"required": ["extension_version", "hardware", "docker", "hermes", "lucky"]}
+        }
+      }
+    }
+  ],
   "additionalProperties": false,
   "$defs": {
     "clientBuild": {

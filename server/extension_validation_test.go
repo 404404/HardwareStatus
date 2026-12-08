@@ -113,6 +113,30 @@ func TestLuckyRejectsUnknownAndSecretFields(t *testing.T) {
 	}
 }
 
+func TestLuckyRemoteAPISourceMatchesClientWireContract(t *testing.T) {
+	data := readFixture(t, "update-normal.json")
+	var object map[string]any
+	if err := json.Unmarshal(data, &object); err != nil {
+		t.Fatal(err)
+	}
+	lucky := object["lucky"].(map[string]any)
+	lucky["source"] = "remote_api"
+	raw, err := json.Marshal(lucky)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeLuckyStatsJSON(raw)
+	if err != nil {
+		t.Fatalf("remote_api Lucky payload was rejected: %v", err)
+	}
+	if decoded.Source != LuckySourceRemoteAPI {
+		t.Fatalf("remote_api source changed during decode: %q", decoded.Source)
+	}
+	if !validLuckySource(LuckySourceLocalAPI) || !validLuckySource(LuckySourceRemoteAPI) {
+		t.Fatal("local and remote API sources must both remain valid")
+	}
+}
+
 func TestValidationRejectsTemperatureRange(t *testing.T) {
 	for _, value := range []float64{MinTemperatureCelsius - 1, MaxTemperatureCelsius + 1, math.NaN(), math.Inf(1)} {
 		stats := mustDecodeUpdate(t, "update-normal.json")

@@ -1,61 +1,49 @@
 # 配置
 
-HardwareStatus 配置显式且 fail-closed。新部署使用 `HARDWARESTATUS_*`；对应的
-`HERMESSTATUS_*` 变量仍为受支持 alias。若新旧 alias 同时设置且值不同，启动将拒绝继续。
-已有数据目录与秘密路径不会自动改名。
+配置显式且 fail-closed。新部署使用 `HARDWARESTATUS_*`；匹配的 `HERMESSTATUS_*` alias 仍受支持。新旧 alias 冲突时会拒绝启动。旧状态路径和 secret 路径不会自动迁移。
 
-## Server 与 Device Registry
+## Server 与 Registry
 
-Server 需要 Device Registry、只保存凭据 digest 的目录和持久化状态路径。Registry/配置文件
-应在容器中只读，状态只能写入专用数据路径。启动前执行：
+Go Server 在启动时读取配置与 Device Registry，校验只保存 digest 的 Device 凭据目录，并把 JSON 持久化数据写入专用可写挂载。容器中的配置、Registry、凭据材料及 Tokens 配置保持只读；Preview 不得与生产共享可写状态目录。启动前按当前 CLI 和 API schema 校验配置。
 
-```sh
-hardwarestatus-server --validate-device-config \
-  --device-registry /absolute/path/devices.json \
-  --device-credentials /absolute/path/credentials.d \
-  --legacy-device-mapping /absolute/path/legacy-device-mapping.json
-```
+Registry 是设备 ID、显示名称、启用状态、Physical/Virtual 类型、执行位置、允许/配置的 Collector、target 和 source 的权威来源。Client 不能自我授权 Virtual 模式或更改身份名称。Virtual Registry 记录必须提供相应策略字段；不要将这些字段复制到 Physical 记录。
 
-容器仍保留 `serverstatus` 可执行文件兼容路径，供既有脚本调用。
+## 统一 Client JSON
 
-每个 Client 必须使用独立 Device v2 identity/token，Registry display name 是权威名称。不得把
-Device token、Server admin token 或 CA 私钥写入仓库、环境变量、命令行或状态文档。
+使用由 [`schemas/client-config.schema.json`](../../schemas/client-config.schema.json) 校验的严格配置，并通过 `HARDWARESTATUS_CONFIG_FILE`（旧 alias `HERMESSTATUS_CONFIG_FILE`）指定。Schema 版本为 `1`，文档包含 `server`、`device`、`collection` 和全部八个 `collectors` 项（`hardware`、`filesystem`、`smart`、`docker`、`hermes`、`lucky`、`easytier`、`unifi`）。禁用组件需显式写成 `{"enabled": false}`。未知字段、source、命令及任意路径都会被拒绝。
 
-## 统一 Client 配置
+省略 `mode` 时保持 Physical 行为。Physical 配置使用获准的本地 allowlist/挂载，并可启用已支持的本地集成。Virtual 必须设置 `execution_location`；面向宿主机的 `hardware`、`filesystem`、`smart`、`docker`、`hermes` 必须禁用，且不能配置文件系统 probe。Virtual 中启用 UniFi、Lucky 或 EasyTier 均需各自的 `target_id`；source/target 还必须获得对应 Registry 记录授权。
 
-新部署使用由 `HARDWARESTATUS_CONFIG_FILE`（旧 alias `HERMESSTATUS_CONFIG_FILE`）选择的严格 JSON，
-惯例只读挂载到 `/run/secrets/hardwarestatus/client-config.json`。Device v2 token 单独只读挂载到
-`/run/secrets/hardwarestatus-device-token`。部署示例保留旧容器内凭据目标，供既有配置使用；
-宿主机凭据源路径保持不变。
+| Virtual Collector | Client 配置支持的 source | target/source 归属 |
+| --- | --- | --- |
+| UniFi | `remote_api`、`remote_ssh` | 独立目标主机及 API TLS pin 和/或 SSH `known_hosts`/凭据。 |
+| Lucky | `remote_api` | 独立 HTTPS base URL、严格 TLS、可选 CA 和专属 API token。 |
+| EasyTier | `push` | 独立 target/站点范围的 HTTPS Reporter receiver 及 Reporter token。 |
 
-文档使用 `schema_version: 1`，并显式声明 `server`、`device`、`collection` 与
-`collectors`。未知字段、未知采集 source、任意命令字段和任意 probe path 都会被拒绝。Legacy
-`client-v2.json` 仅用于有计划的回滚，不应与 unified 配置混用。
+Source 是固定 allowlist，不是任意插件 URL。Physical 默认不会静默启用可选 Collector；每个组件的 `enabled` 状态都应明确配置。Schema 接受 `macos`、`windows` 标识不等于 Collector 已实现完整平台兼容。
 
-使用 root-owned、`0600`（或更严格）常规文件和只读挂载。采集器秘密只在 Client 私有
-`/run/hardwarestatus` tmpfs 中短暂 materialize，不得出现在环境变量、参数、遥测、日志、fixture
-或 UI。
+## 身份与凭据文件
 
-## 硬件与 Docker
+Client 配置只读挂载到 `/run/secrets/hardwarestatus/client-config.json`，Device v2 token 单独只读挂载到 `/run/secrets/hardwarestatus-device-token`。源文件应由 root 所有且权限为 `0600`（或更严格）。启动时，受支持的采集器凭据只临时物化到 Client 私有 `/run/hardwarestatus` tmpfs；不得进入环境变量、命令行、遥测、日志、fixture、label 或 UI。既有 `/run/secrets/hermesstatus` alias 继续兼容。
 
-硬件采集需要显式设备和文件系统 allowlist。仅只读映射已批准磁盘，并且只在 SMART 必需时
-授予 `SYS_RAWIO`。禁止 `privileged`、`SYS_ADMIN`、完整 `/dev`、`/dev/sg*` 或宿主机根目录
-挂载。文件系统 probe 只能使用经过审核的只读 bind mount 下固定路径。
+UniFi 使用既有严格 API/SSH transport 配置；profile 只作提示，不能用作身份、目标、命令或静态能力选择器。Lucky Remote API 要求 HTTPS 严格验证。EasyTier Reporter 使用独立凭据和 TLS 身份；仓库中的 Reporter 配置均为合成示例。Device token 不得复用于 UniFi、Lucky 或 Reporter 认证。
 
-Docker socket 只读挂载本身并不够；Client 的实现限制为固定只读 Docker 查询，不得暴露通用
-Docker API 或 Docker CLI 配置字段。
+## 硬件与本地 Docker 访问
 
-## 可选采集器
+Physical 硬件采集必须显式 allowlist SMART 设备和文件系统 probe。每个获准块设备只读映射。仅在已资格验证的 SMART 操作必需时授予 `SYS_RAWIO`。禁止 `privileged`、`SYS_ADMIN`、完整 `/dev`、`/dev/sg*` 或宿主机根目录挂载。只读 Docker socket 仍是敏感控制 API；Client 仅使用受限固定查询合同，Virtual Client 不得挂载 socket。
 
-- **Hermes**：可选 profile 观测；`not_installed` 不是设备故障。
-- **Lucky**：固定 loopback HTTP(S) target 与文件 token；不支持任意 URL、redirect 或环境变量 token。
-- **EasyTier**：固定只读 CLI 与 loopback RPC 策略；管理预期只诊断观测结果，不认证或注册设备。
-- **UniFi**：显式启用状态、可选 profile 提示（省略为 `auto`）、固定 target/SSH/API 策略、受保护的
-  password/API-key/known_hosts 文件及 API TLS pin。提示不代表硬件身份，不授予任意命令、host、path
-  或静态能力；必须先升级兼容 Server，因为旧 Server 可能拒绝新提示或不可用的 null CPU 温度。
+## Server 全局 Tokens.ci
 
-示例和挂载规则见[统一 Client 配置](../UNIFIED_CLIENT_CONFIG.md)与[设备配置](DEVICE_CONFIGURATION.md)。
+Tokens 配置是独立的 Server-only `tokens-config.json`，不属于 Client 配置或 Device v2。文件缺失或 `enabled: false` 时禁用。它只读取固定 Tokens.ci 公开 Profile，不读取任意上游 URL、OAuth/session、Tokens CLI 凭据或本地 AI 会话。启用后，Dashboard JSON 读取者都可以看到所选公开账户的归一化用量；应有意确认数据暴露范围。浏览器只读取 Server 缓存，不直接调用上游 API。
 
-可选的 Server 全局 Tokens.ci 模块使用独立的 `tokens-config.json`，默认禁用，
-仅在现有 Server 数据挂载中持久化归一化状态。启用会向 Dashboard 访问者公开所选
-公开账户的用量；启用前请阅读[Tokens.ci 全局模块](TOKENSCI_GLOBAL_MODULE.md)。
+见 [`deploy/config/tokens-config.example.json`](../../deploy/config/tokens-config.example.json) 和 [Tokens.ci Global](../TOKENSCI_GLOBAL_MODULE.md)。缺失指标保持 unknown/null；实际观测到的零仍是数值零。采集失败或缓存过期不能伪装成实时零值。
+
+## Schema 与示例
+
+- Physical Client：[`client-config.example.json`](../../config/examples/client-config.example.json)、[`device-registry.example.json`](../../config/examples/device-registry.example.json)。
+- Virtual 仅 UniFi：[`client-virtual-unifi.example.json`](../../config/examples/client-virtual-unifi.example.json)、[`device-registry-virtual.example.json`](../../config/examples/device-registry-virtual.example.json)。
+- Virtual UniFi + Lucky + EasyTier：[`client-virtual-mixed.example.json`](../../config/examples/client-virtual-mixed.example.json)、[`device-registry-virtual-mixed.example.json`](../../config/examples/device-registry-virtual-mixed.example.json)、[`client-virtual.example.yml`](../../deploy/compose/client-virtual.example.yml)。
+- EasyTier Reporter：[`easytier-reporter.example.json`](../../config/examples/easytier-reporter.example.json)、[`easytier-reporter.schema.json`](../../schemas/easytier-reporter.schema.json)。
+- Device v2 envelope：[`device-update-v2.schema.json`](../../schemas/device-update-v2.schema.json)；Registry：[`device-registry.schema.json`](../../schemas/device-registry.schema.json)。
+
+所有预览示例中的地址、凭据、key、Device ID 和 target 均为合成值。Schema 合法不代表网络可达、认证成功或现场资格通过。

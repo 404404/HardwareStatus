@@ -426,6 +426,26 @@ class LuckyCollectorTests(unittest.TestCase):
         self.assertFalse(payload["service"]["process_running"])
         self.assertEqual(payload["service"]["state"], "stopped")
 
+    def test_remote_api_keeps_process_state_unobserved_and_source_on_failure(self):
+        responses = normal_responses()
+        responses["/api/status"] = {"ret": 0, "data": {"Uptime": 86400}}
+        payload = LuckyCollector(
+            enabled=True, source="remote_api", base_url="https://lucky.example.invalid",
+            request_func=lambda path, headers: responses[path],
+        ).collect(FIXED_NOW)
+        self.assertEqual(payload["source"], "remote_api")
+        self.assertIsNone(payload["service"]["process_running"])
+        self.assertIsNone(payload["service"]["process_pid"])
+        self.assertEqual(payload["service"]["state"], "unknown")
+
+        failed = LuckyCollector(
+            enabled=True, source="remote_api", base_url="https://lucky.example.invalid",
+            request_func=lambda _path, _headers: (_ for _ in ()).throw(LuckyAPIError("timeout")),
+        ).collect(FIXED_NOW)
+        self.assertEqual(failed["source"], "remote_api")
+        self.assertEqual(failed["service"]["state"], "unknown")
+        self.assertIsNone(failed["service"]["process_running"])
+
     def test_version_redirect_preserves_fixed_info_backend_failure(self):
         def request(path, headers):
             if path == "/version":

@@ -1,4 +1,10 @@
-# Component-aware HardwareStatus candidate publication
+# Historical design: component-aware HardwareStatus candidate publication
+
+> This design note records the original 3.0.1/3.1 Publisher proposal. Its
+> “planned” language and compatibility map are historical; the current
+> implemented contracts are summarized in
+> [Candidate publication and qualification](../COMPONENT_CANDIDATE_PUBLISHING.md)
+> and enforced by the linked workflows. It is not a 3.2 release procedure.
 
 This document describes the separately protected publisher for future 3.0.1
 security maintenance and 3.1 Server-only candidates. It does not change the

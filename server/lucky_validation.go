@@ -325,7 +325,7 @@ func validLuckyStatus(value LuckyStatus) bool {
 
 func validLuckySource(value LuckySource) bool {
 	switch value {
-	case LuckySourceAPI, LuckySourceLocalAPI, LuckySourceConfig, LuckySourceCLI, LuckySourceWebFallback, LuckySourceUnavailable:
+	case LuckySourceAPI, LuckySourceLocalAPI, LuckySourceRemoteAPI, LuckySourceConfig, LuckySourceCLI, LuckySourceWebFallback, LuckySourceUnavailable:
 		return true
 	default:
 		return false

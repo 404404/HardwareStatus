@@ -15,6 +15,8 @@ from urllib.request import Request, urlopen
 
 TRUSTED_REPOSITORY = "404404/HardwareStatus"
 BASE_BRANCH = "3.0"
+PRODUCTION_POLICY = "production-mainline"
+PREVIEW_POLICY = "preview-pr"
 REQUIRED_CI_JOBS = frozenset(
     {
         "catalog",
@@ -40,7 +42,32 @@ def validate_sha(source_sha: str) -> None:
         raise SourceValidationError("source SHA must be a full lowercase 40-character Git SHA")
 
 
-def select_trusted_pull_request(pulls: list[dict], source_sha: str) -> dict:
+def select_trusted_pull_request(
+    pulls: list[dict], source_sha: str, policy: str = PREVIEW_POLICY
+) -> dict:
+    if policy == PRODUCTION_POLICY:
+        matches = []
+        for pull in pulls:
+            head = pull.get("head") or {}
+            base = pull.get("base") or {}
+            head_repo = head.get("repo") or {}
+            base_repo = base.get("repo") or {}
+            if (
+                pull.get("state") == "closed"
+                and bool(pull.get("merged_at"))
+                and pull.get("merge_commit_sha") == source_sha
+                and head_repo.get("full_name") == TRUSTED_REPOSITORY
+                and base.get("ref") == BASE_BRANCH
+                and base_repo.get("full_name") == TRUSTED_REPOSITORY
+            ):
+                matches.append(pull)
+        if len(matches) != 1:
+            raise SourceValidationError(
+                "production source must be the exact merge commit of one merged same-repository PR to 3.0"
+            )
+        return matches[0]
+    if policy != PREVIEW_POLICY:
+        raise SourceValidationError("unknown candidate source policy")
     matches = []
     for pull in pulls:
         head = pull.get("head") or {}
@@ -93,14 +120,33 @@ def select_latest_ci_run(runs: list[dict], pull_number: int, source_sha: str) ->
     return latest
 
 
+def select_latest_production_ci_run(runs: list[dict], source_sha: str) -> dict:
+    matches = [
+        run for run in runs
+        if isinstance(run, dict)
+        and run.get("head_sha") == source_sha
+        and run.get("event") == "push"
+        and run.get("head_branch") == BASE_BRANCH
+        and isinstance(run.get("run_attempt"), int)
+        and run.get("run_attempt", 0) > 0
+    ]
+    if not matches:
+        raise SourceValidationError(
+            "no push CI run exists for the exact source SHA on trusted branch 3.0"
+        )
+    latest = max(matches, key=lambda item: (item.get("run_number", 0), item.get("run_attempt", 0)))
+    if latest.get("status") != "completed" or latest.get("conclusion") != "success":
+        raise SourceValidationError("latest trusted-branch CI run for the exact source SHA is not successful")
+    return latest
+
+
 def validate_ci_jobs(jobs: list[dict]) -> None:
-    successful = {
-        job.get("name")
-        for job in jobs
-        if isinstance(job, dict) and job.get("conclusion") == "success"
-    }
-    missing = REQUIRED_CI_JOBS - successful
-    if missing:
+    if not isinstance(jobs, list):
+        raise SourceValidationError("full CI job inventory is invalid")
+    names = [job.get("name") for job in jobs if isinstance(job, dict)]
+    if len(names) != len(jobs) or set(names) != REQUIRED_CI_JOBS or len(names) != len(set(names)):
+        raise SourceValidationError("full CI job inventory does not exactly match the required nine jobs")
+    if any(job.get("conclusion") != "success" for job in jobs):
         raise SourceValidationError("full CI is incomplete or unsuccessful")
 
 
@@ -125,7 +171,9 @@ def _get_json(path: str, token: str, query: dict[str, str] | None = None):
         raise SourceValidationError("GitHub source/CI verification API is unavailable") from exc
 
 
-def verify_source(source_sha: str, token: str) -> tuple[int, int]:
+def verify_source(
+    source_sha: str, token: str, policy: str = PREVIEW_POLICY
+) -> tuple[int, dict]:
     validate_sha(source_sha)
     if not token:
         raise SourceValidationError("GitHub read token is unavailable")
@@ -137,7 +185,7 @@ def verify_source(source_sha: str, token: str) -> tuple[int, int]:
     )
     if not isinstance(pulls, list):
         raise SourceValidationError("GitHub returned an invalid pull request response")
-    pull = select_trusted_pull_request(pulls, source_sha)
+    pull = select_trusted_pull_request(pulls, source_sha, policy)
     pull_number = pull.get("number")
     if not isinstance(pull_number, int):
         raise SourceValidationError("trusted pull request has no valid number")
@@ -150,13 +198,27 @@ def verify_source(source_sha: str, token: str) -> tuple[int, int]:
     runs = workflow_runs.get("workflow_runs") if isinstance(workflow_runs, dict) else None
     if not isinstance(runs, list):
         raise SourceValidationError("GitHub returned an invalid CI runs response")
-    run = select_latest_ci_run(runs, pull_number, source_sha)
+    if policy == PRODUCTION_POLICY:
+        comparison = _get_json(
+            f"/repos/{TRUSTED_REPOSITORY}/compare/{source_sha}...{BASE_BRANCH}", token
+        )
+        if (
+            not isinstance(comparison, dict)
+            or comparison.get("behind_by") != 0
+            or comparison.get("status") not in {"ahead", "identical"}
+        ):
+            raise SourceValidationError("production source is not reachable from trusted branch 3.0")
+        run = select_latest_production_ci_run(runs, source_sha)
+    elif policy == PREVIEW_POLICY:
+        run = select_latest_ci_run(runs, pull_number, source_sha)
+    else:
+        raise SourceValidationError("unknown candidate source policy")
     run_id = run.get("id")
     if not isinstance(run_id, int):
         raise SourceValidationError("successful CI run has no valid ID")
 
     jobs_response = _get_json(
-        f"/repos/{TRUSTED_REPOSITORY}/actions/runs/{run_id}/jobs",
+        f"/repos/{TRUSTED_REPOSITORY}/actions/runs/{run_id}/attempts/{run['run_attempt']}/jobs",
         token,
         {"per_page": "100"},
     )
@@ -164,25 +226,35 @@ def verify_source(source_sha: str, token: str) -> tuple[int, int]:
     if not isinstance(jobs, list):
         raise SourceValidationError("GitHub returned an invalid CI jobs response")
     validate_ci_jobs(jobs)
-    return pull_number, run_id
+    return pull_number, run
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-sha", required=True)
+    parser.add_argument(
+        "--policy", choices=(PREVIEW_POLICY, PRODUCTION_POLICY), default=PREVIEW_POLICY,
+        help="preview-pr preserves reviewed preview behavior; production-mainline requires a merged 3.0 commit and its exact successful push CI",
+    )
     args = parser.parse_args()
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     if repository.lower() != TRUSTED_REPOSITORY.lower():
         print("SOURCE_VALIDATION=FAIL: unexpected repository", file=sys.stderr)
         return 1
     try:
-        pull_number, run_id = verify_source(args.source_sha, os.environ.get("GITHUB_TOKEN", ""))
+        pull_number, run = verify_source(
+            args.source_sha, os.environ.get("GITHUB_TOKEN", ""), args.policy
+        )
     except SourceValidationError as exc:
         print("SOURCE_VALIDATION=FAIL: " + str(exc), file=sys.stderr)
         return 1
     print(f"SOURCE_SHA={args.source_sha}")
     print(f"TRUSTED_PULL_REQUEST={pull_number}")
-    print(f"FULL_CI_RUN_ID={run_id}")
+    print(f"FULL_CI_RUN_ID={run['id']}")
+    print(f"FULL_CI_RUN_ATTEMPT={run['run_attempt']}")
+    print(f"FULL_CI_EVENT={run['event']}")
+    print(f"FULL_CI_BRANCH={run.get('head_branch', '')}")
+    print(f"SOURCE_POLICY={args.policy}")
     print("SOURCE_VALIDATION=PASS")
     return 0
 

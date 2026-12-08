@@ -1,11 +1,13 @@
-# Tokens.ci global module (3.1 implementation)
+# Tokens.ci Global module (introduced in 3.1; retained in 3.2)
 
 Tokens.ci is an optional Server-wide module, not a Client collector and not a
 Device v2 extension. It does not create a device identity or writer, and it
 does not read local AI sessions, Tokens CLI state, or submission credentials.
-This feature branch targets the 3.1 development line; it is not a released
-feature and must not be enabled on production before separate review and
-qualification.
+The module is part of the qualified 3.1 Server and remains available in the
+3.2 source candidate. It is disabled by default for a new deployment; the
+production instance may enable it only through its separately reviewed
+`tokens-config.json`. This page documents behavior and does not announce a 3.2
+release.
 
 ## Privacy and enablement
 

@@ -179,7 +179,7 @@ def _validate_lucky(value: Any) -> tuple[dict[str, Any], bool]:
             _error("disabled collectors.lucky must not contain target fields")
         return {"enabled": False}, False
     required = {"enabled", "base_url", "auth_mode", "verify_tls", "timeout_seconds", "warning_days", "version_check_ttl"}
-    optional = {"open_token"}
+    optional = {"open_token", "source", "target_id", "ca_file"}
     _fields(value, required, optional, "collectors.lucky")
     base_url = _string(value["base_url"], "collectors.lucky.base_url", 2048)
     from urllib.parse import urlsplit
@@ -188,18 +188,40 @@ def _validate_lucky(value: Any) -> tuple[dict[str, Any], bool]:
         lucky_port = parsed.port
     except ValueError:
         _error("collectors.lucky.base_url is invalid")
+    source = _string(value.get("source", "local"), "collectors.lucky.source", 32)
+    if source not in {"local", "remote_api"}:
+        _error("collectors.lucky.source is invalid")
+    is_loopback = parsed.hostname in {"127.0.0.1", "localhost", "::1"}
     if (
         parsed.scheme not in {"http", "https"}
-        or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
         or parsed.username or parsed.password or parsed.query or parsed.fragment
         or parsed.path not in ("", "/")
         or (lucky_port is not None and not 1 <= lucky_port <= 65535)
+        or (source == "local" and not is_loopback)
+        or (source == "remote_api" and (parsed.scheme != "https" or is_loopback))
     ):
         _error("collectors.lucky.base_url is invalid")
     auth_mode = _string(value["auth_mode"], "collectors.lucky.auth_mode", 32).lower()
     if auth_mode not in {"none", "open_token", "admin_token"}:
         _error("collectors.lucky.auth_mode is invalid")
     verify_tls = _bool(value["verify_tls"], "collectors.lucky.verify_tls")
+    if source == "remote_api" and not verify_tls:
+        _error("remote Lucky API requires TLS certificate verification")
+    target_id = value.get("target_id")
+    ca_file = value.get("ca_file")
+    if target_id is not None:
+        from multi_device_contracts import DEVICE_ID_RE
+        target_id = _string(target_id, "collectors.lucky.target_id", 63)
+        if not DEVICE_ID_RE.fullmatch(target_id):
+            _error("collectors.lucky.target_id is invalid")
+    if source == "remote_api":
+        target_id = _string(target_id, "collectors.lucky.target_id", 63)
+        if not DEVICE_ID_RE.fullmatch(target_id):
+            _error("collectors.lucky.target_id is invalid")
+    if ca_file is not None:
+        ca_file = _path(ca_file, "collectors.lucky.ca_file")
+    if source == "remote_api" and parsed.scheme != "https":
+        _error("remote Lucky API requires HTTPS")
     timeout = _int(value["timeout_seconds"], "collectors.lucky.timeout_seconds", 1, 30)
     warning_days = _int(value["warning_days"], "collectors.lucky.warning_days", 1, 365)
     version_ttl = _int(value["version_check_ttl"], "collectors.lucky.version_check_ttl", 3600, 86400)
@@ -209,9 +231,11 @@ def _validate_lucky(value: Any) -> tuple[dict[str, Any], bool]:
     elif token is not None:
         _error("collectors.lucky.open_token is not allowed when auth_mode=none")
     return {
-        "enabled": True, "base_url": base_url, "auth_mode": auth_mode,
+        "enabled": True, "source": source, "base_url": base_url, "auth_mode": auth_mode,
         "verify_tls": verify_tls, "timeout_seconds": timeout,
         "warning_days": warning_days, "version_check_ttl": version_ttl,
+        **({"target_id": target_id} if target_id is not None else {}),
+        **({"ca_file": ca_file} if ca_file is not None else {}),
         **({"open_token": token} if token is not None else {}),
     }, True
 
@@ -223,23 +247,94 @@ def _validate_easytier(value: Any) -> dict[str, Any]:
         if set(value) != {"enabled"}:
             _error("disabled collectors.easytier must not contain target fields")
         return {"enabled": False}
-    required = {"enabled", "cli_path", "rpc_portal", "timeout_seconds", "interval_seconds", "administrative_role"}
-    _fields(value, required, set(), "collectors.easytier")
-    cli_path = _string(value["cli_path"], "collectors.easytier.cli_path", 256)
-    if cli_path not in EASYTIER_CLI_PATHS:
-        _error("collectors.easytier.cli_path is not an allowed bridge")
-    rpc = _string(value["rpc_portal"], "collectors.easytier.rpc_portal", 64)
-    if rpc != "127.0.0.1:15888":
-        _error("collectors.easytier.rpc_portal is not the fixed loopback RPC")
+    source = _string(value.get("source", "local"), "collectors.easytier.source", 16)
+    if source not in {"local", "push"}:
+        _error("collectors.easytier.source is invalid")
+    common = {"enabled", "timeout_seconds", "interval_seconds", "administrative_role"}
+    optional = {"source", "target_id", "cli_path", "rpc_portal", "receiver"}
+    _fields(value, common, optional, "collectors.easytier")
+    target_id = value.get("target_id")
+    if target_id is None and source == "local":
+        target_id = "local-easytier"
+    target_id = _string(target_id, "collectors.easytier.target_id", 63)
+    from multi_device_contracts import DEVICE_ID_RE
+    if not DEVICE_ID_RE.fullmatch(target_id):
+        _error("collectors.easytier.target_id is invalid")
+    cli_path = value.get("cli_path")
+    rpc = value.get("rpc_portal")
+    receiver = value.get("receiver")
+    if source == "local":
+        cli_path = _string(cli_path, "collectors.easytier.cli_path", 256)
+        if cli_path not in EASYTIER_CLI_PATHS:
+            _error("collectors.easytier.cli_path is not an allowed bridge")
+        rpc = _string(rpc, "collectors.easytier.rpc_portal", 64)
+        if rpc != "127.0.0.1:15888":
+            _error("collectors.easytier.rpc_portal is not the fixed loopback RPC")
+        if receiver is not None:
+            _error("local EasyTier source cannot configure an external Reporter receiver")
+    else:
+        if "target_id" not in value:
+            _error("push EasyTier source requires target_id")
+        if cli_path is not None or rpc is not None:
+            _error("push EasyTier source cannot configure a local CLI target")
+        receiver = _validate_easytier_receiver(receiver)
+        if receiver["source_id"] != target_id:
+            _error("EasyTier receiver source ID must match target_id")
     role = value["administrative_role"]
     if role not in (None, "", *EASYTIER_ROLES):
         _error("collectors.easytier.administrative_role is invalid")
     return {
-        "enabled": True, "cli_path": cli_path, "rpc_portal": rpc,
+        "enabled": True, "source": source, "target_id": target_id,
+        **({"cli_path": cli_path, "rpc_portal": rpc} if source == "local" else {}),
+        **({"receiver": receiver} if receiver is not None else {}),
         "timeout_seconds": _int(value["timeout_seconds"], "collectors.easytier.timeout_seconds", 1, 30),
         "interval_seconds": _int(value["interval_seconds"], "collectors.easytier.interval_seconds", 5, 3600),
         "administrative_role": role or None,
     }
+
+
+def _validate_easytier_receiver(value: Any) -> dict[str, Any]:
+    value = _obj(value, "collectors.easytier.receiver")
+    required = {"enabled", "site_id", "source_id", "listen_host", "listen_port", "certificate_file", "private_key_file", "reporter_token", "state_file", "stale_seconds"}
+    _fields(value, required, {"client_ca_file"}, "collectors.easytier.receiver")
+    if not _bool(value["enabled"], "collectors.easytier.receiver.enabled"):
+        _error("push EasyTier receiver must be enabled")
+    source_id = _string(value["source_id"], "collectors.easytier.receiver.source_id", 63)
+    from multi_device_contracts import DEVICE_ID_RE
+    if not DEVICE_ID_RE.fullmatch(source_id):
+        _error("collectors.easytier.receiver.source_id is invalid")
+    site_id = _string(value["site_id"], "collectors.easytier.receiver.site_id", 63)
+    if not DEVICE_ID_RE.fullmatch(site_id):
+        _error("collectors.easytier.receiver.site_id is invalid")
+    host = _string(value["listen_host"], "collectors.easytier.receiver.listen_host", 253)
+    try:
+        import ipaddress
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        _error("receiver listen_host must be a literal IP address")
+    scoped_networks = (
+        ipaddress.ip_network("10.0.0.0/8"),
+        ipaddress.ip_network("172.16.0.0/12"),
+        ipaddress.ip_network("192.168.0.0/16"),
+        ipaddress.ip_network("100.64.0.0/10"),
+    )
+    if not isinstance(address, ipaddress.IPv4Address) or not any(address in network for network in scoped_networks):
+        _error("receiver listen_host must be an explicitly scoped LAN or overlay IP")
+    result = {
+        "enabled": True,
+        "site_id": site_id,
+        "source_id": source_id,
+        "listen_host": host,
+        "listen_port": _int(value["listen_port"], "collectors.easytier.receiver.listen_port", 1024, 65535),
+        "certificate_file": _path(value["certificate_file"], "collectors.easytier.receiver.certificate_file"),
+        "private_key_file": _path(value["private_key_file"], "collectors.easytier.receiver.private_key_file"),
+        "reporter_token": _string(value["reporter_token"], "collectors.easytier.receiver.reporter_token", MAX_SECRET_BYTES),
+        "state_file": _path(value["state_file"], "collectors.easytier.receiver.state_file"),
+        "stale_seconds": _int(value["stale_seconds"], "collectors.easytier.receiver.stale_seconds", 60, 3600),
+    }
+    if value.get("client_ca_file") is not None:
+        result["client_ca_file"] = _path(value["client_ca_file"], "collectors.easytier.receiver.client_ca_file")
+    return result
 
 
 def _validate_unifi(value: Any) -> tuple[dict[str, Any], bool]:
@@ -249,7 +344,7 @@ def _validate_unifi(value: Any) -> tuple[dict[str, Any], bool]:
         if set(value) != {"enabled"}:
             _error("disabled collectors.unifi must not contain target fields")
         return {"enabled": False}, False
-    _fields(value, {"enabled", "host", "port", "interval_seconds", "ssh", "api"}, {"profile"}, "collectors.unifi")
+    _fields(value, {"enabled", "host", "port", "interval_seconds", "ssh", "api"}, {"profile", "target_id"}, "collectors.unifi")
     profile = value.get("profile", "auto")
     from multi_device_contracts import MAX_UNIFI_PROFILE_HINT_LENGTH, UNIFI_PROFILE_HINT_RE
     if (not isinstance(profile, str) or not profile
@@ -257,6 +352,12 @@ def _validate_unifi(value: Any) -> tuple[dict[str, Any], bool]:
             or not UNIFI_PROFILE_HINT_RE.fullmatch(profile)):
         _error("collectors.unifi.profile is invalid", code="invalid_unifi_profile")
     host = _string(value["host"], "collectors.unifi.host", 253)
+    target_id = value.get("target_id")
+    if target_id is not None:
+        target_id = _string(target_id, "collectors.unifi.target_id", 63)
+        from multi_device_contracts import DEVICE_ID_RE
+        if not DEVICE_ID_RE.fullmatch(target_id):
+            _error("collectors.unifi.target_id is invalid")
     from multi_device_contracts import _safe_network_host
     if not _safe_network_host(host.lower()):
         _error("collectors.unifi.host is invalid")
@@ -313,6 +414,7 @@ def _validate_unifi(value: Any) -> tuple[dict[str, Any], bool]:
         site_id = None
     return {
         "enabled": True, "profile": profile, "host": host,
+        **({"target_id": target_id} if target_id is not None else {}),
         "port": _int(value["port"], "collectors.unifi.port", 1, 65535),
         "interval_seconds": _int(value["interval_seconds"], "collectors.unifi.interval_seconds", 30, 180),
         "ssh": {"enabled": ssh_enabled, "username": username, "password": ssh_value, "known_hosts": known_hosts, "port": ssh_port},
@@ -323,7 +425,7 @@ def _validate_unifi(value: Any) -> tuple[dict[str, Any], bool]:
 def parse_unified_document(document: Mapping[str, Any]) -> dict[str, Any]:
     """Validate a unified config and return values for the existing ClientV2Config resolver."""
     document = _obj(document, "config")
-    _fields(document, {"schema_version", "server", "device", "collectors"}, {"collection"}, "config")
+    _fields(document, {"schema_version", "server", "device", "collectors"}, {"collection", "mode", "execution_location"}, "config")
     if document["schema_version"] != SCHEMA_VERSION:
         _error("config.schema_version is unsupported")
     server = _obj(document["server"], "server")
@@ -337,6 +439,16 @@ def parse_unified_document(document: Mapping[str, Any]) -> dict[str, Any]:
         "read_timeout_seconds": _int(server["read_timeout_seconds"], "server.read_timeout_seconds", 1, 300),
         "ca_file": _path(server["ca_file"], "server.ca_file") if server.get("ca_file") not in (None, "") else None,
     }
+    mode = document.get("mode", "physical")
+    if not isinstance(mode, str) or mode not in {"physical", "virtual"}:
+        _error("config.mode is invalid")
+    values["mode"] = mode
+    execution_location = document.get("execution_location")
+    if execution_location is not None:
+        execution_location = _string(execution_location, "config.execution_location", 128).strip()
+        if not execution_location:
+            _error("config.execution_location is invalid")
+    values["execution_location"] = execution_location
     device = _obj(document["device"], "device")
     _fields(device, {"id", "display_name", "platform"}, {"fqdn"}, "device")
     device_id = _string(device["id"], "device.id", 63)
@@ -370,6 +482,22 @@ def parse_unified_document(document: Mapping[str, Any]) -> dict[str, Any]:
     lucky, _ = _validate_lucky(collectors["lucky"])
     easytier = _validate_easytier(collectors["easytier"])
     unifi, _ = _validate_unifi(collectors["unifi"])
+    if mode == "virtual":
+        if not execution_location:
+            _error("config.execution_location is required for virtual mode")
+        if hardware_enabled or filesystem_enabled or smart_enabled or docker_enabled or hermes_enabled:
+            _error("virtual mode cannot enable local host collectors")
+        configured = [name for name, item in (("unifi", unifi), ("lucky", lucky), ("easytier", easytier)) if item.get("enabled")]
+        if not configured:
+            _error("virtual mode requires at least one configured site collector")
+        for name in configured:
+            source_config = collectors.get(name)
+            if not isinstance(source_config, dict) or not source_config.get("target_id"):
+                _error(f"collectors.{name}.target_id is required for virtual mode")
+        if unifi.get("enabled") and not unifi.get("target_id"):
+            _error("collectors.unifi.target_id is required for virtual mode")
+    if easytier.get("source") == "push" and easytier.get("receiver", {}).get("site_id") != device_id:
+        _error("EasyTier Reporter receiver site_id must match device.id")
     values.update({
         "smart_devices": smart_devices if smart_enabled else [],
         "primary_smart_device": primary,
@@ -439,7 +567,14 @@ def materialize_unified_collectors(collectors: Mapping[str, Any], root=None) -> 
         else:
             lucky.pop("open_token", None)
         runtime["lucky"] = lucky
-        runtime["easytier"] = dict(collectors.get("easytier") or {})
+        easytier = dict(collectors.get("easytier") or {})
+        receiver = dict(easytier.get("receiver") or {})
+        if receiver.get("enabled"):
+            receiver["reporter_token_file"] = write_secret(
+                "easytier-reporter/token", receiver.pop("reporter_token")
+            )
+            easytier["receiver"] = receiver
+        runtime["easytier"] = easytier
         unifi = dict(collectors.get("unifi") or {})
         if unifi.get("enabled"):
             ssh = dict(unifi.get("ssh") or {})

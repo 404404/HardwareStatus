@@ -18,9 +18,12 @@ const dashboardState = {
   selectedProfileIndex: null,
   modalTrigger: null,
   deviceDiagnosticsTrigger: null,
-  aboutTrigger: null,
-  activePage: 'home',
+  activePage: 'devices',
   globalModulesLoaded: false,
+  globalModulesStatus: 'unknown',
+  globalModulesError: null,
+  globalModulesGeneration: 0,
+  globalModulesRequestId: 0,
   globalTokensEnabled: false,
   globalTokensState: null,
   globalTokensError: null,
@@ -28,7 +31,8 @@ const dashboardState = {
   pagehideHandler: null,
   hashchangeHandler: null,
   resizeHandler: null,
-  resizeFrame: null
+  resizeFrame: null,
+  sidebarAutoExpanded: false
 };
 
 const byId = id => document.getElementById(id);
@@ -181,7 +185,7 @@ function modelBreakdown(profile){
 }
 
 function normalizePageName(value){
-	return ['hardware', 'diagnostics', 'unifi', 'docker', 'lucky', 'easytier', 'tokens'].includes(value) ? value : 'home';
+	return ['devices', 'home', 'hardware', 'diagnostics', 'unifi', 'docker', 'lucky', 'easytier', 'tokens'].includes(value) ? value : 'home';
 }
 
 function tokensInteger(value){
@@ -301,6 +305,8 @@ function tokensGlobalMarkup(state, selectedDays = 7, error = null){
   const statusText = tokensStatusText(state);
   const safeError = String(collector.last_error?.code || (error ? 'dashboard_read_failed' : ''));
   const status = String(collector.status || 'initial');
+  const lastSuccessAt = collector.last_success_at ? formatDateTime(collector.last_success_at) : '';
+  const stale = (collector.status === 'stale' || snapshot.upstream_is_stale === true) && collector.status !== 'stale';
   if(!hasSnapshot){
     const timestamp = value => typeof value === 'string' ? formatDateTime(value) : '未观测';
     return `<div class="tokens-state-message" data-status="${escapeHtml(status)}"><strong>${escapeHtml(statusText)}</strong>${safeError ? `<span>原因代码：${escapeHtml(safeError)}</span>` : ''}<span>最近尝试：${escapeHtml(timestamp(collector.last_attempt_at))} · 最近成功：${escapeHtml(timestamp(collector.last_success_at))}</span><span>上游更新时间：${escapeHtml(timestamp(collector.upstream_updated_at))} · 最近提交：${escapeHtml(timestamp(collector.upstream_last_submission_at))}</span>${collector.retry_not_before_at ? `<span>不早于此时间重试：${escapeHtml(timestamp(collector.retry_not_before_at))}</span>` : ''}</div>`;
@@ -333,7 +339,7 @@ function tokensGlobalMarkup(state, selectedDays = 7, error = null){
   <div class="tokens-range-total"><strong>区间合计 ${tokensInteger(interval.usage?.total_tokens)} Tokens${interval.complete ? '' : '（部分）'}</strong>${showCosts ? `<span>预估费用 ${tokensCost(interval.usage?.estimated_cost)}${interval.complete ? '' : '（部分）'}</span>` : ''}</div>
   ${showTrend ? `<section class="tokens-subsection"><h3>每日趋势（保留源日期，不补造缺失日）</h3><div class="table-wrap"><table class="data"><thead><tr><th>UTC日期</th><th>Tokens</th>${showCosts ? '<th>预估费用</th>' : ''}</tr></thead><tbody>${rows || `<tr><td colspan="${showCosts ? 3 : 2}" class="table-empty">区间内无可观测日期</td></tr>`}</tbody></table></div></section>` : ''}
   ${showModels ? distributionTable('模型分布', modelRows) : ''}${showClients ? distributionTable('客户端分布', clientRows, '上游公开数据不含提交设备标识，当前按客户端汇总。') : ''}
-  <p class="tokens-meta">采集状态：${escapeHtml(statusText)} · 上游更新时间：${escapeHtml(snapshot.upstream_updated_at || '未观测')} · 最近提交：${escapeHtml(snapshot.upstream_last_submission_at || '未观测')} · 本地最近成功：${escapeHtml(collector.last_success_at || '未成功')} ${snapshot.upstream_is_stale === true ? '· 上游标记为陈旧' : ''}${safeError ? ` · 错误代码：${escapeHtml(safeError)}` : ''}</p>`;
+  <p class="tokens-meta">采集状态：${escapeHtml(`${statusText}${stale ? ' · 已过期' : ''}${lastSuccessAt && lastSuccessAt !== '-' ? `（最近成功：${lastSuccessAt}）` : ''}`)} · 上游更新时间：${escapeHtml(snapshot.upstream_updated_at || '未观测')} · 最近提交：${escapeHtml(snapshot.upstream_last_submission_at || '未观测')} ${snapshot.upstream_is_stale === true ? '· 上游标记为陈旧' : ''}${safeError ? ` · 错误代码：${escapeHtml(safeError)}` : ''}</p>`;
 }
 
 function valueAt(objectValue, keys){
@@ -574,7 +580,7 @@ function parseDashboardHash(hashValue){
   const separator = raw.indexOf('?');
   const rawPage = separator === -1 ? raw : raw.slice(0, separator);
   const query = separator === -1 ? '' : raw.slice(separator + 1);
-  const page = normalizePageName(rawPage.toLowerCase());
+  const page = rawPage === '' ? 'devices' : normalizePageName(rawPage.toLowerCase());
   const parameters = new URLSearchParams(query);
   const values = parameters.getAll('device');
   const unknownParameters = [...parameters.keys()].some(key => key !== 'device');
@@ -596,7 +602,7 @@ function pageFromHash(hashValue){
 
 function canonicalDashboardHash(page, deviceId){
   const normalizedPage = normalizePageName(page);
-  return validDeviceId(deviceId)
+  return !['devices', 'tokens'].includes(normalizedPage) && validDeviceId(deviceId)
     ? `#${normalizedPage}?device=${encodeURIComponent(deviceId)}`
     : `#${normalizedPage}`;
 }
@@ -669,6 +675,17 @@ function browserStorage(){
 function selectSingleHost(servers){
   if(!Array.isArray(servers) || servers.length === 0) return null;
   return servers.find(server => server && server.disabled !== true) || servers[0] || null;
+}
+
+function dashboardPageForDocument(documentValue, requestedPage, globalModulesStatus = 'unknown'){
+  let page = normalizePageName(requestedPage);
+  if(page === 'tokens' && globalModulesStatus === 'disabled') page = 'devices';
+  const servers = Array.isArray(documentValue?.servers) ? documentValue.servers : [];
+  const hasDeviceV2Identity = servers.some(
+    server => server && typeof server === 'object' && validDeviceId(server.device_id)
+  );
+  if(!hasDeviceV2Identity && page === 'devices' && selectSingleHost(servers)) return 'home';
+  return page;
 }
 
 function normalizeStatsPayload(documentValue){
@@ -947,7 +964,7 @@ function dashboardCondition(view, refreshError = null){
   return {kind: 'ready', title: '', message: ''};
 }
 
-function collectionDiagnosticsMarkup(value, unifi = null){
+function collectionDiagnosticsMarkup(value, unifi = null, collectionContext = null, clientType = 'physical'){
   const rawDiagnostics = Array.isArray(value)
     ? value
     : Array.isArray(value?.collectionDiagnostics)
@@ -980,6 +997,14 @@ function collectionDiagnosticsMarkup(value, unifi = null){
     hardware: '硬件信息', docker: 'Docker', hermes: 'Hermes', lucky: 'Lucky',
     easytier: 'EasyTier', unifi: 'UniFi', client_build: '构建信息'
   };
+  const sourceLabels = {local: '本地采集', remote_api: '远程API', remote_ssh: '远程SSH', push: '外部上报'};
+  const sourceDescription = diagnostic => {
+    if(clientType !== 'virtual') return {label: '本地采集', target: textOrDash(diagnostic.resource)};
+    const collector = safeObject(safeObject(collectionContext?.collectors)[diagnostic.domain]);
+    const sources = Array.isArray(collector.sources) ? [...new Set(collector.sources)] : [];
+    const label = sources.length > 1 ? '复合来源' : (sourceLabels[sources[0]] || '未观测或不适用');
+    return {label, target: collector.target_id ? `观测对象：${collector.target_id}` : '观测对象未观测'};
+  };
   const rows = diagnostics.map(item => {
     const diagnostic = safeObject(item);
     if(diagnostic.domain === 'unifi' && diagnostic.component === 'api.endpoint' && endpointByComponent.size) return '';
@@ -1001,14 +1026,15 @@ function collectionDiagnosticsMarkup(value, unifi = null){
     const httpStatus = finiteNumber(endpoint?.http_status) === null ? '-' : formatInteger(endpoint.http_status);
     const component = endpoint?.name || diagnostic.component;
     const resource = diagnostic.resource || endpoint?.name || '';
-    return '<tr><td class="strong-cell">' + escapeHtml(domainLabels[diagnostic.domain] || textOrDash(diagnostic.domain)) + '</td><td class="wide-cell mono">' + escapeHtml(textOrDash(component)) + '</td><td class="mono">' + escapeHtml(textOrDash(resource)) + '</td><td><span class="badge ' + statusTone(status) + '">' + escapeHtml(statusLabel) + '</span></td><td>' + escapeHtml(required) + '</td><td>' + escapeHtml(httpStatus) + '</td><td class="mono">' + escapeHtml(textOrDash(code)) + '</td><td class="wide-cell mono">' + escapeHtml(textOrDash(diagnostic.field)) + '</td><td class="wide-cell">' + escapeHtml(textOrDash(reason)) + '</td><td class="mono">' + escapeHtml(textOrDash(source)) + '</td></tr>';
+    const informationSource = sourceDescription(diagnostic);
+    return '<tr><td class="strong-cell">' + escapeHtml(domainLabels[diagnostic.domain] || textOrDash(diagnostic.domain)) + '</td><td class="wide-cell mono">' + escapeHtml(textOrDash(component)) + '</td><td class="mono">' + escapeHtml(textOrDash(resource)) + '</td><td><span class="badge ' + statusTone(status) + '">' + escapeHtml(statusLabel) + '</span></td><td>' + escapeHtml(required) + '</td><td>' + escapeHtml(httpStatus) + '</td><td class="mono">' + escapeHtml(textOrDash(code)) + '</td><td class="wide-cell mono">' + escapeHtml(textOrDash(diagnostic.field)) + '</td><td class="wide-cell">' + escapeHtml(textOrDash(reason)) + '</td><td class="diagnostic-information-source"><strong>' + escapeHtml(informationSource.label) + '</strong><small>' + escapeHtml(informationSource.target) + '</small></td><td class="mono">' + escapeHtml(textOrDash(source)) + '</td></tr>';
   }).join('');
-  return '<div class="table-wrap"><table class="data collection-diagnostics-table"><thead><tr><th>对应标签页</th><th>组件</th><th>资源</th><th>采集状态</th><th>必需</th><th>HTTP</th><th>代码</th><th>字段</th><th>原因</th><th>来源</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  return '<div class="table-wrap"><table class="data collection-diagnostics-table"><thead><tr><th>对应标签页</th><th>组件</th><th>资源</th><th>采集状态</th><th>必需</th><th>HTTP</th><th>代码</th><th>字段</th><th>原因</th><th>信息来源 / 观测对象</th><th>诊断来源</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
 
 function renderCollectionDiagnostics(view){
   const element = byId('collectionDiagnostics');
-  if(element) element.innerHTML = collectionDiagnosticsMarkup(view.collectionDiagnostics, view.unifi);
+  if(element) element.innerHTML = collectionDiagnosticsMarkup(view.collectionDiagnostics, view.unifi, view.host?.collection_context, view.host?.client_type || 'physical');
 }
 
 function setPageState(condition){
@@ -1125,6 +1151,233 @@ function renderOverview(view){
       <div class="card-mini-meta">接收 / 发送 / 转发</div>
     </article>`;
   requestAnimationFrame(fitOverviewSingleLineValues);
+}
+
+const COLLECTOR_LABELS = {
+  hardware: '硬件', filesystem: '文件系统', smart: 'SMART / RAID', docker: 'Docker',
+  hermes: 'Hermes', unifi: 'UniFi', lucky: 'Lucky', easytier: 'EasyTier'
+};
+const COLLECTOR_DOMAINS = {
+  hardware: 'hardware', filesystem: 'hardware', smart: 'hardware', docker: 'docker',
+  hermes: 'hermes', unifi: 'unifi', lucky: 'lucky', easytier: 'easytier'
+};
+const COMPONENT_DIAGNOSTIC_MATCHES = {
+  hardware: item => item?.domain === 'hardware' && !String(item?.component || '').startsWith('storage.' ) && item?.component !== 'storage',
+  filesystem: item => item?.domain === 'hardware' && ['storage', 'storage.filesystems'].includes(item?.component),
+  smart: item => item?.domain === 'hardware' && ['storage', 'storage.physical_disks'].includes(item?.component),
+  docker: item => item?.domain === 'docker' && item?.component === 'docker',
+  hermes: item => item?.domain === 'hermes',
+  unifi: item => item?.domain === 'unifi',
+  lucky: item => item?.domain === 'lucky',
+  easytier: item => item?.domain === 'easytier'
+};
+
+function componentEvidenceObject(device, name){
+  const hardware = safeObject(device?.hardware);
+  const storage = safeObject(hardware.storage);
+  if(name === 'filesystem') return storage;
+  if(name === 'smart') return storage;
+  return safeObject(device?.[COLLECTOR_DOMAINS[name]]);
+}
+
+function componentDiagnostics(device, name){
+  const matches = COMPONENT_DIAGNOSTIC_MATCHES[name];
+  return (Array.isArray(device?.collection_diagnostics) ? device.collection_diagnostics : [])
+    .filter(item => typeof matches === 'function' && matches(item));
+}
+
+function collectorConfigurationState(device, name){
+  if(Array.isArray(device?.configured_collectors)) {
+    if(device.configured_collectors.includes(name)) return 'enabled';
+    if(device?.client_type === 'virtual') {
+      return Array.isArray(device?.allowed_collectors) && device.allowed_collectors.includes(name)
+        ? 'disabled' : 'not_applicable';
+    }
+    return 'disabled';
+  }
+  if(device?.client_type === 'virtual') {
+    return Array.isArray(device?.allowed_collectors) && device.allowed_collectors.includes(name)
+      ? 'disabled' : 'not_applicable';
+  }
+  return 'not_observed';
+}
+
+function legacyObservedCollectors(device){
+  if(device?.client_type === 'virtual' || Array.isArray(device?.configured_collectors)) return [];
+  const diagnostics = Array.isArray(device?.collection_diagnostics) ? device.collection_diagnostics : [];
+  return Object.keys(COLLECTOR_LABELS).filter(name => {
+    const domain = componentEvidenceObject(device, name);
+    const diagnostic = componentDiagnostics(device, name).some(item => !['not_reported', 'not_configured', 'not_installed', 'not_observed'].includes(String(item?.status || '').toLowerCase()));
+    const explicit = typeof domain.status === 'string' && Boolean(domain.status.trim())
+      || typeof domain.updated_at === 'string' && Number.isFinite(Date.parse(domain.updated_at))
+      || domain.error !== undefined && domain.error !== null;
+    return diagnostic || explicit;
+  });
+}
+
+function deviceConfiguredCollectors(device){
+  if(Array.isArray(device?.configured_collectors)){
+    return [...new Set(device.configured_collectors.filter(name => Object.hasOwn(COLLECTOR_LABELS, name)))];
+  }
+  // Registry configuration is never inferred. This list only supports an
+  // explicit legacy display of domains carrying their own timestamp/status
+  // or diagnostics; empty extension objects provide no evidence.
+  return legacyObservedCollectors(device);
+}
+
+function collectorRuntimeState(device, name){
+  const configuration = collectorConfigurationState(device, name);
+  if(configuration === 'disabled') return 'disabled';
+  if(configuration === 'not_applicable') return 'not_applicable';
+  const domain = componentEvidenceObject(device, name);
+  const explicit = domain.service?.state || domain.node?.state || domain.runtime_status || domain.service_status;
+  if(typeof explicit === 'string' && explicit.trim()) {
+    const status = explicit.trim().toLowerCase();
+    if(['running', 'healthy', 'ok', 'active', 'online'].includes(status)) return 'running';
+    if(['failed', 'error', 'stopped', 'offline', 'unavailable', 'down'].includes(status)) return 'failed';
+    if(['not_configured', 'disabled'].includes(status)) return 'disabled';
+    return 'not_observed';
+  }
+  if(name === 'unifi'){
+    const state = device?.unifi?.api?.telemetry?.controller?.state;
+    if(typeof state === 'string' && state.trim()) {
+      const normalized = state.trim().toLowerCase();
+      if(['online', 'connected', 'adopted', 'running'].includes(normalized)) return 'running';
+      if(['offline', 'disconnected', 'down'].includes(normalized)) return 'failed';
+    }
+  }
+  return 'not_observed';
+}
+
+function collectorDataEvidence(device, name){
+  const configuration = collectorConfigurationState(device, name);
+  if(configuration === 'disabled') return {state: 'disabled', stale: false};
+  if(configuration === 'not_applicable') return {state: 'not_applicable', stale: false};
+  const domain = componentEvidenceObject(device, name);
+  const diagnostics = componentDiagnostics(device, name);
+  const statuses = diagnostics.map(item => String(item?.status || '').toLowerCase());
+  const hasTimestamp = typeof domain.updated_at === 'string' && Number.isFinite(Date.parse(domain.updated_at));
+  const timestamp = name === 'filesystem'
+    ? hasTimestamp && Array.isArray(domain.filesystems)
+    : name === 'smart'
+      ? hasTimestamp && Array.isArray(domain.physical_disks)
+      : hasTimestamp;
+  const stale = domain.stale === true || statuses.includes('stale');
+  const notReported = domain.error?.code === 'not_reported' || statuses.includes('not_reported');
+  const hasCollectionDiagnostic = statuses.some(value => !['not_reported', 'not_observed'].includes(value));
+  if(notReported && !hasCollectionDiagnostic) return {state: 'not_observed', stale: false};
+  const moduleError = domain.error !== undefined && domain.error !== null;
+  const domainStatus = String(domain.status || '').toLowerCase();
+  const failures = statuses.some(value => ['unavailable', 'degraded', 'error', 'failed'].includes(value))
+    || ['unavailable', 'error', 'failed'].includes(domainStatus) || moduleError;
+  const partial = statuses.includes('partial') || ['partial', 'degraded'].includes(domainStatus) || domain.completeness === 'partial';
+  const successes = statuses.some(value => ['available', 'ok', 'healthy'].includes(value))
+    || ['available', 'healthy', 'ok'].includes(domainStatus) || timestamp;
+  if(failures) return {state: successes || partial ? 'partial' : 'failed', stale};
+  if(partial) return {state: 'partial', stale};
+  if(stale || domain.status === 'stale') return {state: 'stale', stale: true};
+  if(domain.status === 'not_configured' || statuses.includes('not_configured')) return {state: 'disabled', stale: false};
+  if(domain.status === 'not_installed' || statuses.includes('not_installed') || domain.status === 'unsupported' || statuses.includes('unsupported')) return {state: 'not_applicable', stale: false};
+  if(successes) return {state: 'available', stale: false};
+  return {state: 'not_observed', stale: false};
+}
+
+function collectorDataState(device, name){
+  return collectorDataEvidence(device, name).state;
+}
+
+function compactStatusMarkup(value, label){
+  const tone = ['not_observed', 'unknown', 'not_configured', 'disabled', 'not_applicable'].includes(String(value)) ? 'neutral' : statusTone(value);
+  return `<span class="global-component-cell"><i class="status-light ${tone}" aria-hidden="true"></i>${escapeHtml(label)}</span>`;
+}
+
+function globalComponentRows(device){
+  const names = deviceConfiguredCollectors(device);
+  if(!names.length) return '<div class="table-empty">未观测已启用组件</div>';
+  const legacy = !Array.isArray(device?.configured_collectors);
+  return `${legacy ? '<p class="global-component-compat">旧客户端未报告组件配置；仅显示带有独立状态或诊断证据的模块。</p>' : ''}<div class="global-component-list"><strong>组件</strong><strong>运行状态</strong><strong>采集状态</strong>${names.map(name => {
+    const runtime = collectorRuntimeState(device, name);
+    const runtimeLabel = runtime === 'not_observed' ? '运行状态未观测' : statusText(runtime);
+    const evidence = collectorDataEvidence(device, name);
+    const collection = evidence.state;
+    const collectionLabel = ({available: '采集成功', failed: '采集失败', partial: '部分可用', stale: '数据过期', not_observed: '等待首次上报', disabled: '已关闭', not_applicable: '不适用'})[collection] || statusText(collection);
+    const finalCollectionLabel = evidence.stale && collection !== 'stale' ? `${collectionLabel} · 另有过期数据` : collectionLabel;
+    return `<span class="global-component-cell">${escapeHtml(COLLECTOR_LABELS[name])}</span>${compactStatusMarkup(runtime, runtimeLabel)}${compactStatusMarkup(collection, finalCollectionLabel)}`;
+  }).join('')}</div>`;
+}
+
+function resourceRing(value, label){
+  const numeric = finiteNumber(value);
+  const known = numeric !== null && numeric >= 0;
+  const percent = known ? clamp(numeric, 0, 100) : null;
+  const tone = usageBand(percent);
+  return `<div class="resource-ring" style="--ring-value:${known ? percent : 0}%;--ring-color:var(--${tone === 'unknown' ? 'neutral' : tone === 'low' ? 'ok' : tone === 'medium' ? 'warn' : 'danger'})" aria-label="${escapeHtml(label)} ${known ? `${Math.round(percent)}%` : '未知'}"><strong>${known ? `${Math.round(percent)}%` : '—'}</strong><span>${escapeHtml(label)}</span></div>`;
+}
+
+function globalDeviceCardMarkup(device){
+  const type = device?.client_type === 'virtual' ? 'virtual' : 'physical';
+  const view = buildViewModel({servers: [device]}, device?.device_id);
+  const label = deviceDisplayName(device);
+  const status = normalizedDeviceStatus(device);
+  const rings = type === 'physical' && view.host
+    ? `<div class="global-resource-rings">${resourceRing(view.resources.cpuPercent, 'CPU')}${resourceRing(view.resources.memoryPercent, '内存')}${resourceRing(view.resources.diskPercent, '硬盘')}</div>`
+    : '';
+  const icon = type === 'virtual' ? '◉' : '▣';
+  return `<article class="global-device-card" role="button" tabindex="0" data-device-id="${escapeHtml(device.device_id)}" aria-label="打开 ${escapeHtml(label)}">
+    <div class="global-device-card-head"><span class="global-device-icon" aria-hidden="true">${icon}</span><strong title="${escapeHtml(label)}">${escapeHtml(label)}</strong><span class="device-status ${statusTone(status)}"><i class="status-light ${statusTone(status)}" aria-hidden="true"></i>${escapeHtml(statusText(status))}</span></div>
+    ${rings}${globalComponentRows(device)}
+  </article>`;
+}
+
+function tokensOverviewMarkup(state, error = null){
+  if(error){
+    const message = error === 'module_discovery_unavailable'
+      ? '模块状态暂不可用'
+      : 'Tokens 缓存暂不可用';
+    return `<h2>Tokens.ci</h2><div class="tokens-summary-metrics"><div class="tokens-summary-metric tokens-overview-state"><span>采集状态</span><strong>${message}</strong><small>暂不显示旧快照；请稍后重试。</small></div></div><span class="section-meta">查看详情 →</span>`;
+  }
+  const collector = safeObject(state?.collector);
+  const snapshot = safeObject(state?.last_good_snapshot);
+  const daily = Array.isArray(snapshot.daily_records) ? snapshot.daily_records : [];
+  const end = safeObject(safeObject(snapshot.upstream_ranges).chart_range).end;
+  const today = daily.find(item => item?.date === end)?.usage;
+  const totals = safeObject(snapshot.totals);
+  const display = safeObject(state?.display_options);
+  const costs = display.show_cost_estimates !== false;
+  const rank = display.show_rank !== false;
+  const status = tokensStatusText(state);
+  const statusTime = collector.last_success_at ? formatDateTime(collector.last_success_at) : '';
+  const stale = (collector.status === 'stale' || snapshot.upstream_is_stale === true) && collector.status !== 'stale';
+  const statusSummary = `${status}${stale ? ' · 已过期' : ''}${statusTime && statusTime !== '-' ? `（最近成功：${statusTime}）` : ''}`;
+  return `<h2>Tokens.ci</h2><div class="tokens-summary-metrics">
+    <div class="tokens-summary-metric"><span>账号</span><strong>${escapeHtml(textOrDash(snapshot.account?.username))}</strong></div>
+    <div class="tokens-summary-metric"><span>今日 Tokens</span><strong title="${escapeHtml(tokensInteger(today?.total_tokens))}">${escapeHtml(tokensCompactCount(today?.total_tokens))}</strong></div>
+    <div class="tokens-summary-metric"><span>累计 Tokens</span><strong title="${escapeHtml(tokensInteger(totals.total_tokens))}">${escapeHtml(tokensCompactCount(totals.total_tokens))}</strong></div>
+    ${costs ? `<div class="tokens-summary-metric"><span>累计费用估算</span><strong>${escapeHtml(tokensCost(totals.estimated_cost))}</strong></div>` : ''}
+    ${rank ? `<div class="tokens-summary-metric"><span>排名</span><strong>${escapeHtml(tokensInteger(snapshot.account?.rank))}</strong></div>` : ''}
+    <div class="tokens-summary-metric tokens-overview-state"><span>采集状态</span><strong>${escapeHtml(statusSummary)}</strong></div>
+  </div><span class="section-meta">查看详情 →</span>`;
+}
+function renderGlobalOverview(devices){
+  const physical = devices.filter(device => device?.client_type !== 'virtual');
+  const virtual = devices.filter(device => device?.client_type === 'virtual');
+  byId('globalPhysicalDevices').hidden = physical.length === 0;
+  byId('globalVirtualDevices').hidden = virtual.length === 0;
+  byId('globalPhysicalCards').innerHTML = physical.map(globalDeviceCardMarkup).join('');
+  byId('globalVirtualCards').innerHTML = virtual.map(globalDeviceCardMarkup).join('');
+  byId('globalDevicesEmpty').hidden = devices.length > 0;
+  const moduleStatus = byId('globalModuleStatus');
+  if(moduleStatus){
+    moduleStatus.hidden = dashboardState.globalModulesStatus !== 'unavailable';
+    moduleStatus.textContent = dashboardState.globalModulesStatus === 'unavailable'
+      ? '全局模块状态暂时无法读取；这不等同于 Tokens.ci 已禁用。恢复连接后会自动重新检查。'
+      : '';
+  }
+  const tokens = byId('globalTokensSummary');
+  tokens.hidden = !dashboardState.globalTokensEnabled;
+  tokens.innerHTML = dashboardState.globalTokensEnabled
+    ? tokensOverviewMarkup(dashboardState.globalTokensState, dashboardState.globalModulesError || dashboardState.globalTokensError)
+    : '';
 }
 
 function renderHardware(view){
@@ -2228,26 +2481,81 @@ function deviceDisplayName(device){
   return [...label].slice(0, 128).join('');
 }
 
+function sidebarCompactIds(devices){
+  const ids = devices.map(device => String(device?.device_id || 'device'));
+  return ids.map(id => {
+    for(let length = 3; length <= id.length; length++){
+      const candidate = id.slice(0, length);
+      if(ids.filter(other => other.startsWith(candidate)).length === 1) return candidate;
+    }
+    return id;
+  });
+}
+
+function sidebarLayoutPreferences(storage, compactViewport, mobileViewport, autoExpanded){
+  const width = Number(storage?.getItem?.('hardwarestatus.sidebarWidth'));
+  const validWidth = Number.isFinite(width) && width >= 180 && width <= 360 ? width : null;
+  const manuallyCollapsed = storage?.getItem?.('hardwarestatus.sidebarCollapsed') === 'true';
+  const autoCollapsed = compactViewport && !manuallyCollapsed && !autoExpanded;
+  const collapsed = manuallyCollapsed || autoCollapsed;
+  return {
+    width: validWidth,
+    manuallyCollapsed,
+    autoCollapsed,
+    collapsed,
+    visuallyCollapsed: collapsed && !mobileViewport
+  };
+}
+
+function applySidebarLayout(layout){
+  if(!layout) return;
+  const storage = browserStorage();
+  const compactViewport = window.matchMedia?.('(min-width: 721px) and (max-width: 1024px)').matches === true;
+  const mobileViewport = window.matchMedia?.('(max-width: 720px)').matches === true;
+  if(!compactViewport) dashboardState.sidebarAutoExpanded = false;
+  const preferences = sidebarLayoutPreferences(
+    storage, compactViewport, mobileViewport, dashboardState.sidebarAutoExpanded
+  );
+  if(preferences.width !== null) layout.style.setProperty('--device-sidebar-width', `${preferences.width}px`);
+  layout.classList.toggle('sidebar-collapsed', preferences.collapsed);
+  layout.classList.toggle('sidebar-auto-collapsed', preferences.autoCollapsed);
+  const button = byId('sidebarCollapseButton');
+  if(button){
+    button.setAttribute('aria-label', preferences.visuallyCollapsed ? '展开设备列表' : '折叠设备列表');
+    button.setAttribute('aria-expanded', String(!preferences.visuallyCollapsed));
+    button.title = preferences.visuallyCollapsed ? '展开设备列表' : '折叠设备列表';
+  }
+}
+
 function renderDeviceSelector(view){
   const selector = byId('deviceSelector');
-  const buttons = byId('deviceButtons');
+  const physical = byId('physicalDeviceButtons');
+  const virtual = byId('virtualDeviceButtons');
   const select = byId('deviceSelect');
   const notice = byId('deviceSelectionNotice');
-  const diagnosticsButton = byId('deviceDiagnosticsButton');
-  if(!selector || !buttons || !select || !notice || !diagnosticsButton) return;
-  buttons.replaceChildren();
+  if(!selector || !physical || !virtual || !select || !notice) return;
+  physical.replaceChildren();
+  virtual.replaceChildren();
+  const legacyButtons = byId('deviceButtons');
+  if(legacyButtons) legacyButtons.replaceChildren();
   select.replaceChildren();
   const devices = view.devices || [];
-  selector.hidden = devices.length === 0 || dashboardState.activePage === 'tokens';
-  for(const device of devices){
-    const active = device.device_id === dashboardState.selectedDeviceId;
+  selector.hidden = devices.length === 0;
+  const layout = document.querySelector('.dashboard-layout');
+  applySidebarLayout(layout);
+  const compactIds = sidebarCompactIds(devices);
+  for(const [deviceIndex, device] of devices.entries()){
+    const active = device.device_id === dashboardState.selectedDeviceId && !['devices', 'tokens'].includes(dashboardState.activePage);
     const label = deviceDisplayName(device);
     const status = normalizedDeviceStatus(device);
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'device-button';
     button.dataset.deviceId = device.device_id;
+    button.dataset.status = status;
+    button.dataset.deviceShort = compactIds[deviceIndex];
     button.setAttribute('aria-pressed', String(active));
+    button.setAttribute('aria-label', `${label}，设备编号 ${device.device_id}，${statusText(status)}`);
     button.title = `${label} (${device.device_id})`;
     const name = document.createElement('span');
     name.className = 'device-button-name';
@@ -2256,26 +2564,50 @@ function renderDeviceSelector(view){
     state.className = `device-status ${statusTone(status)}`;
     state.textContent = statusText(status);
     button.append(name, state);
-    buttons.append(button);
+    (device.client_type === 'virtual' ? virtual : physical).append(button);
 
     const option = document.createElement('option');
     option.value = device.device_id;
     option.textContent = `${label} — ${statusText(status)}`;
-    option.selected = active;
+    option.selected = device.device_id === dashboardState.selectedDeviceId;
     select.append(option);
   }
+  byId('allDevicesButton').setAttribute('aria-current', ['devices', 'tokens'].includes(dashboardState.activePage) ? 'page' : 'false');
+  byId('virtualDeviceHeading').hidden = !devices.some(device => device.client_type === 'virtual');
   select.disabled = devices.length < 2;
   notice.textContent = dashboardState.deviceSelectionNotice;
   notice.hidden = !dashboardState.deviceSelectionNotice;
-  diagnosticsButton.disabled = !view.host;
 }
 
 function renderDashboard(view){
   dashboardState.view = view;
+  dashboardState.activePage = dashboardPageForDocument(
+    view.document, dashboardState.activePage, dashboardState.globalModulesStatus
+  );
   renderDeviceSelector(view);
-  if(dashboardState.activePage === 'tokens' && dashboardState.globalTokensEnabled){
+  const globalScope = ['devices', 'tokens'].includes(dashboardState.activePage);
+  byId('deviceHeader').hidden = globalScope || !view.host;
+  if(view.host){
+    const label = deviceDisplayName(view.host);
+    byId('deviceHeaderName').textContent = label;
+    byId('deviceHeaderName').title = label;
+    const status = normalizedDeviceStatus(view.host);
+    byId('deviceHeaderStatus').className = `device-header-status badge ${statusTone(status)}`;
+    byId('deviceHeaderStatus').textContent = statusText(status);
+    byId('deviceDiagnosticsButton').disabled = false;
+  }
+  renderServerBuildFooter(view.document);
+  if(dashboardState.activePage === 'devices'){
     byId('dashboard').hidden = false;
     byId('pageState').hidden = true;
+    renderGlobalOverview(view.devices || []);
+    applyPageVisibility();
+    return;
+  }
+  if(dashboardState.activePage === 'tokens' && (dashboardState.globalTokensEnabled || dashboardState.globalModulesStatus === 'unavailable')){
+    byId('dashboard').hidden = false;
+    byId('pageState').hidden = true;
+    renderGlobalOverview(view.devices || []);
     applyPageVisibility();
     renderTokensPage();
     return;
@@ -2286,7 +2618,6 @@ function renderDashboard(view){
   if(!hasHost){
     closeProfileModal();
 		closeDeviceDiagnostics();
-		closeAbout();
     setPageState(dashboardCondition(view));
     return;
   }
@@ -2300,12 +2631,43 @@ function renderDashboard(view){
   renderUniFi(view);
   renderCollectionDiagnostics(view);
   if(!byId('deviceDiagnosticsModal').hidden) renderDeviceDiagnostics(view);
-  if(!byId('aboutModal').hidden) renderBuildProvenance(view);
+  applyComponentAvailability(view);
   applyPageVisibility();
   setPageState(dashboardCondition(view));
   if(dashboardState.selectedProfileIndex !== null){
     if(view.profiles[dashboardState.selectedProfileIndex]) renderProfileModal(view.profiles[dashboardState.selectedProfileIndex]);
     else closeProfileModal();
+  }
+}
+
+function renderServerBuildFooter(documentValue){
+  const footer = byId('serverBuildFooter');
+  if(!footer) return;
+  const build = safeObject(documentValue?.build);
+  const server = safeObject(build.server);
+  const version = textOrDash(server.version || build.version);
+  const revision = textOrDash(server.revision || build.revision);
+  const environment = textOrDash(server.deployment || build.deployment);
+  const schema = textOrDash(documentValue?.schema_version || build.stats_schema);
+  footer.textContent = version === '-' || version === 'unknown'
+    ? 'HardwareStatus · 服务端版本未观测'
+    : `HardwareStatus · 服务端 ${version}`;
+  footer.title = `Revision ${revision} · Stats Schema ${schema} · 部署环境 ${environment}`;
+}
+
+function applyComponentAvailability(view){
+  const configured = new Set(deviceConfiguredCollectors(view.host));
+  const pageRules = {
+    hardware: ['hardware', 'filesystem', 'smart'],
+    docker: ['docker'], unifi: ['unifi'], lucky: ['lucky'], easytier: ['easytier']
+  };
+  for(const [page, names] of Object.entries(pageRules)){
+    const panel = byId(`${page}Page`);
+    const empty = byId(`${page}Disabled`);
+    if(!panel || !empty) continue;
+    const enabled = names.some(name => configured.has(name));
+    panel.dataset.disabled = String(!enabled);
+    empty.hidden = enabled;
   }
 }
 
@@ -2321,7 +2683,9 @@ function replaceDashboardHash(){
 function selectDevice(deviceId, options = {}){
   const devices = selectableDevices(dashboardState.currentStats);
   if(!devices.some(device => device.device_id === deviceId)) return false;
+  const wasGlobal = ['devices', 'tokens'].includes(dashboardState.activePage);
   dashboardState.selectedDeviceId = deviceId;
+  if(wasGlobal) dashboardState.activePage = 'home';
   dashboardState.deviceSelectionNotice = options.notice || '';
   writeStoredDeviceId(
     options.storage || browserStorage(),
@@ -2333,18 +2697,29 @@ function selectDevice(deviceId, options = {}){
 }
 
 function applyPageVisibility(){
-	let activePage = normalizePageName(dashboardState.activePage);
-  const pages = ['home', 'hardware', 'unifi', 'docker', 'lucky', 'easytier', 'diagnostics', 'tokens'];
-  if(activePage === 'tokens' && dashboardState.globalModulesLoaded && !dashboardState.globalTokensEnabled){
-    activePage = 'home';
-  }
+	let activePage = dashboardPageForDocument(
+    dashboardState.currentStats || dashboardState.view?.document,
+    dashboardState.activePage,
+    dashboardState.globalModulesStatus
+  );
+	const pages = ['devices', 'home', 'hardware', 'unifi', 'docker', 'lucky', 'easytier', 'diagnostics', 'tokens'];
+	const pageChanged = activePage !== dashboardState.activePage;
 	dashboardState.activePage = activePage;
+	if(pageChanged) replaceDashboardHash();
+	const globalScope = ['devices', 'tokens'].includes(activePage);
+	const selector = byId('deviceSelector');
+	if(selector) selector.hidden = activePage === 'tokens' || !dashboardState.view?.devices?.length;
+	for(const tab of document.querySelectorAll('[data-page-target]')){
+		const page = tab.dataset.pageTarget;
+		tab.hidden = globalScope ? !['devices', 'tokens'].includes(page) : ['devices', 'tokens'].includes(page);
+		if(page === 'tokens' && !dashboardState.globalTokensEnabled && dashboardState.globalModulesStatus !== 'unavailable') tab.hidden = true;
+	}
+	byId('deviceHeader').hidden = globalScope || !dashboardState.view?.host;
 	for(const page of pages){
     const active = page === activePage;
     const tab = byId(`${page}Tab`);
     const panel = byId(`${page}Page`);
     if(tab){
-      if(page === 'tokens') tab.hidden = !dashboardState.globalTokensEnabled;
       tab.classList.toggle('active', active);
       tab.setAttribute('aria-selected', String(active));
       tab.setAttribute('tabindex', active ? '0' : '-1');
@@ -2357,19 +2732,15 @@ function applyPageVisibility(){
 
 function setActivePage(page, options = {}){
   const requestedPage = normalizePageName(page);
-  const nextPage = requestedPage === 'tokens' && dashboardState.globalModulesLoaded && !dashboardState.globalTokensEnabled ? 'home' : requestedPage;
+	const nextPage = dashboardPageForDocument(
+    dashboardState.currentStats, requestedPage, dashboardState.globalModulesStatus
+  );
   dashboardState.activePage = nextPage;
   if(nextPage !== 'home') closeProfileModal();
   applyPageVisibility();
-  if(nextPage === 'tokens'){
-    byId('deviceSelector').hidden = true;
-    if(dashboardState.currentStats){
-      dashboardState.view = buildViewModel(dashboardState.currentStats, dashboardState.selectedDeviceId);
-      byId('dashboard').hidden = false;
-      byId('pageState').hidden = true;
-      renderTokensPage();
-    }
-    void fetchGlobalTokens();
+	if(['devices', 'tokens'].includes(nextPage)){
+		if(dashboardState.currentStats) renderDashboard(buildViewModel(dashboardState.currentStats, dashboardState.selectedDeviceId));
+		if(nextPage === 'tokens') void fetchGlobalTokens();
   }else if(dashboardState.currentStats){
     renderDashboard(buildViewModel(dashboardState.currentStats, dashboardState.selectedDeviceId));
   }
@@ -2377,13 +2748,27 @@ function setActivePage(page, options = {}){
     replaceDashboardHash();
   }
   if(nextPage === 'home') requestAnimationFrame(fitOverviewSingleLineValues);
-  return nextPage;
+  return dashboardState.activePage;
 }
 
 function renderTokensPage(){
   const content = byId('tokensContent');
   const status = byId('tokensStatus');
-  if(!content || !status || !dashboardState.globalTokensEnabled) return;
+  const moduleUnavailable = dashboardState.globalModulesStatus === 'unavailable';
+  if(!content || !status || (!dashboardState.globalTokensEnabled && !moduleUnavailable)) return;
+  if(moduleUnavailable){
+    status.textContent = '模块状态暂不可用';
+    status.dataset.status = 'unavailable';
+    content.innerHTML = `<div class="tokens-state-message" data-status="unavailable"><strong>无法确认 Tokens.ci 模块状态</strong><span>模块发现接口暂时不可用；这不代表模块已禁用。</span><span>恢复连接后可重试。为避免误报，不显示旧快照。</span></div>`;
+    return;
+  }
+  if(dashboardState.globalModulesError || dashboardState.globalTokensError){
+    const moduleError = dashboardState.globalModulesError === 'module_discovery_unavailable';
+    status.textContent = moduleError ? '模块状态暂不可用' : '缓存读取暂不可用';
+    status.dataset.status = 'unavailable';
+    content.innerHTML = `<div class="tokens-state-message" data-status="unavailable"><strong>${moduleError ? '无法确认 Tokens.ci 模块状态' : 'Tokens.ci 缓存暂不可用'}</strong><span>暂不显示旧快照；请稍后重试。</span></div>`;
+    return;
+  }
   const collectorStatus = dashboardState.globalTokensState?.collector?.status || (dashboardState.globalTokensError ? 'unavailable' : 'initial');
   status.textContent = tokensStatusText(dashboardState.globalTokensState);
   status.dataset.status = collectorStatus;
@@ -2408,6 +2793,7 @@ function revisionMarkup(value){
 
 function deviceDiagnosticsMarkup(view){
   const host = safeObject(view?.host);
+  const clientBuild = safeObject(host.client_build || view?.document?.client_build);
   const expectation = safeObject(view?.easytierExpectation);
   const expected = safeObject(expectation.expected);
   const proxyCidrs = Array.isArray(expected.proxy_cidrs)
@@ -2422,6 +2808,9 @@ function deviceDiagnosticsMarkup(view){
     ['状态', statusText(normalizedDeviceStatus(host))],
     ['身份状态', statusText(host.identity_status)],
     ['协议模式', textOrDash(host.protocol_mode)],
+    ['客户端类型', host.client_type === 'virtual' ? 'Virtual' : host.client_type === 'physical' ? 'Physical' : 'Physical（旧客户端默认）'],
+    ['采集执行位置', textOrDash(host.execution_location)],
+    ['客户端版本', textOrDash(clientBuild.version)],
     ['已启用', host.enabled === false || host.disabled === true ? '否' : '是'],
     ['接入模式', textOrDash(host.ingestion_mode)],
     ['最后上线', formatDateTime(lastSeen)],
@@ -2430,33 +2819,12 @@ function deviceDiagnosticsMarkup(view){
     ['预期网络', expectationConfigured ? textOrDash(expected.network_name) : '-'],
     ['预期 Overlay IP', expectationConfigured ? textOrDash(expected.overlay_ipv4) : '-'],
     ['预期 Proxy CIDRs', expectationConfigured ? (proxyCidrs || '-') : '-']
-  ].map(([label, value]) => detailRow(label, escapeHtml(value), 'wrap-value')).join('');
-}
-
-function buildProvenanceMarkup(view){
-  const build = safeObject(view?.document?.build);
-  const server = Object.keys(safeObject(build.server)).length ? safeObject(build.server) : build;
-  const client = safeObject(view?.hardware?.client_build || view?.host?.client_build);
-  const environment = textOrDash(build.deployment || build.environment || build.deployment_env || server.environment);
-  const protocol = textOrDash(client.protocol || view?.host?.protocol_mode || server.protocol);
-  const schema = textOrDash(build.stats_schema || build.schema_version || view?.document?.schema_version);
-  return [
-    ['环境', escapeHtml(environment)],
-    ['服务端版本', escapeHtml(textOrDash(server.version || server.server_version))],
-    ['服务端 Revision', revisionMarkup(server.revision || server.server_revision)],
-    ['客户端版本', escapeHtml(textOrDash(client.version || client.client_version))],
-    ['客户端 Revision', revisionMarkup(client.revision || client.client_revision)],
-    ['协议', escapeHtml(protocol)],
-    ['Stats Schema', escapeHtml(schema)]
-  ].map(([label, value]) => detailRow(label, value, 'wrap-value')).join('');
+  ].map(([label, value]) => detailRow(label, escapeHtml(value), 'wrap-value')).join('') +
+    detailRow('客户端 Revision', revisionMarkup(clientBuild.revision), 'wrap-value');
 }
 
 function renderDeviceDiagnostics(view){
   byId('deviceDiagnosticsContent').innerHTML = deviceDiagnosticsMarkup(view);
-}
-
-function renderBuildProvenance(view){
-  byId('aboutContent').innerHTML = buildProvenanceMarkup(view);
 }
 
 function booleanText(value){
@@ -2596,7 +2964,6 @@ function openProfileModal(index, trigger){
   const profile = dashboardState.view?.profiles?.[index];
   if(!profile) return;
 	closeDeviceDiagnostics();
-	closeAbout();
   dashboardState.selectedProfileIndex = index;
   dashboardState.modalTrigger = trigger || document.activeElement;
   renderProfileModal(profile);
@@ -2618,7 +2985,6 @@ function closeProfileModal(){
 function openDeviceDiagnostics(trigger){
   if(!dashboardState.view?.host) return;
   closeProfileModal();
-  closeAbout();
   dashboardState.deviceDiagnosticsTrigger = trigger || document.activeElement;
   renderDeviceDiagnostics(dashboardState.view);
   byId('deviceDiagnosticsModal').hidden = false;
@@ -2635,25 +3001,6 @@ function closeDeviceDiagnostics(){
   dashboardState.deviceDiagnosticsTrigger = null;
 }
 
-function openAbout(trigger){
-  closeProfileModal();
-  closeDeviceDiagnostics();
-  dashboardState.aboutTrigger = trigger || document.activeElement;
-  renderBuildProvenance(dashboardState.view || {document: {}, host: {}, hardware: {}});
-  byId('aboutModal').hidden = false;
-  document.body.classList.add('modal-open');
-  byId('aboutClose').focus();
-}
-
-function closeAbout(){
-  const modal = typeof document === 'undefined' ? null : byId('aboutModal');
-  if(!modal || modal.hidden) return;
-  modal.hidden = true;
-  document.body.classList.remove('modal-open');
-  dashboardState.aboutTrigger?.focus?.();
-  dashboardState.aboutTrigger = null;
-}
-
 function statsUrl(){
   return `/json/stats.json?_=${Date.now()}`;
 }
@@ -2664,45 +3011,87 @@ async function fetchStats(fetchImplementation = fetch){
   return response.json();
 }
 
-async function fetchGlobalTokens(fetchImplementation = fetch){
-  if(!dashboardState.globalTokensEnabled) return null;
+async function fetchGlobalTokens(fetchImplementation = fetch, expectedGeneration = dashboardState.globalModulesGeneration){
+  if(!dashboardState.globalTokensEnabled || dashboardState.globalModulesStatus === 'unavailable') return null;
   try{
     const response = await fetchImplementation(`/json/global/tokens.json?_=${Date.now()}`, {cache: 'no-store'});
     if(!response.ok) throw new Error('global tokens cache unavailable');
-    dashboardState.globalTokensState = await response.json();
+    const state = await response.json();
+    if(expectedGeneration !== dashboardState.globalModulesGeneration || !dashboardState.globalTokensEnabled) return null;
+    dashboardState.globalTokensState = state;
     dashboardState.globalTokensError = null;
   }catch(_error){
+    if(expectedGeneration !== dashboardState.globalModulesGeneration || !dashboardState.globalTokensEnabled) return null;
+    dashboardState.globalTokensState = null;
     dashboardState.globalTokensError = 'dashboard_read_failed';
   }
   if(dashboardState.activePage === 'tokens') renderTokensPage();
+  if(dashboardState.activePage === 'devices' && dashboardState.currentStats){
+    renderGlobalOverview(selectableDevices(dashboardState.currentStats));
+  }
   return dashboardState.globalTokensState;
 }
 
 async function refreshGlobalModules(fetchImplementation = fetch){
+  const requestId = ++dashboardState.globalModulesRequestId;
+  const requestGeneration = ++dashboardState.globalModulesGeneration;
   try{
     const response = await fetchImplementation(`/json/global/modules.json?_=${Date.now()}`, {cache: 'no-store'});
     if(!response.ok) throw new Error('global module discovery unavailable');
     const documentValue = await response.json();
-    dashboardState.globalTokensEnabled = Array.isArray(documentValue?.modules) &&
-      documentValue.modules.some(module => module?.id === 'tokens');
+    if(!Array.isArray(documentValue?.modules)) throw new Error('invalid global module discovery response');
+    if(requestId !== dashboardState.globalModulesRequestId) return dashboardState.globalTokensEnabled;
+    dashboardState.globalModulesLoaded = true;
+    dashboardState.globalModulesStatus = 'available';
+    dashboardState.globalModulesError = null;
+    dashboardState.globalTokensEnabled = documentValue.modules.some(module => module?.id === 'tokens');
+    dashboardState.globalTokensState = null;
+    dashboardState.globalTokensError = null;
+    if(!dashboardState.globalTokensEnabled){
+      dashboardState.globalModulesStatus = 'disabled';
+      dashboardState.globalTokensState = null;
+      dashboardState.globalTokensError = null;
+      const summary = byId('globalTokensSummary');
+      if(summary) summary.innerHTML = '';
+    }
   }catch(_error){
-    dashboardState.globalTokensEnabled = false;
+    if(requestId !== dashboardState.globalModulesRequestId) return dashboardState.globalTokensEnabled;
+    dashboardState.globalModulesStatus = 'unavailable';
+    dashboardState.globalModulesError = 'module_discovery_unavailable';
+    dashboardState.globalTokensState = null;
+    dashboardState.globalTokensError = null;
   }
-  dashboardState.globalModulesLoaded = true;
   const tab = byId('tokensTab');
-  if(tab) tab.hidden = !dashboardState.globalTokensEnabled;
-  if(!dashboardState.globalTokensEnabled && dashboardState.activePage === 'tokens'){
-    dashboardState.activePage = 'home';
-    replaceDashboardHash();
-  }
+  if(tab) tab.hidden = !dashboardState.globalTokensEnabled && dashboardState.globalModulesStatus !== 'unavailable';
+  const pageBeforeVisibility = dashboardState.activePage;
   applyPageVisibility();
+  if(pageBeforeVisibility !== dashboardState.activePage && dashboardState.currentStats){
+    renderDashboard(buildViewModel(dashboardState.currentStats, dashboardState.selectedDeviceId));
+  }
   if(dashboardState.globalTokensEnabled){
     if(dashboardState.activePage === 'tokens'){
       if(byId('dashboard')) byId('dashboard').hidden = false;
-      if(byId('deviceSelector')) byId('deviceSelector').hidden = true;
       if(byId('pageState')) byId('pageState').hidden = true;
     }
-    await fetchGlobalTokens(fetchImplementation);
+    if(dashboardState.activePage === 'devices' && dashboardState.currentStats) renderGlobalOverview(selectableDevices(dashboardState.currentStats));
+    if(dashboardState.globalModulesError){
+      if(dashboardState.activePage === 'tokens') renderTokensPage();
+      if(dashboardState.activePage === 'devices' && dashboardState.currentStats) renderGlobalOverview(selectableDevices(dashboardState.currentStats));
+    }else{
+      await fetchGlobalTokens(fetchImplementation, requestGeneration);
+    }
+  }else if(dashboardState.globalModulesStatus === 'disabled' && dashboardState.activePage === 'devices' && dashboardState.currentStats){
+    renderGlobalOverview(selectableDevices(dashboardState.currentStats));
+  }else if(dashboardState.globalModulesStatus === 'unavailable'){
+    if(dashboardState.activePage === 'tokens'){
+      if(byId('dashboard')) byId('dashboard').hidden = false;
+      if(byId('pageState')) byId('pageState').hidden = true;
+      renderGlobalOverview(selectableDevices(dashboardState.currentStats));
+      applyPageVisibility();
+      renderTokensPage();
+    }else if(dashboardState.activePage === 'devices' && dashboardState.currentStats){
+      renderGlobalOverview(selectableDevices(dashboardState.currentStats));
+    }
   }
   return dashboardState.globalTokensEnabled;
 }
@@ -2765,19 +3154,22 @@ function applySuccessfulDocument(documentValue){
     typeof window === 'undefined' ? '' : window.location.hash
   );
   const storedDeviceId = readStoredDeviceId(browserStorage());
-  const globalRoute = route.page === 'tokens';
+  const activePage = dashboardPageForDocument(
+    currentStats, route.page, dashboardState.globalModulesStatus
+  );
+  const globalRoute = ['devices', 'tokens'].includes(activePage);
   const devices = selectableDevices(currentStats);
   const retainedSelection = route.deviceId || dashboardState.selectedDeviceId || storedDeviceId;
   const selection = globalRoute
-    ? {selectedDeviceId: devices.some(device => device.device_id === retainedSelection) ? retainedSelection : dashboardState.selectedDeviceId, recovered: false}
+    ? {selectedDeviceId: devices.some(device => device.device_id === retainedSelection) ? retainedSelection : resolveDeviceSelection(currentStats, null, storedDeviceId).selectedDeviceId, recovered: false}
     : resolveDeviceSelection(currentStats, route.deviceId, dashboardState.selectedDeviceId || storedDeviceId);
   dashboardState.currentStats = currentStats;
-  dashboardState.activePage = route.page;
+  dashboardState.activePage = activePage;
   dashboardState.selectedDeviceId = selection.selectedDeviceId;
   dashboardState.deviceSelectionNotice = selection.recovered || route.needsRewrite
     ? '原设备选择已失效，已恢复到可用设备。'
     : '';
-  if(!globalRoute) writeStoredDeviceId(browserStorage(), selection.selectedDeviceId);
+  if(selection.selectedDeviceId) writeStoredDeviceId(browserStorage(), selection.selectedDeviceId);
   dashboardState.lastSuccessAt = new Date();
   const view = buildViewModel(currentStats, selection.selectedDeviceId);
   renderDashboard(view);
@@ -2787,7 +3179,7 @@ function applySuccessfulDocument(documentValue){
 }
 
 function applyRefreshError(error){
-  if(dashboardState.activePage === 'tokens' && dashboardState.globalTokensEnabled){
+  if(dashboardState.activePage === 'tokens' && (dashboardState.globalTokensEnabled || dashboardState.globalModulesStatus === 'unavailable')){
     byId('dashboard').hidden = false;
     byId('deviceSelector').hidden = true;
     byId('pageState').hidden = true;
@@ -2804,7 +3196,25 @@ function bindInteractions(){
     if(dashboardState.activePage === 'tokens') void fetchGlobalTokens();
   });
   byId('deviceDiagnosticsButton').addEventListener('click', event => openDeviceDiagnostics(event.currentTarget));
-  byId('aboutButton').addEventListener('click', event => openAbout(event.currentTarget));
+  byId('allDevicesButton').addEventListener('click', () => setActivePage('devices'));
+  const openCard = event => {
+    const card = event.target.closest('.global-device-card');
+    if(card) selectDevice(card.dataset.deviceId);
+  };
+  for(const container of [byId('globalPhysicalCards'), byId('globalVirtualCards')]){
+    container.addEventListener('click', openCard);
+    container.addEventListener('keydown', event => {
+      if(!['Enter', ' '].includes(event.key)) return;
+      const card = event.target.closest('.global-device-card');
+      if(!card) return;
+      event.preventDefault();
+      selectDevice(card.dataset.deviceId);
+    });
+  }
+  byId('globalTokensSummary').addEventListener('click', () => setActivePage('tokens'));
+  byId('globalTokensSummary').addEventListener('keydown', event => {
+    if(event.key === 'Enter' || event.key === ' '){ event.preventDefault(); setActivePage('tokens'); }
+  });
   for(const tab of document.querySelectorAll('[data-page-target]')){
     tab.addEventListener('click', () => setActivePage(tab.dataset.pageTarget));
     tab.addEventListener('keydown', event => {
@@ -2823,12 +3233,74 @@ function bindInteractions(){
     if([7, 30, 90].includes(value)) dashboardState.tokensRangeDays = value;
     renderTokensPage();
   });
-  byId('deviceButtons').addEventListener('click', event => {
+  const selectSidebarDevice = event => {
     const button = event.target.closest('.device-button');
     if(button) selectDevice(button.dataset.deviceId);
-  });
+  };
+  for(const group of [byId('physicalDeviceButtons'), byId('virtualDeviceButtons')]) group.addEventListener('click', selectSidebarDevice);
   byId('deviceSelect').addEventListener('change', event => {
     selectDevice(event.target.value);
+  });
+  byId('sidebarCollapseButton').addEventListener('click', () => {
+    const layout = document.querySelector('.dashboard-layout');
+    if(!layout) return;
+    const storage = browserStorage();
+    const compactViewport = window.matchMedia?.('(min-width: 721px) and (max-width: 1024px)').matches === true;
+    if(compactViewport){
+      const collapsed = layout.classList.contains('sidebar-collapsed');
+      if(collapsed){
+        if(storage?.getItem?.('hardwarestatus.sidebarCollapsed') === 'true') storage?.setItem?.('hardwarestatus.sidebarCollapsed', 'false');
+        dashboardState.sidebarAutoExpanded = true;
+      } else {
+        dashboardState.sidebarAutoExpanded = false;
+      }
+    } else {
+      const collapsed = !layout.classList.contains('sidebar-collapsed');
+      storage?.setItem?.('hardwarestatus.sidebarCollapsed', String(collapsed));
+      dashboardState.sidebarAutoExpanded = false;
+    }
+    applySidebarLayout(layout);
+  });
+  if(!dashboardState.resizeHandler){
+    dashboardState.resizeHandler = () => {
+      if(dashboardState.resizeFrame !== null) return;
+      dashboardState.resizeFrame = requestAnimationFrame(() => {
+        dashboardState.resizeFrame = null;
+        applySidebarLayout(document.querySelector('.dashboard-layout'));
+      });
+    };
+    window.addEventListener('resize', dashboardState.resizeHandler, {passive: true});
+  }
+  const resizeHandle = byId('sidebarResizeHandle');
+  resizeHandle.addEventListener('pointerdown', event => {
+    if(event.button !== 0) return;
+    const layout = document.querySelector('.dashboard-layout');
+    if(!layout || layout.classList.contains('sidebar-collapsed')) return;
+    event.preventDefault();
+    resizeHandle.setPointerCapture(event.pointerId);
+    const move = moveEvent => {
+      const width = clamp(moveEvent.clientX - layout.getBoundingClientRect().left, 180, 360);
+      layout.style.setProperty('--device-sidebar-width', `${width}px`);
+      browserStorage()?.setItem?.('hardwarestatus.sidebarWidth', String(Math.round(width)));
+    };
+    const done = () => {
+      resizeHandle.removeEventListener('pointermove', move);
+      resizeHandle.removeEventListener('pointerup', done);
+      resizeHandle.removeEventListener('pointercancel', done);
+    };
+    resizeHandle.addEventListener('pointermove', move);
+    resizeHandle.addEventListener('pointerup', done);
+    resizeHandle.addEventListener('pointercancel', done);
+  });
+  resizeHandle.addEventListener('keydown', event => {
+    if(!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const layout = document.querySelector('.dashboard-layout');
+    if(!layout) return;
+    const current = Number.parseInt(getComputedStyle(layout).getPropertyValue('--device-sidebar-width'), 10) || 250;
+    const next = event.key === 'Home' ? 180 : event.key === 'End' ? 360 : clamp(current + (event.key === 'ArrowRight' ? 12 : -12), 180, 360);
+    layout.style.setProperty('--device-sidebar-width', `${next}px`);
+    browserStorage()?.setItem?.('hardwarestatus.sidebarWidth', String(next));
   });
   const unifiPorts = byId('unifiPorts');
   unifiPorts.addEventListener('click', event => {
@@ -2865,14 +3337,9 @@ function bindInteractions(){
   byId('deviceDiagnosticsModal').addEventListener('click', event => {
     if(event.target === byId('deviceDiagnosticsModal')) closeDeviceDiagnostics();
   });
-  byId('aboutClose').addEventListener('click', closeAbout);
-  byId('aboutModal').addEventListener('click', event => {
-    if(event.target === byId('aboutModal')) closeAbout();
-  });
   document.addEventListener('keydown', event => {
     if(event.key === 'Escape'){
       if(!byId('deviceDiagnosticsModal').hidden) closeDeviceDiagnostics();
-      else if(!byId('aboutModal').hidden) closeAbout();
       else closeProfileModal();
     }
   });
@@ -2906,32 +3373,32 @@ function initDashboard(){
   if(dashboardState.hashchangeHandler) window.removeEventListener('hashchange', dashboardState.hashchangeHandler);
   dashboardState.hashchangeHandler = () => {
     const route = parseDashboardHash(window.location.hash);
-    setActivePage(route.page, {updateHash: false});
-    if(route.page === 'tokens' && dashboardState.activePage === 'tokens'){
-      byId('dashboard').hidden = false;
-      byId('deviceSelector').hidden = true;
-      byId('pageState').hidden = true;
+    if(!dashboardState.currentStats) return;
+    const current = dashboardState.currentStats;
+    const stored = readStoredDeviceId(browserStorage());
+    const activePage = dashboardPageForDocument(
+      current, route.page, dashboardState.globalModulesStatus
+    );
+    if(['devices', 'tokens'].includes(activePage)){
+      const devices = selectableDevices(current);
+      const retained = route.deviceId || dashboardState.selectedDeviceId || stored;
+      dashboardState.selectedDeviceId = devices.some(device => device.device_id === retained)
+        ? retained
+        : resolveDeviceSelection(current, null, stored).selectedDeviceId;
+      dashboardState.activePage = activePage;
+      dashboardState.deviceSelectionNotice = route.needsRewrite ? '无效的页面参数已清理。' : '';
+      renderDashboard(buildViewModel(current, dashboardState.selectedDeviceId));
+      replaceDashboardHash();
       return;
     }
-    if(!dashboardState.currentStats) return;
-    const selection = resolveDeviceSelection(
-      dashboardState.currentStats,
-      route.deviceId,
-      dashboardState.selectedDeviceId || readStoredDeviceId(browserStorage())
-    );
+    const selection = resolveDeviceSelection(current, route.deviceId, dashboardState.selectedDeviceId || stored);
+    dashboardState.selectedDeviceId = selection.selectedDeviceId;
+    dashboardState.activePage = activePage;
     dashboardState.deviceSelectionNotice = selection.recovered || route.needsRewrite
       ? '原设备选择已失效，已恢复到可用设备。'
       : '';
-    if(selection.selectedDeviceId){
-      selectDevice(selection.selectedDeviceId, {
-        updateHash: false,
-        notice: dashboardState.deviceSelectionNotice
-      });
-    }else{
-      dashboardState.selectedDeviceId = null;
-      writeStoredDeviceId(browserStorage(), null);
-      renderDashboard(buildViewModel(dashboardState.currentStats, null));
-    }
+    if(selection.selectedDeviceId) writeStoredDeviceId(browserStorage(), selection.selectedDeviceId);
+    renderDashboard(buildViewModel(current, selection.selectedDeviceId));
     replaceDashboardHash();
   };
   window.addEventListener('hashchange', dashboardState.hashchangeHandler);
@@ -2952,7 +3419,16 @@ const exported = {
   MAX_UI_DEVICES,
   approximateDays,
   buildViewModel,
-	buildProvenanceMarkup,
+	globalDeviceCardMarkup,
+	globalComponentRows,
+	deviceConfiguredCollectors,
+  collectorConfigurationState,
+	collectorRuntimeState,
+  collectorDataEvidence,
+	collectorDataState,
+	sidebarCompactIds,
+	sidebarLayoutPreferences,
+	tokensOverviewMarkup,
   canonicalDashboardHash,
   cleanCpuModel,
   conciseOsVersion,
@@ -3020,6 +3496,7 @@ const exported = {
   normalizedDeviceStatus,
   percentage,
   pageFromHash,
+  dashboardPageForDocument,
   parseDashboardHash,
   profileModalMarkup,
   readStoredDeviceId,

@@ -6,6 +6,8 @@ import (
 	"os"
 	"reflect"
 	"testing"
+
+	"github.com/cppla/serverstatus/server/contracts"
 )
 
 func TestTrafficBaselinesResetIndependently(t *testing.T) {
@@ -82,5 +84,41 @@ func TestInvalidMonitorUpdateRetainsLastKnownGoodConfig(t *testing.T) {
 		app.generation.Load() != beforeGeneration ||
 		!bytes.Equal(beforeFile, afterFile) {
 		t.Fatal("invalid monitor update replaced last-known-good configuration")
+	}
+}
+
+func TestVirtualStatsProjectionNeverFabricatesExecutionHostTelemetry(t *testing.T) {
+	device := testRegistryDevice("site-68", "Site 68", 10, true, "device_v2", nil)
+	device.ClientType = "virtual"
+	device.ExecutionLocation = "rs820-preview"
+	device.AllowedCollectors = []string{"unifi"}
+	device.ConfiguredCollectors = []string{"unifi"}
+	device.AllowedSources = map[string][]string{"unifi": {"remote_ssh"}}
+	device.AllowedTargets = map[string][]string{"unifi": {"udw-site-68"}}
+	registry := testRegistry(device)
+	app := newMultiDeviceTestApp(t, minimalTestConfig(), registry, contracts.LegacyMappingDocument{Version: 1})
+
+	projected := app.SnapshotStats()["servers"].([]any)[0].(map[string]any)
+	for _, forbidden := range []string{
+		"host", "online4", "online6", "cpu", "cpu_model", "cpu_cores", "os",
+		"uptime", "uptime_seconds", "load_1", "memory_total", "memory_used",
+		"hdd_total", "hdd_used", "network_rx", "network_tx", "network_in", "network_out",
+		"last_network_in", "last_network_out", "io_read", "io_write",
+	} {
+		if _, exists := projected[forbidden]; exists {
+			t.Fatalf("Virtual stats projection fabricated host field %q: %#v", forbidden, projected[forbidden])
+		}
+	}
+	if projected["client_type"] != "virtual" || projected["execution_location"] != "rs820-preview" || projected["display_name"] != "Site 68" {
+		t.Fatalf("Virtual Registry identity was not projected: %#v", projected)
+	}
+	diagnostics, ok := projected["collection_diagnostics"].([]CollectionDiagnostic)
+	if !ok {
+		t.Fatalf("Virtual collection diagnostics have unexpected type: %T", projected["collection_diagnostics"])
+	}
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Domain != "unifi" {
+			t.Fatalf("unconfigured collector diagnostic leaked into Virtual projection: %#v", diagnostic)
+		}
 	}
 }

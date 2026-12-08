@@ -1,85 +1,49 @@
 # Configuration
 
-HardwareStatus configuration is explicit and fail-closed. New deployments use
-`HARDWARESTATUS_*`; matching `HERMESSTATUS_*` variables remain accepted aliases.
-If both aliases are supplied with different values, startup fails closed.
-Existing data and secret paths are not renamed automatically.
+Configuration is explicit and fail-closed. New deployments use `HARDWARESTATUS_*`; matching `HERMESSTATUS_*` aliases remain accepted. Conflicting aliases are rejected. Existing state and secret paths are not migrated automatically.
 
-## Server and Device Registry
+## Server and Registry
 
-The Server needs a Device Registry, a digest-only credential directory, and a
-persistent state path. Keep registry/configuration files read-only in the
-container and state writable only at its dedicated data path. Validate the
-device configuration before start:
+The Go Server reads its startup configuration and Device Registry, validates a digest-only Device credential directory, and writes JSON persistence under its dedicated writable data mount. Keep config, Registry, credential material, and Tokens config read-only in the container; do not share a writable data directory with Preview. Validate the Registry before start using the documented CLI and current config contract; exact options are exposed by `hardwarestatus-server --help` and the runtime API schema.
 
-```sh
-hardwarestatus-server --validate-device-config \
-  --device-registry /absolute/path/devices.json \
-  --device-credentials /absolute/path/credentials.d \
-  --legacy-device-mapping /absolute/path/legacy-device-mapping.json
-```
+The Registry is authoritative for device ID, display name, enablement, Physical/Virtual type, execution location, allowed/configured collectors, targets, and sources. A Client cannot self-authorize a Virtual mode or change its display identity. For a Virtual record, the schema requires the Virtual policy fields; do not copy those fields into a Physical record.
 
-The legacy `serverstatus` executable path remains available in the container
-as an invocation alias for existing scripts.
+## Unified Client JSON
 
-Use a separate Device v2 identity and token for every Client. Registry display
-names are authoritative. Do not put device tokens, Server admin tokens, or CA
-private material in the repository, environment, command line, or status
-document.
+Use the strict document validated by [`schemas/client-config.schema.json`](../schemas/client-config.schema.json), selected with `HARDWARESTATUS_CONFIG_FILE` (legacy alias `HERMESSTATUS_CONFIG_FILE`). The schema version is `1`; the document contains `server`, `device`, `collection`, and all eight `collectors` entries (`hardware`, `filesystem`, `smart`, `docker`, `hermes`, `lucky`, `easytier`, `unifi`). State disabled components explicitly with `{"enabled": false}`. Unknown fields, sources, commands, or arbitrary paths are rejected.
 
-## Unified Client configuration
+If `mode` is omitted, Client behavior remains Physical. Physical configuration uses approved local allowlists/mounts and may enable supported local integrations. Virtual requires `execution_location`; host-oriented collectors (`hardware`, `filesystem`, `smart`, `docker`, `hermes`) must remain disabled and must have no filesystem probes. An enabled Virtual UniFi, Lucky, or EasyTier Collector requires its own `target_id`; source and target must also be permitted by the matching Registry record.
 
-New deployments use the strict JSON document selected by
-`HARDWARESTATUS_CONFIG_FILE` (legacy alias `HERMESSTATUS_CONFIG_FILE`),
-conventionally mounted read-only at `/run/secrets/hardwarestatus/client-config.json`.
-The Device v2 token stays in a separate read-only file at
-`/run/secrets/hardwarestatus-device-token`. Deployment examples retain old
-container-internal credential targets for existing configuration documents;
-host-side credential source paths are unchanged.
+| Virtual Collector | Supported source in Client config | Target/source ownership |
+| --- | --- | --- |
+| UniFi | `remote_api`, `remote_ssh` | Per-target host, API TLS pin and/or SSH `known_hosts`/credential. |
+| Lucky | `remote_api` | Per-target HTTPS base URL, strict TLS, optional CA and its own API token. |
+| EasyTier | `push` | Per-target/site HTTPS Reporter receiver with an independent Reporter token. |
 
-The document has `schema_version: 1` and explicit `server`, `device`,
-`collection`, and `collectors` sections. Unknown fields, unknown collector
-sources, arbitrary command fields, and arbitrary probe paths are rejected.
-Legacy `client-v2.json` is retained only for planned rollback compatibility;
-do not mix its authority with a unified configuration in one Client.
+Sources are allowlisted, not arbitrary plugin URLs. Physical defaults do not silently turn on optional collectors; keep each component's `enabled` setting explicit. The schema acceptance of `macos` or `windows` platform identifiers is not proof of collector parity.
 
-Use root-owned regular files with mode `0600` (or a stricter documented mode)
-and read-only mounts. Collector secrets materialize only into the Client's
-private `/run/hardwarestatus` tmpfs; they never belong in environment values,
-arguments, telemetry, logs, fixtures, or UI text.
+## Identity and credential files
 
-## Hardware and Docker
+Mount the Client config read-only at `/run/secrets/hardwarestatus/client-config.json` and its Device v2 token separately at `/run/secrets/hardwarestatus-device-token`. Keep source files root-owned and mode `0600` (or stricter). At startup, supported collector values are materialized only into the Client's private `/run/hardwarestatus` tmpfs; they must not appear in env values, command arguments, telemetry, logs, fixtures, labels, or UI. Existing `/run/secrets/hermesstatus` aliases remain compatible.
 
-Hardware collection needs explicit device and filesystem allowlists. Map an
-individual approved disk read-only and grant `SYS_RAWIO` only when SMART needs
-it. Do not use `privileged`, `SYS_ADMIN`, complete `/dev`, `/dev/sg*`, or host
-root mounts. Filesystem probes must use fixed probe paths under reviewed
-read-only bind mounts.
+UniFi uses the existing strict API/SSH transport configuration; profile is a hint only, never an identity, target, command, or static capability selector. Lucky remote API requires HTTPS with TLS verification. EasyTier Reporter uses a separate credential and TLS identity; the checked-in reporter configuration is synthetic. Do not reuse the Device token for UniFi, Lucky, or Reporter authentication.
 
-A read-only Docker socket mount is not sufficient security by itself. The
-Client is constrained to its fixed read-only Docker query set; never expose a
-general Docker API or Docker CLI configuration field.
+## Hardware and local Docker access
 
-## Optional collectors
+Physical hardware collection requires explicit SMART device and filesystem probe allowlists. Map only each approved block device read-only. Grant `SYS_RAWIO` only where a qualified SMART operation requires it. Do not use `privileged`, `SYS_ADMIN`, full `/dev`, `/dev/sg*`, or host-root mounts. A read-only Docker socket mount still exposes a sensitive control API; Client code uses a bounded fixed query contract, and Virtual Client must not receive the socket.
 
-- **Hermes**: optional profile observation; `not_installed` is not a device
-  failure.
-- **Lucky**: fixed loopback HTTP(S) target and file-backed token. No arbitrary
-  URL, redirect, or token-in-environment support.
-- **EasyTier**: fixed read-only CLI path and loopback RPC policy. Administrative
-  expectations diagnose observed state; they do not authenticate or register a
-  device.
-- **UniFi**: explicit enabled state, optional configured profile hint (omitted means `auto`), fixed target/SSH/API policy,
-  protected password/API-key/known-hosts files, and TLS pinning when API is
-  enabled. A hint never selects a hardware identity, arbitrary command, host,
-  path, or static capability. Upgrade the compatible Server first because
-  older Servers may reject new hints or an unavailable (null) CPU temperature.
+## Server-global Tokens.ci
 
-See [Unified Client configuration](UNIFIED_CLIENT_CONFIG.md) and
-[Device configuration](DEVICE_CONFIGURATION.md) for examples and mount rules.
+Tokens configuration is a Server-only `tokens-config.json`, separate from Client config and Device v2. It is disabled when missing or `enabled: false`. It accepts the fixed public Tokens.ci profile source only; no arbitrary upstream URL, OAuth/session, Tokens CLI credential, or local AI session is read. When enabled, the selected public account's normalized usage is visible to Dashboard JSON readers. Configure the exposure intentionally. The browser reads only the cached Server endpoint, never the upstream API.
 
-The optional Server-global Tokens.ci module uses a separate
-`tokens-config.json`, defaults to disabled, and persists normalized state in
-the existing Server data mount. Enabling it exposes the selected public
-account's usage to Dashboard readers; see [Tokens.ci global module](TOKENSCI_GLOBAL_MODULE.md)
-before enabling it.
+See [`deploy/config/tokens-config.example.json`](../deploy/config/tokens-config.example.json) and [Tokens.ci Global](TOKENSCI_GLOBAL_MODULE.md). Missing metrics remain unknown/null; observed zero remains numeric zero. Do not treat a failed/expired cache as a live zero snapshot.
+
+## Schemas and examples
+
+- Physical Client: [`config/examples/client-config.example.json`](../config/examples/client-config.example.json), [`device-registry.example.json`](../config/examples/device-registry.example.json).
+- Virtual UniFi-only: [`client-virtual-unifi.example.json`](../config/examples/client-virtual-unifi.example.json), [`device-registry-virtual.example.json`](../config/examples/device-registry-virtual.example.json).
+- Virtual UniFi + Lucky + EasyTier: [`client-virtual-mixed.example.json`](../config/examples/client-virtual-mixed.example.json), [`device-registry-virtual-mixed.example.json`](../config/examples/device-registry-virtual-mixed.example.json), [`client-virtual.example.yml`](../deploy/compose/client-virtual.example.yml).
+- EasyTier Reporter: [`easytier-reporter.example.json`](../config/examples/easytier-reporter.example.json), [`schemas/easytier-reporter.schema.json`](../schemas/easytier-reporter.schema.json).
+- Device v2 envelope: [`schemas/device-update-v2.schema.json`](../schemas/device-update-v2.schema.json); Registry: [`schemas/device-registry.schema.json`](../schemas/device-registry.schema.json).
+
+Every checked-in address, credential, key, Device ID, and target in preview examples is synthetic. Schema-valid does not mean reachable, authenticated, or field-qualified.

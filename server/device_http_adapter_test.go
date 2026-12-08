@@ -149,11 +149,16 @@ func TestPythonDeviceV2ClientToStageCAdapterEndToEnd(t *testing.T) {
 	)
 	python := `
 import json
+import os
 import sys
+import tempfile
+import uuid
 from datetime import datetime, timezone
 sys.path.insert(0, sys.argv[1])
 from multi_device_contracts import ClientV2Config, build_envelope
 from device_client_transport import DeviceHTTPSClient
+from easytier_collector import _empty_payload
+from external_report_receiver import EasyTierReportReceiver
 config = ClientV2Config(
     server_url=sys.argv[2],
     device_id="device-alpha",
@@ -167,6 +172,46 @@ config = ClientV2Config(
 with open(sys.argv[5], "r", encoding="utf-8") as source:
     stats = json.load(source)
 stats["cpu"] = 73
+stats["lucky"]["source"] = "remote_api"
+now = datetime.now(timezone.utc).replace(microsecond=0)
+collected_at = now.isoformat().replace("+00:00", "Z")
+reporter_data = _empty_payload("healthy")
+reporter_data.update({
+    "source": "easytier_cli", "updated_at": collected_at,
+    "stale": False, "error": None,
+})
+reporter_data["node"]["state"] = "running"
+reporter_data["connectors"].update({
+    "total": 1, "displayed_total": 1, "truncated": False,
+    "tcp_configured": True, "tcp_active": True,
+    "items": [{"url": "tcp://127.0.0.1:11010", "endpoint": "127.0.0.1:11010",
+               "transport": "tcp", "address_family": "ipv4", "port": 11010,
+               "raw_status": 0, "status": "connected"}],
+})
+reporter_data["traffic"].update({
+    "samples_total": 1, "samples_displayed": 1, "samples_truncated": False,
+    "samples": [{"name": "connector_status", "value": 1,
+                  "labels": {"method_name": "connector_list"}}],
+})
+with tempfile.TemporaryDirectory() as reporter_dir:
+    reporter_token_path = os.path.join(reporter_dir, "reporter-token")
+    with open(reporter_token_path, "w", encoding="ascii") as token_file:
+        token_file.write("SYNTHETIC_RECEIVER_TOKEN_0123456789abcdef")
+    os.chmod(reporter_token_path, 0o600)
+    receiver = EasyTierReportReceiver({
+        "site_id": "site-68", "source_id": "site-68-easytier", "stale_seconds": 180,
+        "state_file": os.path.join(reporter_dir, "state", "easytier.json"),
+        "reporter_token_file": reporter_token_path,
+        "listen_host": "127.0.0.1", "listen_port": 19443,
+        "certificate_file": "unused-test-cert", "private_key_file": "unused-test-key",
+    }, clock=lambda: now.timestamp())
+    report = {
+        "schema_version": 1, "module": "easytier", "site_id": "site-68",
+        "source_id": "site-68-easytier", "report_id": str(uuid.uuid4()),
+        "collected_at": collected_at, "status": "healthy", "data": reporter_data,
+    }
+    receiver._accept(None, json.dumps(report, separators=(",", ":")).encode())
+    stats["easytier"] = receiver.collect()
 envelope = build_envelope(
     config,
     collected_at=datetime.now(timezone.utc).replace(
@@ -210,6 +255,17 @@ print(json.dumps({
 		app.nodes["device-beta"].HasUpdate {
 		t.Fatalf("cross-language ingestion crossed device state: alpha=%#v beta=%#v",
 			app.nodes["device-alpha"], app.nodes["device-beta"])
+	}
+	accepted := app.nodes["device-alpha"].Extension
+	if accepted.EasyTier.Reporting == nil || accepted.EasyTier.Reporting.SourceID != "site-68-easytier" ||
+		accepted.EasyTier.Reporting.LastAttemptStatus != "healthy" || len(accepted.EasyTier.Connectors.Items) != 1 ||
+		accepted.EasyTier.Connectors.Items[0].RawStatus == nil || *accepted.EasyTier.Connectors.Items[0].RawStatus != 0 ||
+		len(accepted.EasyTier.Traffic.Samples) != 1 ||
+		accepted.EasyTier.Traffic.Samples[0].Labels["method_name"] != "connector_list" {
+		t.Fatalf("Reporter projection did not survive end-to-end ingestion: %#v", accepted.EasyTier)
+	}
+	if accepted.Lucky.Source != LuckySourceRemoteAPI {
+		t.Fatalf("remote Lucky source did not survive end-to-end ingestion: %q", accepted.Lucky.Source)
 	}
 	if strings.Contains(logs.String(), testCurrentToken) ||
 		strings.Contains(logs.String(), "synthetic-alpha") {

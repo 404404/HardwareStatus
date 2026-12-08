@@ -7,7 +7,7 @@
   "required": ["status", "source", "service", "version", "ip_resolution", "dynamic_dns", "web_services", "port_forwards", "certificates", "updated_at", "stale", "error"],
   "properties": {
     "status": {"$ref": "#/$defs/status"},
-    "source": {"enum": ["api", "local_api", "config", "cli", "web_fallback", "unavailable"]},
+    "source": {"enum": ["api", "local_api", "remote_api", "config", "cli", "web_fallback", "unavailable"]},
     "service": {"$ref": "#/$defs/service"},
     "version": {"$ref": "#/$defs/version"},
     "ip_resolution": {"$ref": "#/$defs/ipResolution"},

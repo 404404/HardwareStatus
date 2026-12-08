@@ -1,0 +1,510 @@
+name: Publish HardwareStatus 3.2 Candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full SHA of a merged HardwareStatus commit on trusted branch 3.0
+        required: true
+        type: string
+
+concurrency:
+  group: hardwarestatus-3.2-candidate-${{ inputs.source_sha }}
+  cancel-in-progress: false
+
+# No package-write permission is granted to source validation or build/test jobs.
+permissions:
+  contents: read
+
+jobs:
+  source:
+    if: ${{ github.ref == 'refs/heads/3.0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      source_sha: ${{ steps.trust.outputs.SOURCE_SHA }}
+      pull_request: ${{ steps.trust.outputs.TRUSTED_PULL_REQUEST }}
+      ci_run_id: ${{ steps.trust.outputs.FULL_CI_RUN_ID }}
+      ci_run_attempt: ${{ steps.trust.outputs.FULL_CI_RUN_ATTEMPT }}
+      ci_event: ${{ steps.trust.outputs.FULL_CI_EVENT }}
+      ci_branch: ${{ steps.trust.outputs.FULL_CI_BRANCH }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: "3.0"
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
+        with:
+          python-version: "3.14.10"
+      - name: Verify merged 3.0 source and exact successful branch CI
+        id: trust
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/validate_candidate_source.py \
+            --policy production-mainline \
+            --source-sha "$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+
+  catalog:
+    needs: source
+    if: ${{ needs.source.result == 'success' && github.ref == 'refs/heads/3.0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      revision: ${{ steps.lock.outputs.revision }}
+      schema_version: ${{ steps.lock.outputs.schema_version }}
+      sha256: ${{ steps.lock.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ needs.source.outputs.source_sha }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
+        with:
+          python-version: "3.14.10"
+      - name: Read and constrain Catalog lock
+        id: lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          from pathlib import Path
+          lock = json.loads(Path("source/unifi-catalog.lock.json").read_text(encoding="utf-8"))
+          if lock.get("schema_version") != 2:
+              raise SystemExit("3.2 candidate requires locked Catalog schema V2")
+          print("revision=" + str(lock["revision"]))
+          print("schema_version=2")
+          print("sha256=" + str(lock["catalog_sha256"]))
+          PY
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          repository: 404404/UniFi_Catalog
+          ref: ${{ steps.lock.outputs.revision }}
+          path: external/UniFi_Catalog
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Require locked Catalog revision on its trusted default branch
+        env:
+          CATALOG_REVISION: ${{ steps.lock.outputs.revision }}
+        run: |
+          set -euo pipefail
+          default_ref="$(git -C external/UniFi_Catalog ls-remote --symref origin HEAD | awk '$1 == "ref:" && $3 == "HEAD" { print $2 }')"
+          [[ "$default_ref" =~ ^refs/heads/[A-Za-z0-9._/-]+$ ]]
+          git -C external/UniFi_Catalog fetch --no-tags --unshallow origin "$default_ref"
+          git -C external/UniFi_Catalog merge-base --is-ancestor "$CATALOG_REVISION" FETCH_HEAD || {
+            echo "locked Catalog revision is not reachable from the Catalog default branch"
+            exit 1
+          }
+      - name: Install Catalog validation dependency
+        run: python3 -m pip install --disable-pip-version-check --no-input -r external/UniFi_Catalog/requirements-dev.txt
+      - name: Clear checked-in Catalog bundle before staging the lock result
+        run: |
+          python3 - <<'PY'
+          import shutil
+          from pathlib import Path
+          target = Path("source/clients/unifi_catalog")
+          if target.is_symlink() or (target.exists() and not target.is_dir()):
+              raise SystemExit("unsafe Catalog staging directory")
+          shutil.rmtree(target, ignore_errors=True)
+          target.mkdir(parents=True)
+          PY
+      - name: Verify and stage exact locked Catalog bundle
+        run: |
+          set -euo pipefail
+          python3 source/scripts/acquire_unifi_catalog.py \
+            --source-dir external/UniFi_Catalog \
+            --output-dir source/clients/unifi_catalog
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
+        with:
+          name: hardwarestatus-3.2-catalog-${{ needs.source.outputs.source_sha }}
+          path: source/clients/unifi_catalog
+          if-no-files-found: error
+
+  validate:
+    needs: [source, catalog]
+    if: ${{ needs.source.result == 'success' && needs.catalog.result == 'success' && github.ref == 'refs/heads/3.0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: "3.0"
+          persist-credentials: false
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ needs.source.outputs.source_sha }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Clear checked-in Catalog bundle before artifact download
+        run: |
+          python3 - <<'PY'
+          import shutil
+          from pathlib import Path
+          target = Path("source/clients/unifi_catalog")
+          if target.is_symlink() or (target.exists() and not target.is_dir()):
+              raise SystemExit("unsafe Catalog staging directory")
+          shutil.rmtree(target, ignore_errors=True)
+          target.mkdir(parents=True)
+          PY
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (node24)
+        with:
+          name: hardwarestatus-3.2-catalog-${{ needs.source.outputs.source_sha }}
+          path: source/clients/unifi_catalog
+      - name: Verify immutable source input
+        env:
+          EXPECTED_SHA: ${{ needs.source.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test "$EXPECTED_SHA" = "$(git -C source rev-parse HEAD)"
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
+        with:
+          python-version: "3.14.10"
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0 (node24)
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0 (node24)
+        with:
+          go-version: "1.27.4"
+          cache-dependency-path: source/server/go.sum
+      - name: Verify the selected compiler and target architecture
+        run: test "$(go version)" = "go version go1.27.4 linux/amd64"
+      - name: Bootstrap workflow and state-machine tests
+        env:
+          HARDWARESTATUS_CANDIDATE_SOURCE_DIR: source
+        run: python3 -m unittest discover -s scripts/tests -p 'test_candidate_*.py'
+      - run: go mod download
+        working-directory: source/server
+      - run: python3 source/scripts/validate_migration_contracts.py
+      - run: python3 -m unittest discover -s source/clients -p 'test_*.py'
+      - run: python3 -m unittest discover -s source/scripts/tests -p 'test_*.py'
+      - run: python3 -m py_compile source/clients/client-linux.py source/clients/client-psutil.py source/clients/host_collector.py source/scripts/export-hermes-status.py source/scripts/hermes_config_summary.py
+      - run: sh -n source/clients/entrypoint.sh && bash -n source/status.sh && bash -n source/scripts/install_trivy.sh
+      - run: go test ./...
+        working-directory: source/server
+      - run: go test -race ./...
+        working-directory: source/server
+      - run: go vet ./...
+        working-directory: source/server
+      - run: go build ./...
+        working-directory: source/server
+      - name: Audit reachable Go vulnerabilities with the pinned official tool
+        working-directory: source/server
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+      - name: Verify Go validation did not modify candidate dependency manifests
+        working-directory: source/server
+        run: |
+          git diff --exit-code -- go.mod go.sum
+          test -z "$(git status --porcelain -- go.mod go.sum)"
+      - run: find source/web -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+      - run: node --test source/web/js/app.test.js
+      - run: python3 source/scripts/check_release_boundaries.py
+      - run: python3 source/scripts/check_unifi_static_authority.py
+      - run: docker compose -f source/docker-compose-server.yml config --quiet
+      - run: SERVER=192.0.2.10 SERVERSTATUS_USER=ci-node PASSWORD=ci-placeholder docker compose -f source/docker-compose-client.yml config --quiet
+
+  publish:
+    needs: [source, catalog, validate]
+    if: ${{ needs.source.result == 'success' && needs.catalog.result == 'success' && needs.validate.result == 'success' && github.ref == 'refs/heads/3.0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: hardwarestatus-3.0-candidate-publish
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      candidate_tag: ${{ steps.plan.outputs.CANDIDATE_TAG }}
+      created: ${{ steps.plan.outputs.CREATED }}
+      server_digest: ${{ steps.verify.outputs.SERVER_DIGEST }}
+      client_digest: ${{ steps.verify.outputs.CLIENT_DIGEST }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: "3.0"
+          persist-credentials: false
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ needs.source.outputs.source_sha }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Clear checked-in Catalog bundle before artifact download
+        run: |
+          python3 - <<'PY'
+          import shutil
+          from pathlib import Path
+          target = Path("source/clients/unifi_catalog")
+          if target.is_symlink() or (target.exists() and not target.is_dir()):
+              raise SystemExit("unsafe Catalog staging directory")
+          shutil.rmtree(target, ignore_errors=True)
+          target.mkdir(parents=True)
+          PY
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (node24)
+        with:
+          name: hardwarestatus-3.2-catalog-${{ needs.source.outputs.source_sha }}
+          path: source/clients/unifi_catalog
+      - uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0 (node24)
+      - uses: docker/login-action@b45d80f862d83dbcd57f89517bcf500b2ab88fb2 # v4.0.0 (node24)
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Probe and classify each immutable image independently
+        id: plan
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
+          CATALOG_REVISION: ${{ needs.catalog.outputs.revision }}
+          CATALOG_SCHEMA_VERSION: ${{ needs.catalog.outputs.schema_version }}
+          CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          python3 scripts/candidate_publish_state.py plan \
+            --version 3.2 \
+            --source-sha "$SOURCE_SHA" \
+            --catalog-revision "$CATALOG_REVISION" \
+            --catalog-schema-version "$CATALOG_SCHEMA_VERSION" \
+            --catalog-sha256 "$CATALOG_SHA256" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7.0.0 (node24)
+        id: server_image
+        if: ${{ steps.plan.outputs.PUBLISH_SERVER == 'true' }}
+        with:
+          context: source
+          file: source/Dockerfile.server
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/404404/hardwarestatus-server:${{ steps.plan.outputs.CANDIDATE_TAG }}
+          labels: |
+            org.opencontainers.image.title=HardwareStatus Server
+            org.opencontainers.image.version=3.2
+            org.opencontainers.image.revision=${{ needs.source.outputs.source_sha }}
+            org.opencontainers.image.created=${{ steps.plan.outputs.CREATED }}
+            org.opencontainers.image.source=https://github.com/404404/HardwareStatus
+            org.opencontainers.image.licenses=MIT
+            io.hardwarestatus.component=server
+            io.hardwarestatus.runtime.alpine=3.24.4
+            io.hardwarestatus.runtime.base=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+            io.hardwarestatus.build.go.version=1.27.4
+            io.hardwarestatus.build.go.base=golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+            io.hardwarestatus.build.goamd64=v1
+            io.hardwarestatus.unifi.catalog.revision=${{ needs.catalog.outputs.revision }}
+            io.hardwarestatus.unifi.catalog.schema_version=2
+            io.hardwarestatus.unifi.catalog.sha256=${{ needs.catalog.outputs.sha256 }}
+          build-args: |
+            VERSION=3.2
+            VCS_REF=${{ needs.source.outputs.source_sha }}
+            BUILD_DATE=${{ steps.plan.outputs.CREATED }}
+            SOURCE_URL=https://github.com/404404/HardwareStatus
+            CATALOG_REVISION=${{ needs.catalog.outputs.revision }}
+            CATALOG_SCHEMA_VERSION=2
+            CATALOG_SHA256=${{ needs.catalog.outputs.sha256 }}
+            GO_TOOLCHAIN_VERSION=1.27.4
+            GOAMD64=v1
+          sbom: true
+          provenance: mode=max
+      - uses: docker/build-push-action@d08e5c354a6adb9ed34480a06d141179aa583294 # v7.0.0 (node24)
+        id: client_image
+        if: ${{ steps.plan.outputs.PUBLISH_CLIENT == 'true' }}
+        with:
+          context: source
+          file: source/Dockerfile.client
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/404404/hardwarestatus-client:${{ steps.plan.outputs.CANDIDATE_TAG }}
+          labels: |
+            org.opencontainers.image.title=HardwareStatus Client
+            org.opencontainers.image.version=3.2
+            org.opencontainers.image.revision=${{ needs.source.outputs.source_sha }}
+            org.opencontainers.image.created=${{ steps.plan.outputs.CREATED }}
+            org.opencontainers.image.source=https://github.com/404404/HardwareStatus
+            org.opencontainers.image.licenses=MIT
+            io.hardwarestatus.component=client
+            io.hardwarestatus.runtime.alpine=3.24.4
+            io.hardwarestatus.runtime.base=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+            io.hardwarestatus.runtime.python=3.14
+            io.hardwarestatus.runtime.package-source=alpine-v3.24-main-community
+            io.hardwarestatus.unifi.catalog.revision=${{ needs.catalog.outputs.revision }}
+            io.hardwarestatus.unifi.catalog.schema_version=2
+            io.hardwarestatus.unifi.catalog.sha256=${{ needs.catalog.outputs.sha256 }}
+          build-args: |
+            VERSION=3.2
+            VCS_REF=${{ needs.source.outputs.source_sha }}
+            BUILD_DATE=${{ steps.plan.outputs.CREATED }}
+            SOURCE_URL=https://github.com/404404/HardwareStatus
+            CATALOG_REVISION=${{ needs.catalog.outputs.revision }}
+            CATALOG_SCHEMA_VERSION=2
+            CATALOG_SHA256=${{ needs.catalog.outputs.sha256 }}
+          sbom: true
+          provenance: mode=max
+      - name: Verify both immutable manifests and report digests
+        id: verify
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
+          CATALOG_REVISION: ${{ needs.catalog.outputs.revision }}
+          CATALOG_SCHEMA_VERSION: ${{ needs.catalog.outputs.schema_version }}
+          CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
+          CREATED: ${{ steps.plan.outputs.CREATED }}
+        run: |
+          set -euo pipefail
+          python3 scripts/candidate_publish_state.py verify \
+            --version 3.2 \
+            --source-sha "$SOURCE_SHA" \
+            --catalog-revision "$CATALOG_REVISION" \
+            --catalog-schema-version "$CATALOG_SCHEMA_VERSION" \
+            --catalog-sha256 "$CATALOG_SHA256" \
+            --created "$CREATED" >> "$GITHUB_OUTPUT"
+
+  published-image-validation:
+    needs: [source, catalog, publish]
+    if: ${{ needs.source.result == 'success' && needs.catalog.result == 'success' && needs.publish.result == 'success' && github.ref == 'refs/heads/3.0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ needs.source.outputs.source_sha }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0 (node24)
+        with:
+          python-version: "3.14.10"
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0 (node24)
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: docker/login-action@b45d80f862d83dbcd57f89517bcf500b2ab88fb2 # v4.0.0 (node24)
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Validate published image digest references
+        shell: bash
+        env:
+          SERVER_IMAGE: ghcr.io/404404/hardwarestatus-server@${{ needs.publish.outputs.server_digest }}
+          CLIENT_IMAGE: ghcr.io/404404/hardwarestatus-client@${{ needs.publish.outputs.client_digest }}
+        run: |
+          set -euo pipefail
+          server_pattern='^ghcr\.io/404404/hardwarestatus-server@sha256:[0-9a-f]{64}$'
+          client_pattern='^ghcr\.io/404404/hardwarestatus-client@sha256:[0-9a-f]{64}$'
+          [[ "$SERVER_IMAGE" =~ $server_pattern ]] || {
+            echo "published Server image reference is not an expected digest-pinned reference" >&2
+            exit 1
+          }
+          [[ "$CLIENT_IMAGE" =~ $client_pattern ]] || {
+            echo "published Client image reference is not an expected digest-pinned reference" >&2
+            exit 1
+          }
+      - name: Pull exact published digests and pinned RC3 compatibility image
+        env:
+          SERVER_IMAGE: ghcr.io/404404/hardwarestatus-server@${{ needs.publish.outputs.server_digest }}
+          CLIENT_IMAGE: ghcr.io/404404/hardwarestatus-client@${{ needs.publish.outputs.client_digest }}
+        run: |
+          set -euo pipefail
+          docker pull "$SERVER_IMAGE"
+          docker pull "$CLIENT_IMAGE"
+          docker pull ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd
+      - name: Run shared qualification against published immutable digests
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
+          CATALOG_REVISION: ${{ needs.catalog.outputs.revision }}
+          CATALOG_SCHEMA_VERSION: ${{ needs.catalog.outputs.schema_version }}
+          CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
+          CREATED: ${{ needs.publish.outputs.created }}
+          CANDIDATE_TAG: ${{ needs.publish.outputs.candidate_tag }}
+          SERVER_IMAGE: ghcr.io/404404/hardwarestatus-server@${{ needs.publish.outputs.server_digest }}
+          CLIENT_IMAGE: ghcr.io/404404/hardwarestatus-client@${{ needs.publish.outputs.client_digest }}
+        run: |
+          set -euo pipefail
+          python3 source/scripts/validate_candidate_images.py \
+            --reference-mode registry-digest \
+            --server-image "$SERVER_IMAGE" \
+            --client-image "$CLIENT_IMAGE" \
+            --rc3-client-image ghcr.io/404404/hardwarestatus-client@sha256:dc1bce8b55732156b1ad17b5ce3f7ae7e68a1df19bcd6788650eb826786e54cd \
+            --candidate-tag "$CANDIDATE_TAG" \
+            --version 3.2 \
+            --revision "$SOURCE_SHA" \
+            --created "$CREATED" \
+            --source https://github.com/404404/HardwareStatus \
+            --catalog-revision "$CATALOG_REVISION" \
+            --catalog-schema-version "$CATALOG_SCHEMA_VERSION" \
+            --catalog-sha256 "$CATALOG_SHA256" \
+            --output-dir "$RUNNER_TEMP"
+      - name: Create paired candidate qualification record
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
+          SOURCE_BRANCH: "3.0"
+          MERGED_PULL_REQUEST: ${{ needs.source.outputs.pull_request }}
+          CI_RUN_ID: ${{ needs.source.outputs.ci_run_id }}
+          CI_RUN_ATTEMPT: ${{ needs.source.outputs.ci_run_attempt }}
+          CI_EVENT: ${{ needs.source.outputs.ci_event }}
+          CI_BRANCH: ${{ needs.source.outputs.ci_branch }}
+          CATALOG_REVISION: ${{ needs.catalog.outputs.revision }}
+          CATALOG_SCHEMA: ${{ needs.catalog.outputs.schema_version }}
+          CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
+          SERVER_DIGEST: ${{ needs.publish.outputs.server_digest }}
+          CLIENT_DIGEST: ${{ needs.publish.outputs.client_digest }}
+          PUBLISHER_WORKFLOW_SHA: ${{ github.sha }}
+          PUBLISHER_REF: ${{ github.ref }}
+          PUBLISHER_RUN_ID: ${{ github.run_id }}
+          PUBLISHER_RUN_ATTEMPT: ${{ github.run_attempt }}
+          RELEASE_VERSION: "3.2"
+        run: |
+          set -euo pipefail
+          python3 source/scripts/candidate_qualification_record.py \
+            --output "$RUNNER_TEMP/candidate-qualification.json" \
+            --evidence-dir "$RUNNER_TEMP" \
+            --source-sha "$SOURCE_SHA" --source-branch "$SOURCE_BRANCH" \
+            --pull-request "$MERGED_PULL_REQUEST" \
+            --ci-sha "$SOURCE_SHA" --ci-run-id "$CI_RUN_ID" \
+            --ci-run-attempt "$CI_RUN_ATTEMPT" --ci-event "$CI_EVENT" --ci-branch "$CI_BRANCH" \
+            --publisher-workflow-sha "$PUBLISHER_WORKFLOW_SHA" \
+            --publisher-ref "$PUBLISHER_REF" --publisher-run-id "$PUBLISHER_RUN_ID" \
+            --publisher-run-attempt "$PUBLISHER_RUN_ATTEMPT" \
+            --server-digest "$SERVER_DIGEST" --client-digest "$CLIENT_DIGEST" \
+            --catalog-revision "$CATALOG_REVISION" --catalog-schema "$CATALOG_SCHEMA" \
+            --catalog-sha256 "$CATALOG_SHA256" --version "$RELEASE_VERSION"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
+        if: success()
+        with:
+          name: hardwarestatus-3.2-qualification-${{ needs.source.outputs.source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate-qualification.json
+            ${{ runner.temp }}/hardwarestatus-client-runtime.json
+            ${{ runner.temp }}/server.spdx.json
+            ${{ runner.temp }}/client.spdx.json
+            ${{ runner.temp }}/server-vulnerabilities.json
+            ${{ runner.temp }}/client-vulnerabilities.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
+        if: always()
+        with:
+          name: hardwarestatus-3.2-candidate-runtime-${{ needs.source.outputs.source_sha }}
+          path: |
+            ${{ runner.temp }}/hardwarestatus-client-runtime.json
+            ${{ runner.temp }}/server.spdx.json
+            ${{ runner.temp }}/client.spdx.json
+            ${{ runner.temp }}/server-vulnerabilities.json
+            ${{ runner.temp }}/client-vulnerabilities.json
+          if-no-files-found: ignore
