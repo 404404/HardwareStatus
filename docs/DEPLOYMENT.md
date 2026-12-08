@@ -215,12 +215,13 @@ python3 scripts/server_state_snapshot.py create \
   --apply --lifecycle-frozen
 ```
 
-If the configured Device v2 persistence filename is custom and cannot be
-unambiguously inferred (for example, its basename ends in `~` or contains
-`.corrupt` or `.revoked-`), pass its exact path relative to the labeled data
-root as `--device-state-file LABEL=RELATIVE_PATH` to consistent inventory and
-snapshot creation. The selected archive member is recorded in the manifest, so
-verification and restore retain the exact identity. For example, use
+The canonical `state-v2.json` and the derived `<stats-path>.state-v2` are
+auto-detected. For any other custom Device v2 persistence filename, pass its
+exact path relative to the labeled data root as
+`--device-state-file LABEL=RELATIVE_PATH` to consistent inventory and snapshot
+creation. Auto-detection refuses noncanonical names rather than guessing. The
+selected archive member is recorded in the manifest, so verification and
+restore retain the exact identity. For example, use
 `--device-state-file data=custom/state.corrupt~` when the state file is
 `/absolute/path/to/server-data/custom/state.corrupt~`.
 
