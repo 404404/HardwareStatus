@@ -219,12 +219,21 @@ The tool rejects an active writer lock, a Server whose effective state path
 shares/overlaps the target, unknown Server paths, incomplete `/proc` visibility,
 symlinks, special or unsafe files, malformed state JSON, and overwrites. The
 schema-v2 archive is owner-only and records content SHA-256, size, mode, UID/GID,
-and all readable xattrs for every entry/root. Unsupported or incomplete xattr
-inspection/restoration fails closed. Restore verifies exact ownership, modes,
-and xattr values; this is not yet proof that DSM ACL semantics round-trip on the
-target DSM release. **Actual DSM ACL inheritance/permission restoration must be
-tested on an isolated DSM directory before any production restore is qualified.**
-Until that field test passes, DSM ACL restoration qualification is pending.
+and all readable xattrs for every entry/root. DSM-native ACL and POSIX ACL metadata
+are unsupported and are never converted into Unix mode bits. Metadata inventory
+lists visible ACL xattr names and reports `dsm_acl_support: unsupported`. Consistent
+snapshot creation refuses recognized DSM/POSIX ACL metadata in the source tree.
+Incomplete xattr or permission-metadata inspection fails closed. Verification
+rejects an archive containing unsupported ACL metadata before restore writes;
+restore checks the existing target parent and any existing empty target before
+creating or writing the target. This tool does not invoke `synoacltool` or restore
+DSM ACL rules. Do not restore a source or target whose ACL metadata is present or
+cannot be inspected. A no-DSM-ACL permission model can be qualified separately
+with an isolated DSM fixture that matches UID/GID, Unix modes, ordinary xattrs,
+and Server access. That qualification does not change
+`DSM_NATIVE_ACL_SUPPORT=UNSUPPORTED` or `DSM_ACL_ROUNDTRIP=UNSUPPORTED`. A change
+to a release gate requires separate evidence, independent review, and operator
+approval.
 Schema-v1 archives are not accepted by the schema-v2 verifier; regenerate them
 under the new lifecycle gates. Verify any archive before transfer or restore:
 
