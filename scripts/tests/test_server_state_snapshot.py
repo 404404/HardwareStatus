@@ -783,7 +783,7 @@ class ServerStateSnapshotTests(unittest.TestCase):
         destination = destination_parent / "data"
         restored = MODULE.restore_snapshot(
             self.archive, [("data", destination)], created["archive_sha256"], True,
-            lifecycle_frozen=True,
+            proc_root=self.proc_root, lifecycle_frozen=True,
         )
         self.assertEqual(restored["device_count"], 2)
         self.assertEqual(restored["orphan_count"], 1)

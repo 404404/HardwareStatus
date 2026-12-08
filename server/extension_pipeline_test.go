@@ -300,6 +300,7 @@ func TestSnapshotRecomputesFreshnessWithoutMutatingNodeState(t *testing.T) {
 func TestReporterSnapshotUsesConfiguredFreshnessThreshold(t *testing.T) {
 	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	stats := mustDecodeUpdate(t, "update-normal.json")
+	stats.EasyTier = &EasyTierStats{}
 	stats.EasyTier.Source = EasyTierSourceReporter
 	stats.EasyTier.Reporting = &EasyTierReporting{
 		SourceID: "gk50-easytier", LastAttemptStatus: "healthy", StaleAfterSeconds: 360,

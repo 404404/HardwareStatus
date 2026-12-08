@@ -3064,9 +3064,6 @@ async function refreshGlobalModules(fetchImplementation = fetch){
   const tab = byId('tokensTab');
   if(tab) tab.hidden = !dashboardState.globalTokensEnabled && dashboardState.globalModulesStatus !== 'unavailable';
   const pageBeforeVisibility = dashboardState.activePage;
-  if(dashboardState.globalModulesStatus === 'disabled' && dashboardState.activePage === 'tokens'){
-    dashboardState.activePage = 'devices';
-  }
   applyPageVisibility();
   if(pageBeforeVisibility !== dashboardState.activePage && dashboardState.currentStats){
     renderDashboard(buildViewModel(dashboardState.currentStats, dashboardState.selectedDeviceId));
