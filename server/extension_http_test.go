@@ -90,7 +90,7 @@ func TestHTTPStatsAndOpenAPIExposeOnlyStructuredExtensions(t *testing.T) {
 	labels := metricSample["properties"].(map[string]any)["labels"].(map[string]any)
 	labelValues := labels["additionalProperties"].(map[string]any)
 	labelNames := labels["propertyNames"].(map[string]any)
-	if labels["maxProperties"] != 8 || labelValues["type"] != "string" || labelValues["maxLength"] != MaxEasyTierTextLength {
+	if int(labels["maxProperties"].(float64)) != 8 || labelValues["type"] != "string" || int(labelValues["maxLength"].(float64)) != MaxEasyTierTextLength {
 		t.Fatalf("EasyTier metric label schema does not match the accepted projection: %#v", labels)
 	}
 	if labelNames["pattern"] != "^[a-z][a-z0-9_]{0,63}$" {
