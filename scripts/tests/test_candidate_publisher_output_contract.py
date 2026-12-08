@@ -236,6 +236,32 @@ class CandidatePublisherOutputContractTests(unittest.TestCase):
         raw = PUBLISHER_3_2_PATH.read_text(encoding="utf-8")
         self.assertNotIn("refs/heads/3.2", raw)
 
+    def test_3_2_validate_installs_ci_pinned_jsonschema_before_script_tests(self):
+        workflow = parse_workflow(PUBLISHER_3_2_PATH)
+        ci = parse_workflow(CI_PATH)
+        validate_steps = workflow["jobs"]["validate"]["steps"]
+        ci_python_steps = ci["jobs"]["python"]["steps"]
+
+        python_setup = next(step for step in validate_steps if step.get("uses", "").startswith("actions/setup-python@"))
+        ci_python_setup = next(step for step in ci_python_steps if step.get("uses", "").startswith("actions/setup-python@"))
+        self.assertEqual(python_setup.get("with", {}).get("python-version"), ci_python_setup.get("with", {}).get("python-version"))
+
+        dependency_step = next(
+            step for step in ci_python_steps
+            if step.get("name") == "Install schema test dependency"
+        )
+        publisher_dependency = next(
+            (step for step in validate_steps if step.get("name") == "Install schema test dependency"),
+            None,
+        )
+        self.assertIsNotNone(publisher_dependency, "Publisher validate must install the script-test dependency")
+        self.assertEqual(publisher_dependency.get("run"), dependency_step.get("run"))
+        script_tests = next(
+            index for index, step in enumerate(validate_steps)
+            if step.get("run", "").strip() == "python3 -m unittest discover -s source/scripts/tests -p 'test_*.py'"
+        )
+        self.assertLess(validate_steps.index(publisher_dependency), script_tests)
+
 
     def test_all_five_jobs_have_consistent_steps_outputs_needs_and_artifacts(self):
         assert_publisher_output_contract(self.workflow)

@@ -189,6 +189,8 @@ jobs:
         working-directory: source/server
       - run: python3 source/scripts/validate_migration_contracts.py
       - run: python3 -m unittest discover -s source/clients -p 'test_*.py'
+      - name: Install schema test dependency
+        run: python3 -m pip install --disable-pip-version-check --no-input "jsonschema==4.25.1"
       - run: python3 -m unittest discover -s source/scripts/tests -p 'test_*.py'
       - run: python3 -m py_compile source/clients/client-linux.py source/clients/client-psutil.py source/clients/host_collector.py source/scripts/export-hermes-status.py source/scripts/hermes_config_summary.py
       - run: sh -n source/clients/entrypoint.sh && bash -n source/status.sh && bash -n source/scripts/install_trivy.sh
