@@ -60,6 +60,25 @@ class VirtualClientSchemaTests(unittest.TestCase):
             with self.subTest(example=path.name):
                 validator.validate(load_json(path))
 
+    def test_omitted_collector_sources_keep_legacy_local_contract(self):
+        validator = validator_for(ROOT / "schemas/client-config.schema.json")
+        legacy = load_json(ROOT / "config/examples/client-config.example.json")
+        lucky = legacy["collectors"]["lucky"]
+        lucky["enabled"] = True
+        lucky["base_url"] = "http://127.0.0.1:16601"
+        lucky.update({
+            "auth_mode": "open_token", "verify_tls": True,
+            "timeout_seconds": 5, "warning_days": 30,
+            "version_check_ttl": 21600, "open_token": "SYNTHETIC_LOCAL_TOKEN",
+        })
+        easytier = legacy["collectors"]["easytier"]
+        easytier.update({
+            "enabled": True, "cli_path": "/usr/local/bin/easytier-cli",
+            "rpc_portal": "127.0.0.1:15888", "timeout_seconds": 5,
+            "interval_seconds": 30, "administrative_role": "site_router",
+        })
+        validator.validate(legacy)
+
     def test_default_mixed_reporter_uses_token_over_server_verified_tls(self):
         mixed = load_json(ROOT / "config/examples/client-virtual-mixed.example.json")
         receiver = mixed["collectors"]["easytier"]["receiver"]

@@ -125,6 +125,14 @@ func TestPersistenceEasyTierWireCountMetadataSurvivesServerRestart(t *testing.T)
 	app := newMultiDeviceTestApp(t, minimalTestConfig(), registry, contracts.LegacyMappingDocument{Version: 1})
 	stats := validEasyTierFixture()
 	stats.Peers = EasyTierPeerStats{}
+	reportID := "9346b39a-6a28-4e5e-9079-6a0a8b30296d"
+	reporterTime := time.Now().UTC().Format(time.RFC3339)
+	stats.Source = EasyTierSourceReporter
+	stats.Reporting = &EasyTierReporting{
+		SourceID: "site-68-easytier", ReportID: &reportID,
+		ReceivedAt: &reporterTime, LastAttemptAt: &reporterTime, LastSuccessAt: &reporterTime,
+		LastAttemptStatus: "healthy", StaleAfterSeconds: 180,
+	}
 	raw, err := json.Marshal(stats)
 	if err != nil {
 		t.Fatal(err)
@@ -174,6 +182,10 @@ func TestPersistenceEasyTierWireCountMetadataSurvivesServerRestart(t *testing.T)
 	restored := restarted.nodes["device-alpha"].Extension.EasyTier.Peers
 	if !restored.countMetadataPresent || restored.Total != 0 || restored.DisplayedTotal != 0 || restored.Truncated {
 		t.Fatalf("persisted explicit zero EasyTier metadata changed after restart: %#v", restored)
+	}
+	reporting := restarted.nodes["device-alpha"].Extension.EasyTier.Reporting
+	if reporting == nil || reporting.SourceID != "site-68-easytier" || reporting.ReportID == nil || *reporting.ReportID != reportID {
+		t.Fatalf("Reporter metadata did not survive restart: %#v", reporting)
 	}
 }
 

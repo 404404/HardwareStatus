@@ -139,8 +139,15 @@ async function run(){
     {domain: 'unifi', component: 'api', status: 'unavailable'}
   ], unifi: {status: 'unavailable', stale: true}};
   assert.match(app.globalComponentRows(failedStaleComponent), /采集失败 · 另有过期数据/);
-  assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {service: {status: 'failed'}}}, 'unifi'), 'failed');
-  assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {service: {status: 'running'}}}, 'unifi'), 'running');
+  assert.equal(app.collectorRuntimeState({...virtualDevice, configured_collectors: ['lucky'], lucky: {service: {state: 'stopped'}}}, 'lucky'), 'failed');
+  assert.equal(app.collectorRuntimeState({...virtualDevice, configured_collectors: ['easytier'], easytier: {node: {state: 'running'}}}, 'easytier'), 'running');
+  assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {api: {telemetry: {controller: {state: 'offline'}}}}}, 'unifi'), 'failed');
+  assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {api: {telemetry: {controller: {state: 'online'}}}}}, 'unifi'), 'running');
+  assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {api: {telemetry: {}}}}, 'unifi'), 'not_observed');
+  const firstReport = {device_id: 'new-physical', client_type: 'physical', configured_collectors: ['hardware'], hardware: {stale: true, error: {code: 'not_reported'}}};
+  assert.deepEqual(app.collectorDataEvidence(firstReport, 'hardware'), {state: 'not_observed', stale: false});
+  assert.equal(app.collectorDataState({...firstReport, hardware: {stale: true, error: {code: 'collector_failure'}}}, 'hardware'), 'failed');
+  assert.equal(app.collectorDataState({...firstReport, hardware: {stale: true, error: {code: 'not_reported'}, updated_at: '2026-12-08T00:00:00Z'}}, 'hardware'), 'not_observed');
   const staleOverview = app.tokensOverviewMarkup({
     collector: {status: 'stale', last_success_at: '2026-12-07T00:00:00Z'},
     last_good_snapshot: {account: {username: 'fixture'}, daily_records: [], totals: {}, history_window_days: 90, upstream_is_stale: true}

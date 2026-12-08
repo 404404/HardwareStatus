@@ -30,11 +30,12 @@ from device_client_config import ClientMode, load_client_selection
 from device_client_transport import (
     create_device_v2_runner,
     install_monitor_definitions,
+    run_device_v2_with_collector,
 )
 from multi_device_contracts import ClientContractError, UniFiConfig, UniFiAPIConfig
 from unifi_collector import UniFiDomainCollector
 from lucky_collector import LuckyCollector
-from easytier_collector import EasyTierCollector
+from easytier_collector import collector_from_unified_config
 from runtime_sampling import (
     DiskIOSampler,
     add_disk_io_metrics,
@@ -435,10 +436,11 @@ def _run_device_v2(config, extension_collector):
         collect_stats=_device_v2_stats_collector(extension_collector, config.mode),
         apply_monitors=apply_monitors if config.mode == "physical" else (lambda _monitors: None),
     )
-    extension_collector.start()
-    if config.mode == "physical":
-        get_realtime_data()
-    runner.run_forever()
+    run_device_v2_with_collector(
+        runner,
+        extension_collector,
+        get_realtime_data if config.mode == "physical" else None,
+    )
 
 
 def _device_v2_extension_collector(config, arguments):
@@ -481,13 +483,7 @@ def _device_v2_extension_collector(config, arguments):
         }
         if easy_values.get("administrative_role") is not None:
             easy_env["EASYTIER_ADMINISTRATIVE_ROLE"] = str(easy_values["administrative_role"])
-        if easy_values.get("enabled") and easy_values.get("source", "local") == "local":
-            easytier_collector = EasyTierCollector(environ=easy_env)
-        elif easy_values.get("enabled") and easy_values.get("source") == "push":
-            from external_report_receiver import receiver_from_config
-            easytier_collector = receiver_from_config(easy_values["receiver"])
-        else:
-            easytier_collector = None
+        easytier_collector = collector_from_unified_config(easy_values, easy_env)
         unifi_values = runtime.get("unifi") or {"enabled": False}
         unifi_collector = None
         if unifi_values.get("enabled"):

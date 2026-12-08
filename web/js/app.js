@@ -1219,7 +1219,7 @@ function collectorRuntimeState(device, name){
   if(configuration === 'disabled') return 'disabled';
   if(configuration === 'not_applicable') return 'not_applicable';
   const domain = componentEvidenceObject(device, name);
-  const explicit = domain.service?.status || domain.runtime_status || domain.service_status;
+  const explicit = domain.service?.state || domain.node?.state || domain.runtime_status || domain.service_status;
   if(typeof explicit === 'string' && explicit.trim()) {
     const status = explicit.trim().toLowerCase();
     if(['running', 'healthy', 'ok', 'active', 'online'].includes(status)) return 'running';
@@ -1228,7 +1228,7 @@ function collectorRuntimeState(device, name){
     return 'not_observed';
   }
   if(name === 'unifi'){
-    const state = device?.unifi?.api?.controller?.state || device?.unifi?.controller?.state;
+    const state = device?.unifi?.api?.telemetry?.controller?.state;
     if(typeof state === 'string' && state.trim()) {
       const normalized = state.trim().toLowerCase();
       if(['online', 'connected', 'adopted', 'running'].includes(normalized)) return 'running';
@@ -1252,6 +1252,9 @@ function collectorDataEvidence(device, name){
       ? hasTimestamp && Array.isArray(domain.physical_disks)
       : hasTimestamp;
   const stale = domain.stale === true || statuses.includes('stale');
+  const notReported = domain.error?.code === 'not_reported' || statuses.includes('not_reported');
+  const hasCollectionDiagnostic = statuses.some(value => !['not_reported', 'not_observed'].includes(value));
+  if(notReported && !hasCollectionDiagnostic) return {state: 'not_observed', stale: false};
   const moduleError = domain.error !== undefined && domain.error !== null;
   const domainStatus = String(domain.status || '').toLowerCase();
   const failures = statuses.some(value => ['unavailable', 'degraded', 'error', 'failed'].includes(value))

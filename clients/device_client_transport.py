@@ -385,6 +385,17 @@ class DeviceV2Runner:
             self._last_log_at = now
 
 
+def run_device_v2_with_collector(runner, extension_collector, before_run=None) -> None:
+    """Run Device v2 with the matching extension collector lifecycle."""
+    extension_collector.start()
+    try:
+        if before_run is not None:
+            before_run()
+        runner.run_forever()
+    finally:
+        extension_collector.stop()
+
+
 def create_device_v2_runner(
     config: ClientV2Config,
     *,

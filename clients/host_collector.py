@@ -2243,7 +2243,10 @@ class HostExtensionCollector(object):
         self.docker_request = docker_request
         self.lucky_collector = lucky_collector or collector_from_environment()
         self.lucky_interval = lucky_interval or _env_int("LUCKY_INTERVAL", 600)
-        self.easytier_collector = easytier_collector or easytier_collector_from_environment(easytier_args)
+        self.easytier_collector = (
+            easytier_collector if easytier_collector is not None
+            else easytier_collector_from_environment(easytier_args)
+        )
         if easytier_interval is None:
             resolved_config = getattr(self.easytier_collector, "config", {})
             self.easytier_interval = resolved_config.get(
@@ -2449,6 +2452,12 @@ class HostExtensionCollector(object):
         if self._started:
             return
         self._started = True
+        start_receiver = getattr(self.easytier_collector, "start", None)
+        if callable(start_receiver):
+            try:
+                start_receiver()
+            except Exception:
+                pass
         tasks = []
         if self.hardware_enabled:
             tasks.append((self.collect_hardware_once, self.hardware_interval, "hardware-collector"))
@@ -2482,6 +2491,12 @@ class HostExtensionCollector(object):
 
     def stop(self):
         self._stop.set()
+        stop_receiver = getattr(self.easytier_collector, "stop", None)
+        if callable(stop_receiver):
+            try:
+                stop_receiver()
+            except Exception:
+                pass
 
     def extension_payload(self):
         with self._lock:

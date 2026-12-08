@@ -77,7 +77,30 @@ func TestHTTPStatsAndOpenAPIExposeOnlyStructuredExtensions(t *testing.T) {
 		t.Fatalf("StatsServer is missing the emitted easytier_expectation property: %#v", statsServer)
 	}
 	easyTier := schemas["EasyTierStats"].(map[string]any)
+	connector := easyTier["properties"].(map[string]any)["connectors"].(map[string]any)["properties"].(map[string]any)["items"].(map[string]any)["items"].(map[string]any)
+	connectorProperties := connector["properties"].(map[string]any)
+	for _, field := range []string{"url", "endpoint", "raw_status"} {
+		if _, ok := connectorProperties[field]; !ok {
+			t.Fatalf("EasyTier connector schema omits the emitted %q field: %#v", field, connectorProperties)
+		}
+	}
+	traffic := easyTier["properties"].(map[string]any)["traffic"].(map[string]any)
+	samples := traffic["properties"].(map[string]any)["samples"].(map[string]any)
+	metricSample := samples["items"].(map[string]any)
+	labels := metricSample["properties"].(map[string]any)["labels"].(map[string]any)
+	labelValues := labels["additionalProperties"].(map[string]any)
+	labelNames := labels["propertyNames"].(map[string]any)
+	if labels["maxProperties"] != 8 || labelValues["type"] != "string" || labelValues["maxLength"] != MaxEasyTierTextLength {
+		t.Fatalf("EasyTier metric label schema does not match the accepted projection: %#v", labels)
+	}
+	if labelNames["pattern"] != "^[a-z][a-z0-9_]{0,63}$" {
+		t.Fatalf("EasyTier metric label name schema does not match the Client contract: %#v", labelNames)
+	}
 	reporting := easyTier["properties"].(map[string]any)["reporting"].(map[string]any)
+	reportID := reporting["properties"].(map[string]any)["report_id"].(map[string]any)
+	if reportID["pattern"] != easyTierReportIDPattern.String() {
+		t.Fatalf("EasyTier Reporter ID schema does not match the validated UUID format: %#v", reportID)
+	}
 	lastAttemptStatus := reporting["properties"].(map[string]any)["last_attempt_status"].(map[string]any)
 	credentialRotatedAllowed := false
 	for _, value := range lastAttemptStatus["enum"].([]any) {
@@ -88,6 +111,18 @@ func TestHTTPStatsAndOpenAPIExposeOnlyStructuredExtensions(t *testing.T) {
 	}
 	if !credentialRotatedAllowed {
 		t.Fatalf("EasyTier Reporter schema omits credential rotation state: %#v", lastAttemptStatus)
+	}
+	lucky := schemas["LuckyStats"].(map[string]any)
+	luckySource := lucky["properties"].(map[string]any)["source"].(map[string]any)
+	remoteLuckySourceAllowed := false
+	for _, value := range luckySource["enum"].([]any) {
+		if value == "remote_api" {
+			remoteLuckySourceAllowed = true
+			break
+		}
+	}
+	if !remoteLuckySourceAllowed {
+		t.Fatalf("Lucky OpenAPI schema omits the remote_api source: %#v", luckySource)
 	}
 	cpuDetails := schemas["CPUDetails"].(map[string]any)
 	required := cpuDetails["required"].([]any)

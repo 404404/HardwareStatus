@@ -565,6 +565,7 @@ class EasyTierCollector(object):
             payload["error"] = _error("partial_failure")
         return payload
 
+
     def _apply_node(self, payload, value):
         if not isinstance(value, dict):
             return
@@ -798,6 +799,21 @@ class EasyTierCollector(object):
             return
         traffic["rx_bps"] = (traffic["bytes_rx"] - old_rx) * 8.0 / interval
         traffic["tx_bps"] = (traffic["bytes_tx"] - old_tx) * 8.0 / interval
+
+
+def collector_from_unified_config(config, environ):
+    """Build the configured source while preserving an explicit disabled state."""
+    if not isinstance(config, dict) or not isinstance(environ, dict):
+        raise ValueError("invalid unified EasyTier configuration")
+    enabled = config.get("enabled") is True
+    source = config.get("source", "local")
+    if not enabled or source == "local":
+        return EasyTierCollector(environ=environ)
+    if source == "push":
+        from external_report_receiver import receiver_from_config
+
+        return receiver_from_config(config["receiver"])
+    raise ValueError("unsupported unified EasyTier source")
 
 
 def collector_from_environment(argv=None):

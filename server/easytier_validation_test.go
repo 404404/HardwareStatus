@@ -60,6 +60,11 @@ func TestEasyTierStrictValidationAndSanitization(t *testing.T) {
 	}
 
 	stats = validEasyTierFixture()
+	stats.Traffic.Samples = []EasyTierMetricSample{{Name: "peer_rpc_client_rx", Value: 1, Labels: map[string]string{"1method": "invalid"}}}
+	if err := ValidateEasyTierStats(&stats); err == nil {
+		t.Fatal("metric label key outside the Client allowlist was accepted")
+	}
+	stats = validEasyTierFixture()
 	secret := "token=must-not-appear"
 	stats.Node.InstanceName = &secret
 	raw, _ = json.Marshal(stats)
@@ -69,6 +74,49 @@ func TestEasyTierStrictValidationAndSanitization(t *testing.T) {
 	}
 	if *decoded.Node.InstanceName != RedactedValue {
 		t.Fatalf("secret-like value was not redacted: %q", *decoded.Node.InstanceName)
+	}
+}
+
+func TestEasyTierReporterMetadataDecodesAndValidates(t *testing.T) {
+	reportID := "9346b39a-6a28-4e5e-9079-6a0a8b30296d"
+	receivedAt := "2026-12-08T10:11:12Z"
+	stats := validEasyTierFixture()
+	stats.Source = EasyTierSourceReporter
+	stats.Reporting = &EasyTierReporting{
+		SourceID: "site-68-easytier", ReportID: &reportID, ReceivedAt: &receivedAt,
+		LastAttemptAt: &receivedAt, LastSuccessAt: &receivedAt,
+		LastAttemptStatus: "healthy", StaleAfterSeconds: 180,
+	}
+	raw, err := json.Marshal(stats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeEasyTierStatsJSON(raw)
+	if err != nil {
+		t.Fatalf("valid Reporter projection was rejected: %v", err)
+	}
+	if decoded.Reporting == nil || decoded.Reporting.SourceID != "site-68-easytier" ||
+		decoded.Reporting.ReportID == nil || *decoded.Reporting.ReportID != reportID ||
+		decoded.Reporting.StaleAfterSeconds != 180 {
+		t.Fatalf("Reporter metadata was not retained: %#v", decoded.Reporting)
+	}
+
+	for name, mutate := range map[string]func(*EasyTierStats){
+		"source-id":       func(value *EasyTierStats) { value.Reporting.SourceID = "../invalid" },
+		"report-id":       func(value *EasyTierStats) { value.Reporting.ReportID = stringPointer("not-a-uuid") },
+		"attempt-status":  func(value *EasyTierStats) { value.Reporting.LastAttemptStatus = "accepted" },
+		"stale-threshold": func(value *EasyTierStats) { value.Reporting.StaleAfterSeconds = 59 },
+		"timestamp":       func(value *EasyTierStats) { value.Reporting.ReceivedAt = stringPointer("not-a-time") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := stats
+			copyOfReporting := *stats.Reporting
+			invalid.Reporting = &copyOfReporting
+			mutate(&invalid)
+			if err := ValidateEasyTierStats(&invalid); err == nil {
+				t.Fatal("invalid Reporter metadata was accepted")
+			}
+		})
 	}
 }
 

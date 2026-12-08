@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 )
+
+var easyTierReportIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 var internalEasyTierCIDRPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("10.0.0.0/8"),
@@ -163,7 +166,49 @@ func ValidateEasyTierStats(stats *EasyTierStats) error {
 	if err := ValidateExtensionError("easytier.error", stats.Error); err != nil {
 		return err
 	}
+	if err := validateEasyTierReporting(stats.Reporting); err != nil {
+		return err
+	}
 	return validatePayloadSize("easytier", stats, MaxEasyTierPayloadBytes)
+}
+
+func validateEasyTierReporting(reporting *EasyTierReporting) error {
+	if reporting == nil {
+		return nil
+	}
+	if len(reporting.SourceID) == 0 || len(reporting.SourceID) > 63 {
+		return validationError(validationCodeInvalidValue, "easytier.reporting.source_id", "is invalid")
+	}
+	for index, char := range reporting.SourceID {
+		valid := char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '.' || char == '_' || char == '-'
+		if !valid || index == 0 && !(char >= 'a' && char <= 'z' || char >= '0' && char <= '9') {
+			return validationError(validationCodeInvalidValue, "easytier.reporting.source_id", "is invalid")
+		}
+	}
+	if err := validateOptionalString("easytier.reporting.report_id", reporting.ReportID, 36); err != nil {
+		return err
+	}
+	if reporting.ReportID != nil && !easyTierReportIDPattern.MatchString(*reporting.ReportID) {
+		return validationError(validationCodeInvalidValue, "easytier.reporting.report_id", "is invalid")
+	}
+	for field, value := range map[string]*string{
+		"received_at":     reporting.ReceivedAt,
+		"last_attempt_at": reporting.LastAttemptAt,
+		"last_success_at": reporting.LastSuccessAt,
+	} {
+		if err := validateDateTime("easytier.reporting."+field, value, true); err != nil {
+			return err
+		}
+	}
+	switch reporting.LastAttemptStatus {
+	case "healthy", "degraded", "unavailable", "stale", "unsupported_version", "invalid_data", "never_received", "invalid_state", "credential_rotated":
+	default:
+		return validationError(validationCodeInvalidValue, "easytier.reporting.last_attempt_status", "is invalid")
+	}
+	if reporting.StaleAfterSeconds < 60 || reporting.StaleAfterSeconds > 3600 {
+		return validationError(validationCodeInvalidValue, "easytier.reporting.stale_after_seconds", "is invalid")
+	}
+	return nil
 }
 
 func validateEasyTierNodeDetails(node *EasyTierNodeStats) error {
@@ -376,7 +421,7 @@ func validateEasyTierMetricSamples(samples []EasyTierMetricSample) error {
 		}
 		labels := make([]string, 0, len(sample.Labels))
 		for key, value := range sample.Labels {
-			if !isEasyTierIdentifier(key) || validateRequiredString("easytier.traffic.samples.labels", value, MaxEasyTierTextLength) != nil {
+			if !isEasyTierMetricLabelIdentifier(key) || validateRequiredString("easytier.traffic.samples.labels", value, MaxEasyTierTextLength) != nil {
 				return validationError(validationCodeInvalidValue, "easytier.traffic.samples.labels", "contains an invalid label")
 			}
 			labels = append(labels, key+"="+value)
@@ -401,6 +446,10 @@ func isEasyTierIdentifier(value string) bool {
 		}
 	}
 	return true
+}
+
+func isEasyTierMetricLabelIdentifier(value string) bool {
+	return len(value) > 0 && value[0] >= 'a' && value[0] <= 'z' && isEasyTierIdentifier(value)
 }
 
 func validateOptionalInternalIPv4(field string, value *string) error {
@@ -533,6 +582,16 @@ func SanitizeEasyTierStats(input EasyTierStats) EasyTierStats {
 	}
 	result.UpdatedAt = sanitizeStringPointer(result.UpdatedAt)
 	result.Error = sanitizeExtensionError(result.Error)
+	if result.Reporting != nil {
+		reporting := *result.Reporting
+		reporting.SourceID = SanitizeText(reporting.SourceID)
+		reporting.ReportID = sanitizeStringPointer(reporting.ReportID)
+		reporting.ReceivedAt = sanitizeStringPointer(reporting.ReceivedAt)
+		reporting.LastAttemptAt = sanitizeStringPointer(reporting.LastAttemptAt)
+		reporting.LastSuccessAt = sanitizeStringPointer(reporting.LastSuccessAt)
+		reporting.LastAttemptStatus = SanitizeText(reporting.LastAttemptStatus)
+		result.Reporting = &reporting
+	}
 	commands := []*EasyTierCommandStatus{&result.CommandStatus.NodeInfo, &result.CommandStatus.PeerList, &result.CommandStatus.RouteList, &result.CommandStatus.ConnectorList, &result.CommandStatus.StatsShow}
 	for _, command := range commands {
 		command.LastSuccessAt = sanitizeStringPointer(command.LastSuccessAt)

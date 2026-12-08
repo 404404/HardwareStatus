@@ -20,6 +20,7 @@ from device_client_transport import (  # noqa: E402
     DeviceV2Runner,
     MonitorCache,
     install_monitor_definitions,
+    run_device_v2_with_collector,
 )
 from multi_device_contracts import (  # noqa: E402
     ClientContractError,
@@ -644,6 +645,40 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(stop.is_set())
         self.assertEqual(applied, [[]])
 
+    def test_client_runtime_starts_and_stops_extension_collector(self):
+        events = []
+
+        class Collector:
+            def start(self):
+                events.append("start")
+
+            def stop(self):
+                events.append("stop")
+
+        class Runner:
+            def run_forever(self):
+                events.append("run")
+
+        run_device_v2_with_collector(Runner(), Collector(), lambda: events.append("before-run"))
+        self.assertEqual(events, ["start", "before-run", "run", "stop"])
+
+    def test_client_runtime_stops_extension_collector_when_runner_raises(self):
+        events = []
+
+        class Collector:
+            def start(self):
+                events.append("start")
+
+            def stop(self):
+                events.append("stop")
+
+        class Runner:
+            def run_forever(self):
+                raise RuntimeError("synthetic runner stop")
+
+        with self.assertRaisesRegex(RuntimeError, "synthetic runner stop"):
+            run_device_v2_with_collector(Runner(), Collector())
+        self.assertEqual(events, ["start", "stop"])
 
 if __name__ == "__main__":
     unittest.main()

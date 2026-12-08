@@ -30,6 +30,7 @@ type LuckySource string
 const (
 	LuckySourceAPI         LuckySource = "api"
 	LuckySourceLocalAPI    LuckySource = "local_api"
+	LuckySourceRemoteAPI   LuckySource = "remote_api"
 	LuckySourceConfig      LuckySource = "config"
 	LuckySourceCLI         LuckySource = "cli"
 	LuckySourceWebFallback LuckySource = "web_fallback"

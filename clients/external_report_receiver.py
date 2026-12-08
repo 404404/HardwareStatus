@@ -12,6 +12,7 @@ import hashlib
 import http.client
 import hmac
 import http.server
+import ipaddress
 import json
 import math
 import os
@@ -44,9 +45,20 @@ MAX_REPORT_AGE_SECONDS = 3600
 MAX_TREE_NODES = 5000
 MAX_TREE_DEPTH = 12
 MAX_SAFE_INTEGER = 9007199254740991
+# Keep the externally received projection within the Server's displayed-detail
+# bounds so accepted snapshots are also decodable by Device v2.
+MAX_CONNECTOR_ITEMS = 16
+MAX_METRIC_SAMPLES = 64
+MAX_REPORTED_COLLECTION_TOTAL = 256
 STATUSES = {"healthy", "degraded", "unavailable", "stale", "unsupported_version", "invalid_data"}
 REPORT_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-SECRET_VALUE_RE = re.compile(r"(?i)(?:bearer\s+\S+|authorization\s*:|(?:network_)?secret\s*[:=]|(?:api[_-]?key|password|token)\s*[:=])")
+METRIC_LABEL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+METRIC_SAMPLE_NAME_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+SECRET_VALUE_RE = re.compile(
+    r"(?i)(?:authorization\s*:|\bbearer\s+\S+|"
+    r"(?:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|password|passwd|secret|credential|token)\s*[:=]|"
+    r"--(?:token|password)(?:=|\s+)|[?&](?:api[_-]?key|key|token|password)=|(?:^|/)\.env(?:$|[./]))"
+)
 
 _ALLOWED_KEYS = {
     "status", "source", "node", "peers", "routes", "connectors", "traffic", "command_status", "updated_at", "stale", "error", "reporting",
@@ -60,6 +72,147 @@ _ALLOWED_KEYS = {
     "node_info", "peer_list", "route_list", "connector_list", "stats_show", "last_success_at", "collected_at", "duration_ms", "code", "message", "retryable", "http_status",
     "schema_version", "module", "site_id", "source_id", "report_id", "received_at", "last_attempt_at", "last_success_at", "last_attempt_status", "stale_after_seconds",
 }
+
+_OBJECT_FIELD_CONTRACTS = {
+    (): ({"status", "source", "node", "peers", "routes", "connectors", "traffic", "command_status", "updated_at", "stale", "error"},
+         {"status", "source", "node", "peers", "routes", "connectors", "traffic", "command_status", "updated_at", "stale", "error"}),
+    ("node",): ({"state", "instance_name", "network_name", "version", "peer_id"},
+                 {"state", "instance_name", "network_name", "version", "peer_id", "overlay_ipv4", "proxy_cidrs", "administrative_role", "hostname", "inst_id", "listeners", "stun_info", "schema_compatibility"}),
+    ("node", "stun_info"): (set(), {"udp_nat_type", "tcp_nat_type", "public_ips", "last_update_time"}),
+    ("peers",): ({"total", "direct", "relay", "unknown_path"},
+                  {"total", "displayed_total", "truncated", "direct", "relay", "unknown_path", "ipv6_udp_direct", "items"}),
+    ("peers", "items"): ({"peer_id", "overlay_ipv4", "hostname", "version", "path_state", "transport", "address_family", "locally_initiated", "latency_ms", "loss_rate", "rx_bytes", "tx_bytes", "rx_packets", "tx_packets", "closed"},
+                           {"peer_id", "overlay_ipv4", "hostname", "version", "path_state", "transport", "address_family", "locally_initiated", "latency_ms", "loss_rate", "rx_bytes", "tx_bytes", "rx_packets", "tx_packets", "closed", "cost", "established_tunnels", "nat_type", "rx_display", "tx_display"}),
+    ("routes",): ({"total"}, {"total", "items", "displayed_total", "truncated"}),
+    ("routes", "items"): ({"peer_id", "overlay_ipv4", "hostname", "version", "next_hop_peer_id", "cost", "path_latency_ms", "proxy_cidrs", "path_state", "is_local"},
+                            {"peer_id", "overlay_ipv4", "hostname", "version", "next_hop_peer_id", "cost", "path_latency_ms", "proxy_cidrs", "path_state", "is_local"}),
+    ("connectors",): ({"total", "tcp_configured", "tcp_active"},
+                       {"total", "displayed_total", "truncated", "tcp_configured", "tcp_active", "tcp_listener_available", "items"}),
+    ("connectors", "items"): ({"transport", "address_family", "port", "status"},
+                                {"url", "endpoint", "transport", "address_family", "port", "raw_status", "status"}),
+    ("traffic",): ({"bytes_rx", "bytes_tx", "bytes_forwarded"},
+                    {"bytes_rx", "bytes_tx", "bytes_forwarded", "packets_rx", "packets_tx", "rx_bps", "tx_bps", "by_instance", "by_instance_total", "by_instance_displayed", "by_instance_truncated", "samples", "samples_total", "samples_displayed", "samples_truncated"}),
+    ("traffic", "by_instance"): (set(), {"network_name", "from_instance_id", "to_instance_id", "bytes_rx", "bytes_tx", "packets_rx", "packets_tx"}),
+    ("traffic", "samples"): ({"name", "value", "labels"}, {"name", "value", "labels"}),
+    ("command_status",): ({"node_info", "peer_list", "route_list", "connector_list", "stats_show"},
+                            {"node_info", "peer_list", "route_list", "connector_list", "stats_show"}),
+    ("command_status", "node_info"): ({"status", "error"}, {"status", "last_success_at", "collected_at", "duration_ms", "error"}),
+    ("command_status", "peer_list"): ({"status", "error"}, {"status", "last_success_at", "collected_at", "duration_ms", "error"}),
+    ("command_status", "route_list"): ({"status", "error"}, {"status", "last_success_at", "collected_at", "duration_ms", "error"}),
+    ("command_status", "connector_list"): ({"status", "error"}, {"status", "last_success_at", "collected_at", "duration_ms", "error"}),
+    ("command_status", "stats_show"): ({"status", "error"}, {"status", "last_success_at", "collected_at", "duration_ms", "error"}),
+    ("error",): ({"code", "message", "source"}, {"code", "message", "source", "retryable", "http_status"}),
+    ("command_status", "node_info", "error"): ({"code", "message", "source"}, {"code", "message", "source", "retryable", "http_status"}),
+    ("command_status", "peer_list", "error"): ({"code", "message", "source"}, {"code", "message", "source", "retryable", "http_status"}),
+    ("command_status", "route_list", "error"): ({"code", "message", "source"}, {"code", "message", "source", "retryable", "http_status"}),
+    ("command_status", "connector_list", "error"): ({"code", "message", "source"}, {"code", "message", "source", "retryable", "http_status"}),
+    ("command_status", "stats_show", "error"): ({"code", "message", "source"}, {"code", "message", "source", "retryable", "http_status"}),
+}
+
+_OBJECT_FIELD_TYPES = {
+    (): {"status": "string", "source": "string", "node": "object", "peers": "object", "routes": "object", "connectors": "object", "traffic": "object", "command_status": "object", "updated_at": "nullable_string", "stale": "boolean", "error": "nullable_object"},
+    ("node",): {"state": "string", "instance_name": "nullable_string", "network_name": "nullable_string", "version": "nullable_string", "peer_id": "nullable_string", "overlay_ipv4": "nullable_string", "proxy_cidrs": "array", "administrative_role": "nullable_string", "hostname": "nullable_string", "inst_id": "nullable_string", "listeners": "array", "stun_info": "object", "schema_compatibility": "string"},
+    ("node", "stun_info"): {"udp_nat_type": "nullable_string", "tcp_nat_type": "nullable_string", "public_ips": "array", "last_update_time": "nullable_string"},
+    ("peers",): {"total": "integer", "displayed_total": "integer", "truncated": "boolean", "direct": "integer", "relay": "integer", "unknown_path": "integer", "ipv6_udp_direct": "nullable_boolean", "items": "array"},
+    ("peers", "items"): {"peer_id": "nullable_string", "overlay_ipv4": "nullable_string", "hostname": "nullable_string", "version": "nullable_string", "path_state": "string", "transport": "string", "address_family": "string", "locally_initiated": "boolean", "latency_ms": "nullable_number", "loss_rate": "nullable_number", "rx_bytes": "integer", "tx_bytes": "integer", "rx_packets": "integer", "tx_packets": "integer", "closed": "boolean", "cost": "nullable_string", "established_tunnels": "array", "nat_type": "nullable_string", "rx_display": "nullable_string", "tx_display": "nullable_string"},
+    ("routes",): {"total": "integer", "items": "array", "displayed_total": "integer", "truncated": "boolean"},
+    ("routes", "items"): {"peer_id": "nullable_string", "overlay_ipv4": "nullable_string", "hostname": "nullable_string", "version": "nullable_string", "next_hop_peer_id": "nullable_string", "cost": "nullable_integer", "path_latency_ms": "nullable_number", "proxy_cidrs": "array", "path_state": "string", "is_local": "boolean"},
+    ("connectors",): {"total": "integer", "displayed_total": "integer", "truncated": "boolean", "tcp_configured": "boolean", "tcp_active": "boolean", "tcp_listener_available": "nullable_boolean", "items": "array"},
+    ("connectors", "items"): {"url": "nullable_string", "endpoint": "nullable_string", "transport": "string", "address_family": "string", "port": "nullable_integer", "raw_status": "nullable_integer", "status": "string"},
+    ("traffic",): {"bytes_rx": "integer", "bytes_tx": "integer", "bytes_forwarded": "integer", "packets_rx": "integer", "packets_tx": "integer", "rx_bps": "nullable_number", "tx_bps": "nullable_number", "by_instance": "array", "by_instance_total": "integer", "by_instance_displayed": "integer", "by_instance_truncated": "boolean", "samples": "array", "samples_total": "integer", "samples_displayed": "integer", "samples_truncated": "boolean"},
+    ("traffic", "by_instance"): {"network_name": "nullable_string", "from_instance_id": "nullable_string", "to_instance_id": "nullable_string", "bytes_rx": "nullable_integer", "bytes_tx": "nullable_integer", "packets_rx": "nullable_integer", "packets_tx": "nullable_integer"},
+    ("traffic", "samples"): {"name": "string", "value": "integer", "labels": "object"},
+    ("command_status",): {"node_info": "object", "peer_list": "object", "route_list": "object", "connector_list": "object", "stats_show": "object"},
+    ("command_status", "node_info"): {"status": "string", "last_success_at": "nullable_string", "collected_at": "nullable_string", "duration_ms": "nullable_integer", "error": "nullable_object"},
+    ("command_status", "peer_list"): {"status": "string", "last_success_at": "nullable_string", "collected_at": "nullable_string", "duration_ms": "nullable_integer", "error": "nullable_object"},
+    ("command_status", "route_list"): {"status": "string", "last_success_at": "nullable_string", "collected_at": "nullable_string", "duration_ms": "nullable_integer", "error": "nullable_object"},
+    ("command_status", "connector_list"): {"status": "string", "last_success_at": "nullable_string", "collected_at": "nullable_string", "duration_ms": "nullable_integer", "error": "nullable_object"},
+    ("command_status", "stats_show"): {"status": "string", "last_success_at": "nullable_string", "collected_at": "nullable_string", "duration_ms": "nullable_integer", "error": "nullable_object"},
+    ("error",): {"code": "string", "message": "string", "source": "string", "retryable": "boolean", "http_status": "nullable_integer"},
+    ("command_status", "node_info", "error"): {"code": "string", "message": "string", "source": "string", "retryable": "boolean", "http_status": "nullable_integer"},
+    ("command_status", "peer_list", "error"): {"code": "string", "message": "string", "source": "string", "retryable": "boolean", "http_status": "nullable_integer"},
+    ("command_status", "route_list", "error"): {"code": "string", "message": "string", "source": "string", "retryable": "boolean", "http_status": "nullable_integer"},
+    ("command_status", "connector_list", "error"): {"code": "string", "message": "string", "source": "string", "retryable": "boolean", "http_status": "nullable_integer"},
+    ("command_status", "stats_show", "error"): {"code": "string", "message": "string", "source": "string", "retryable": "boolean", "http_status": "nullable_integer"},
+}
+
+
+def _matches_json_type(value: Any, value_type: str) -> bool:
+    if value_type == "string":
+        return isinstance(value, str)
+    if value_type == "nullable_string":
+        return value is None or isinstance(value, str)
+    if value_type == "boolean":
+        return isinstance(value, bool)
+    if value_type == "nullable_boolean":
+        return value is None or isinstance(value, bool)
+    if value_type == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if value_type == "nullable_integer":
+        return value is None or isinstance(value, int) and not isinstance(value, bool)
+    if value_type == "nullable_number":
+        return value is None or isinstance(value, (int, float)) and not isinstance(value, bool)
+    if value_type == "array":
+        return isinstance(value, list)
+    if value_type == "object":
+        return isinstance(value, dict)
+    if value_type == "nullable_object":
+        return value is None or isinstance(value, dict)
+    return False
+
+
+def _is_internal_ipv4(value: str) -> bool:
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return address.version == 4 and any(address in network for network in (
+        ipaddress.ip_network("10.0.0.0/8"),
+        ipaddress.ip_network("172.16.0.0/12"),
+        ipaddress.ip_network("192.168.0.0/16"),
+    ))
+
+
+def _valid_internal_cidrs(values: list[Any]) -> bool:
+    if len(values) > 16:
+        return False
+    allowed = (
+        ipaddress.ip_network("10.0.0.0/8"),
+        ipaddress.ip_network("172.16.0.0/12"),
+        ipaddress.ip_network("192.168.0.0/16"),
+        ipaddress.ip_network("fc00::/7"),
+    )
+    for value in values:
+        if not isinstance(value, str):
+            return False
+        try:
+            prefix = ipaddress.ip_network(value, strict=False)
+        except ValueError:
+            return False
+        if not any(
+            prefix.version == network.version
+            and prefix.prefixlen >= network.prefixlen
+            and prefix.subnet_of(network)
+            for network in allowed
+        ):
+            return False
+    return True
+
+
+def _valid_listener(value: str) -> bool:
+    if not isinstance(value, str) or not value or len(value) > 128:
+        return False
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        return False
+    return bool(
+        parsed.scheme in {"udp", "tcp", "quic", "wg", "wss"}
+        and parsed.hostname and port is not None and 1 <= port <= 65535
+        and parsed.username is None and parsed.password is None
+        and not parsed.path and not parsed.query and not parsed.fragment
+    )
 
 
 class BoundedHeaderReader:
@@ -138,7 +291,7 @@ def _timestamp(value: Any) -> dt.datetime:
     return parsed.astimezone(dt.timezone.utc)
 
 
-def _validate_tree(value: Any, *, depth: int = 0, budget: list[int] | None = None) -> None:
+def _validate_tree(value: Any, *, depth: int = 0, budget: list[int] | None = None, path: tuple[str, ...] = ()) -> None:
     if budget is None:
         budget = [MAX_TREE_NODES]
     budget[0] -= 1
@@ -147,20 +300,199 @@ def _validate_tree(value: Any, *, depth: int = 0, budget: list[int] | None = Non
     if isinstance(value, dict):
         if len(value) > 128:
             raise ValueError("EasyTier object exceeds field limit")
+        object_contract = _OBJECT_FIELD_CONTRACTS.get(path)
+        if object_contract is not None:
+            required_fields, allowed_fields = object_contract
+            if not required_fields.issubset(value) or set(value) - allowed_fields:
+                raise ValueError("EasyTier object fields do not match the Server contract")
+        field_types = _OBJECT_FIELD_TYPES.get(path, {})
+        for key, expected_type in field_types.items():
+            if key in value and not _matches_json_type(value[key], expected_type):
+                raise ValueError("EasyTier field type does not match the Server contract: " + ".".join(path + (key,)))
+        if path == ():
+            if value.get("status") not in STATUSES or value.get("source") not in {"easytier_cli", "easytier_reporter", "unavailable"}:
+                raise ValueError("EasyTier status or source is invalid")
+        elif path == ("node",):
+            if not isinstance(value.get("state"), str) or not value["state"]:
+                raise ValueError("EasyTier node state is invalid")
+            role = value.get("administrative_role")
+            if role is not None and role not in {"site_router", "endpoint", "bootstrap_listener", "relay_capable", "observer"}:
+                raise ValueError("EasyTier administrative role is invalid")
+            compatibility = value.get("schema_compatibility")
+            if compatibility is not None and compatibility not in {"supported", "unsupported", "unknown"}:
+                raise ValueError("EasyTier schema compatibility is invalid")
+            overlay = value.get("overlay_ipv4")
+            if overlay is not None and not _is_internal_ipv4(overlay):
+                raise ValueError("EasyTier overlay address is invalid")
+            proxy_cidrs = value.get("proxy_cidrs", [])
+            if not isinstance(proxy_cidrs, list) or not _valid_internal_cidrs(proxy_cidrs):
+                raise ValueError("EasyTier proxy CIDRs are invalid")
+            listeners = value.get("listeners", [])
+            if not isinstance(listeners, list) or len(listeners) > 16 or not all(_valid_listener(item) for item in listeners):
+                raise ValueError("EasyTier listeners are invalid")
+        elif path == ("node", "stun_info"):
+            addresses = value.get("public_ips", [])
+            if not isinstance(addresses, list) or len(addresses) > 16:
+                raise ValueError("EasyTier STUN addresses are invalid")
+            try:
+                for address in addresses:
+                    if not isinstance(address, str):
+                        raise ValueError("EasyTier STUN addresses are invalid")
+                    ipaddress.ip_address(address)
+            except ValueError as exc:
+                raise ValueError("EasyTier STUN addresses are invalid") from exc
+        elif path in {("peers", "items"), ("routes", "items")}:
+            if path == ("peers", "items"):
+                if value.get("path_state") not in {"direct", "relayed", "unknown"} or value.get("transport") not in {"udp", "tcp", "quic", "wg", "wss", "unknown"} or value.get("address_family") not in {"ipv4", "ipv6", "unknown"}:
+                    raise ValueError("EasyTier peer enums are invalid")
+                overlay = value.get("overlay_ipv4")
+                if overlay is not None and not _is_internal_ipv4(overlay):
+                    raise ValueError("EasyTier peer overlay address is invalid")
+                if value.get("loss_rate") is not None and value["loss_rate"] > 100:
+                    raise ValueError("EasyTier peer loss rate is invalid")
+                if value.get("latency_ms") is not None and value["latency_ms"] > 600000:
+                    raise ValueError("EasyTier peer latency is invalid")
+                tunnels = value.get("established_tunnels", [])
+                if not isinstance(tunnels, list) or len(tunnels) > 8 or any(not isinstance(item, str) or not item or len(item) > 16 or not re.fullmatch(r"[a-z0-9_]+", item) for item in tunnels):
+                    raise ValueError("EasyTier peer tunnels are invalid")
+            else:
+                if value.get("path_state") not in {"direct", "relayed", "unknown"}:
+                    raise ValueError("EasyTier route state is invalid")
+                overlay = value.get("overlay_ipv4")
+                if overlay is not None and not _is_internal_ipv4(overlay):
+                    raise ValueError("EasyTier route overlay address is invalid")
+                cost = value.get("cost")
+                if cost is not None and cost > 1000000:
+                    raise ValueError("EasyTier route cost is invalid")
+                latency = value.get("path_latency_ms")
+                if latency is not None and latency > 600000:
+                    raise ValueError("EasyTier route latency is invalid")
+                proxy_cidrs = value.get("proxy_cidrs", [])
+                if not isinstance(proxy_cidrs, list) or not _valid_internal_cidrs(proxy_cidrs):
+                    raise ValueError("EasyTier route CIDRs are invalid")
+        elif path == ("command_status",) or len(path) == 2 and path[0] == "command_status":
+            if len(path) == 2 and value.get("status") not in STATUSES | {"not_configured"}:
+                raise ValueError("EasyTier command status is invalid")
+            if len(path) == 2 and value.get("duration_ms") is not None and value["duration_ms"] > 30000:
+                raise ValueError("EasyTier command duration is invalid")
+        elif path and path[-1] == "error":
+            if (
+                not value["code"] or len(value["code"]) > 64
+                or not re.fullmatch(r"[a-z0-9_]+", value["code"])
+                or not value["message"] or len(value["message"]) > 256
+                or not value["source"] or len(value["source"]) > 64
+                or not re.fullmatch(r"[A-Za-z0-9_.-]+", value["source"])
+            ):
+                raise ValueError("EasyTier error identity is invalid")
+            status_code = value.get("http_status")
+            if status_code is not None and not 100 <= status_code <= 599:
+                raise ValueError("EasyTier error HTTP status is invalid")
+        for time_field in ("updated_at", "last_success_at", "collected_at"):
+            if time_field in value and value[time_field] is not None:
+                _timestamp(value[time_field])
+        if path == ("connectors", "items"):
+            required_connector_fields = {"transport", "address_family", "port", "status"}
+            optional_connector_fields = {"url", "endpoint", "raw_status"}
+            if not required_connector_fields.issubset(value) or set(value) - required_connector_fields - optional_connector_fields:
+                raise ValueError("EasyTier connector fields do not match the contract")
+            if not isinstance(value["transport"], str) or value["transport"] not in {"udp", "tcp", "quic", "wg", "wss", "unknown"}:
+                raise ValueError("EasyTier connector transport is invalid")
+            if not isinstance(value["address_family"], str) or value["address_family"] not in {"ipv4", "ipv6", "unknown"}:
+                raise ValueError("EasyTier connector address family is invalid")
+            if not isinstance(value["status"], str) or value["status"] not in {"connected", "connecting", "disconnected", "unknown"}:
+                raise ValueError("EasyTier connector status is invalid")
+            port = value["port"]
+            if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535):
+                raise ValueError("EasyTier connector port is invalid")
+            endpoint = value.get("endpoint")
+            if endpoint is not None and (not isinstance(endpoint, str) or len(endpoint) > 128):
+                raise ValueError("EasyTier connector endpoint is invalid")
+            connector_url = value.get("url")
+            if connector_url is not None:
+                if not isinstance(connector_url, str) or len(connector_url) > 128:
+                    raise ValueError("EasyTier connector URL is invalid")
+                try:
+                    parsed_url = urlsplit(connector_url)
+                    url_port = parsed_url.port
+                except (TypeError, ValueError):
+                    parsed_url, url_port = None, None
+                if (
+                    parsed_url is None or parsed_url.scheme not in {"udp", "tcp", "quic", "wg", "wss"}
+                    or not parsed_url.hostname or parsed_url.username or parsed_url.password
+                    or parsed_url.path or parsed_url.query or parsed_url.fragment or url_port is None or not 1 <= url_port <= 65535
+                ):
+                    raise ValueError("EasyTier connector URL is invalid")
+        if path == ("traffic", "samples"):
+            if set(value) != {"name", "value", "labels"}:
+                raise ValueError("EasyTier metric sample fields do not match the contract")
+            if not isinstance(value["name"], str) or not METRIC_SAMPLE_NAME_RE.fullmatch(value["name"]):
+                raise ValueError("EasyTier metric sample name is invalid")
+            metric_value = value["value"]
+            if isinstance(metric_value, bool) or not isinstance(metric_value, int) or not 0 <= metric_value <= MAX_SAFE_INTEGER:
+                raise ValueError("EasyTier metric sample value is invalid")
+            labels = value["labels"]
+            if not isinstance(labels, dict) or len(labels) > 8:
+                raise ValueError("EasyTier metric sample labels are invalid")
+            for label_value in labels.values():
+                if not isinstance(label_value, str) or not label_value or len(label_value) > 128:
+                    raise ValueError("EasyTier metric label value is invalid")
         for key, child in value.items():
-            if not isinstance(key, str) or key not in _ALLOWED_KEYS:
+            if key == "labels" and path != ("traffic", "samples"):
+                raise ValueError("EasyTier report contains an unknown field")
+            if path == ("traffic",) and key == "samples" and not isinstance(child, list):
+                raise ValueError("EasyTier metric samples must be an array")
+            if path == ("connectors",) and key == "items" and not isinstance(child, list):
+                raise ValueError("EasyTier connector items must be an array")
+            dynamic_metric_label = (
+                path[-3:] == ("traffic", "samples", "labels")
+                and isinstance(key, str)
+                and METRIC_LABEL_NAME_RE.fullmatch(key) is not None
+            )
+            if not isinstance(key, str) or (key not in _ALLOWED_KEYS and not dynamic_metric_label):
                 raise ValueError("EasyTier report contains an unknown field")
             lowered = key.lower()
-            if any(marker in lowered for marker in ("token", "secret", "password", "command_line", "stderr", "raw")) or lowered == "config":
+            forbidden_markers = (
+                "token", "secret", "password", "api_key", "apikey",
+                "authorization", "cookie", "private_key", "credential",
+                "command_line", "stderr",
+            )
+            if (
+                any(marker in lowered for marker in forbidden_markers)
+                or ("raw" in lowered and key != "raw_status")
+                or lowered == "config"
+            ):
                 raise ValueError("EasyTier report contains a forbidden field")
-            _validate_tree(child, depth=depth + 1, budget=budget)
+            if key == "raw_status":
+                connector_item = path[-2:] == ("connectors", "items")
+                integer_or_null = child is None or (
+                    isinstance(child, int) and not isinstance(child, bool) and 0 <= child <= 2147483647
+                )
+                if not connector_item or not integer_or_null:
+                    raise ValueError("EasyTier raw_status does not match the connector contract")
+            _validate_tree(child, depth=depth + 1, budget=budget, path=path + (key,))
     elif isinstance(value, list):
         if len(value) > 256:
             raise ValueError("EasyTier list exceeds item limit")
+        if path == ("connectors", "items") and len(value) > MAX_CONNECTOR_ITEMS:
+            raise ValueError("EasyTier connector items exceed the Server contract limit")
+        if path == ("traffic", "samples") and len(value) > MAX_METRIC_SAMPLES:
+            raise ValueError("EasyTier metric samples exceed the Server contract limit")
+        if path == ("traffic", "samples"):
+            identities = set()
+            for sample in value:
+                if not isinstance(sample, dict) or not isinstance(sample.get("labels"), dict):
+                    raise ValueError("EasyTier metric sample fields do not match the contract")
+                identity = (sample.get("name"), json.dumps(sample["labels"], sort_keys=True, separators=(",", ":")))
+                if identity in identities:
+                    raise ValueError("EasyTier metric samples contain a duplicate identity")
+                identities.add(identity)
         for child in value:
-            _validate_tree(child, depth=depth + 1, budget=budget)
+            if path in {("peers", "items"), ("routes", "items"), ("connectors", "items"), ("traffic", "by_instance"), ("traffic", "samples")} and not isinstance(child, dict):
+                raise ValueError("EasyTier collection items must be objects")
+            _validate_tree(child, depth=depth + 1, budget=budget, path=path)
     elif isinstance(value, str):
-        if len(value) > 256 or any(ord(char) < 0x20 and char not in "\t" for char in value) or "\x7f" in value:
+        maximum_length = 256 if path and path[-1] == "message" and "error" in path else 40 if path and path[-1] in {"updated_at", "last_success_at", "collected_at"} else 128
+        if len(value) > maximum_length or any(ord(char) < 0x20 and char not in "\t" for char in value) or "\x7f" in value:
             raise ValueError("EasyTier text is invalid")
         if SECRET_VALUE_RE.search(value):
             raise ValueError("EasyTier text contains credential-like data")
@@ -179,13 +511,63 @@ def _validate_easy_tier_data(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError("EasyTier data must be an object")
     required = {"status", "source", "node", "peers", "routes", "connectors", "traffic", "command_status", "updated_at", "stale", "error"}
-    if not required.issubset(data) or "reporting" in data or set(data) - (_ALLOWED_KEYS - {"schema_version", "module", "site_id", "source_id", "report_id", "received_at", "last_attempt_at", "last_success_at", "last_attempt_status", "stale_after_seconds", "reporting"}):
+    if set(data) != required:
         raise ValueError("EasyTier data fields do not match the module contract")
+    required_sections = {
+        "node": {"state", "instance_name", "network_name", "version", "peer_id"},
+        "peers": {"total", "direct", "relay", "unknown_path"},
+        "routes": {"total"},
+        "connectors": {"total", "tcp_configured", "tcp_active"},
+        "traffic": {"bytes_rx", "bytes_tx", "bytes_forwarded"},
+        "command_status": {"node_info", "peer_list", "route_list", "connector_list", "stats_show"},
+    }
+    if any(not isinstance(data.get(key), dict) for key in required_sections):
+        raise ValueError("EasyTier data sections must be objects")
+    for key, required_fields in required_sections.items():
+        if not required_fields.issubset(data[key]):
+            raise ValueError("EasyTier data section is missing required fields")
+    command_status = data["command_status"]
+    expected_commands = {"node_info", "peer_list", "route_list", "connector_list", "stats_show"}
+    if set(command_status) != expected_commands:
+        raise ValueError("EasyTier command status fields do not match the module contract")
+    for command in command_status.values():
+        if not isinstance(command, dict) or not {"status", "error"}.issubset(command):
+            raise ValueError("EasyTier command status is missing required fields")
     if data.get("source") not in {"easytier_cli", "easytier_reporter", "unavailable"}:
         raise ValueError("EasyTier source is invalid")
     if data.get("status") not in STATUSES or not isinstance(data.get("stale"), bool):
         raise ValueError("EasyTier status is invalid")
     _validate_tree(data)
+    collections = (
+        (data["peers"], "total", "displayed_total", "truncated", "items", 16),
+        (data["routes"], "total", "displayed_total", "truncated", "items", 16),
+        (data["connectors"], "total", "displayed_total", "truncated", "items", MAX_CONNECTOR_ITEMS),
+        (data["traffic"], "by_instance_total", "by_instance_displayed", "by_instance_truncated", "by_instance", 16),
+        (data["traffic"], "samples_total", "samples_displayed", "samples_truncated", "samples", MAX_METRIC_SAMPLES),
+    )
+    for container, total_key, displayed_key, truncated_key, items_key, limit in collections:
+        total = container.get(total_key)
+        displayed = container.get(displayed_key)
+        truncated = container.get(truncated_key)
+        items = container.get(items_key)
+        if (
+            isinstance(total, bool) or not isinstance(total, int)
+            or not 0 <= total <= MAX_REPORTED_COLLECTION_TOTAL
+            or isinstance(displayed, bool) or not isinstance(displayed, int)
+            or not 0 <= displayed <= limit
+            or not isinstance(truncated, bool)
+            or not isinstance(items, list) or len(items) > limit
+            or displayed != len(items) or displayed > total
+            or truncated != (displayed < total)
+        ):
+            raise ValueError("EasyTier collection summary does not match its bounded items")
+    peer_counts = data["peers"]
+    for key in ("direct", "relay", "unknown_path"):
+        count = peer_counts.get(key)
+        if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= MAX_REPORTED_COLLECTION_TOTAL:
+            raise ValueError("EasyTier peer counts are invalid")
+    if peer_counts["direct"] + peer_counts["relay"] + peer_counts["unknown_path"] != peer_counts["total"]:
+        raise ValueError("EasyTier peer counts do not match the total")
     return copy.deepcopy(data)
 
 
@@ -556,7 +938,6 @@ class EasyTierReportReceiver:
                         raise TimeoutError("Reporter connection deadline exceeded")
                     wrapped.settimeout(REQUEST_IO_TIMEOUT_SECONDS)
                     super().process_request_thread(wrapped, client_address)
-                    wrapped = None  # ThreadingMixIn's base method has closed it.
                 except (OSError, ssl.SSLError, TimeoutError):
                     # If TLS wrapping itself failed, `request` is still the only
                     # owned socket; otherwise close the SSLSocket wrapper.

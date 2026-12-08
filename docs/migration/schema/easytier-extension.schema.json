@@ -32,7 +32,7 @@
         "received_at": {"$ref": "#/$defs/nullableDateTime"},
         "last_attempt_at": {"$ref": "#/$defs/nullableDateTime"},
         "last_success_at": {"$ref": "#/$defs/nullableDateTime"},
-        "last_attempt_status": {"type": "string", "enum": ["healthy", "degraded", "unavailable", "stale", "unsupported_version", "invalid_data", "never_received", "invalid_state"]},
+        "last_attempt_status": {"type": "string", "enum": ["healthy", "degraded", "unavailable", "stale", "unsupported_version", "invalid_data", "never_received", "invalid_state", "credential_rotated"]},
         "stale_after_seconds": {"type": "integer", "minimum": 60, "maximum": 3600}
       },
       "additionalProperties": false
@@ -59,7 +59,7 @@
     "connector": {"type": "object", "required": ["transport", "address_family", "port", "status"], "properties": {"url": {"$ref": "#/$defs/nullableText"}, "endpoint": {"$ref": "#/$defs/nullableText"}, "transport": {"enum": ["udp", "tcp", "quic", "wg", "wss", "unknown"]}, "address_family": {"enum": ["ipv4", "ipv6", "unknown"]}, "port": {"type": ["integer", "null"], "minimum": 1, "maximum": 65535}, "raw_status": {"type": ["integer", "null"], "minimum": 0, "maximum": 2147483647}, "status": {"enum": ["connected", "connecting", "disconnected", "unknown"]}}, "additionalProperties": false},
     "stunInfo": {"type": "object", "properties": {"udp_nat_type": {"$ref": "#/$defs/nullableText"}, "tcp_nat_type": {"$ref": "#/$defs/nullableText"}, "public_ips": {"type": "array", "maxItems": 16, "items": {"type": "string", "maxLength": 64}}, "last_update_time": {"$ref": "#/$defs/nullableText"}}, "additionalProperties": false},
     "instanceTraffic": {"type": "object", "properties": {"network_name": {"$ref": "#/$defs/nullableText"}, "from_instance_id": {"$ref": "#/$defs/nullableText"}, "to_instance_id": {"$ref": "#/$defs/nullableText"}, "bytes_rx": {"type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991}, "bytes_tx": {"type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991}, "packets_rx": {"type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991}, "packets_tx": {"type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991}}, "additionalProperties": false},
-    "metricSample": {"type": "object", "required": ["name", "value", "labels"], "properties": {"name": {"type": "string", "maxLength": 64}, "value": {"$ref": "#/$defs/counter"}, "labels": {"type": "object", "maxProperties": 8, "additionalProperties": {"type": "string", "maxLength": 128}}}, "additionalProperties": false},
+    "metricSample": {"type": "object", "required": ["name", "value", "labels"], "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9_]{1,64}$"}, "value": {"$ref": "#/$defs/counter"}, "labels": {"type": "object", "maxProperties": 8, "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,63}$"}, "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 128}}}, "additionalProperties": false},
     "commandStatus": {"type": "object", "required": ["node_info", "peer_list", "route_list", "connector_list", "stats_show"], "properties": {"node_info": {"$ref": "#/$defs/command"}, "peer_list": {"$ref": "#/$defs/command"}, "route_list": {"$ref": "#/$defs/command"}, "connector_list": {"$ref": "#/$defs/command"}, "stats_show": {"$ref": "#/$defs/command"}}, "additionalProperties": false}
   }
 }

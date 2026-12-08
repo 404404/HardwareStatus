@@ -126,7 +126,7 @@
         "allOf": [
             {"if": {"properties": {"auth_mode": {"const": "none"}}}, "then": {"not": {"required": ["open_token"]}}},
             {"if": {"properties": {"auth_mode": {"enum": ["open_token", "admin_token"]}}}, "then": {"required": ["open_token"]}},
-            {"if": {"properties": {"source": {"const": "remote_api"}}}, "then": {"required": ["target_id"], "properties": {"verify_tls": {"const": true}, "base_url": {"pattern": "^https://[^/?#]+(?::[0-9]{1,5})?/?$"}}}}
+            {"if": {"required": ["source"], "properties": {"source": {"const": "remote_api"}}}, "then": {"required": ["target_id"], "properties": {"verify_tls": {"const": true}, "base_url": {"pattern": "^https://[^/?#]+(?::[0-9]{1,5})?/?$"}}}}
           ],
           "additionalProperties": false}
       ]
@@ -153,8 +153,8 @@
           }, "additionalProperties": false}
         },
           "allOf": [
-            {"if": {"properties": {"source": {"const": "push"}}}, "then": {"required": ["target_id", "receiver"]}},
-            {"if": {"properties": {"source": {"const": "local"}}}, "then": {"required": ["cli_path", "rpc_portal"], "not": {"required": ["receiver"]}}}
+            {"if": {"required": ["source"], "properties": {"source": {"const": "push"}}}, "then": {"required": ["target_id", "receiver"]}},
+            {"if": {"anyOf": [{"not": {"required": ["source"]}}, {"properties": {"source": {"const": "local"}}}]}, "then": {"required": ["cli_path", "rpc_portal"], "not": {"required": ["receiver"]}}}
           ],
         "additionalProperties": false}
       ]
