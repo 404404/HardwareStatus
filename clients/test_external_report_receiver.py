@@ -170,6 +170,13 @@ class EasyTierReportReceiverTests(unittest.TestCase):
             with self.subTest(secret_like_text=secret_like_text), self.assertRaisesRegex(ValueError, "credential-like"):
                 self.receiver._accept(None, self._body(data=unsafe))
 
+    def test_control_characters_rejected_before_snapshot_persistence(self):
+        data = _empty_payload("healthy")
+        data["node"]["state"] = "running\t"
+        with self.assertRaisesRegex(ValueError, "text is invalid"):
+            self.receiver._accept(None, self._body(data=data))
+        self.assertFalse(self.state_path.exists())
+
     def test_projection_only_allows_raw_status_and_dynamic_labels_at_contract_paths(self):
         data = _empty_payload("healthy")
         data.update({

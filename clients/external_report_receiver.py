@@ -492,7 +492,7 @@ def _validate_tree(value: Any, *, depth: int = 0, budget: list[int] | None = Non
             _validate_tree(child, depth=depth + 1, budget=budget, path=path)
     elif isinstance(value, str):
         maximum_length = 256 if path and path[-1] == "message" and "error" in path else 40 if path and path[-1] in {"updated_at", "last_success_at", "collected_at"} else 128
-        if len(value) > maximum_length or any(ord(char) < 0x20 and char not in "\t" for char in value) or "\x7f" in value:
+        if len(value) > maximum_length or any(ord(char) < 0x20 for char in value) or "\x7f" in value:
             raise ValueError("EasyTier text is invalid")
         if SECRET_VALUE_RE.search(value):
             raise ValueError("EasyTier text contains credential-like data")
