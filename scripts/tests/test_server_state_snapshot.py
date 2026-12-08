@@ -83,6 +83,22 @@ class ServerStateSnapshotTests(unittest.TestCase):
             archive, targets, digest, apply, proc_root=self.proc_root, lifecycle_frozen=apply
         )
 
+    def add_unsupported_acl_to_archive(self, source_archive, destination_archive):
+        name = MODULE.base64.b64encode(b"system.syno_acl_self").decode("ascii")
+        value = MODULE.base64.b64encode(b"synthetic-dsm-acl").decode("ascii")
+        with tarfile.open(source_archive, "r:gz") as source, tarfile.open(destination_archive, "w:gz") as target:
+            for member in source.getmembers():
+                payload = source.extractfile(member).read() if member.isfile() else None
+                if member.name == MODULE.MANIFEST_NAME:
+                    manifest = json.loads(payload)
+                    record = next(item for item in manifest["entries"] if item["path"].endswith("stats.json"))
+                    record["xattrs"].append({"name_b64": name, "value_b64": value})
+                    payload = json.dumps(manifest, sort_keys=True, indent=2).encode() + b"\n"
+                    member.size = len(payload)
+                target.addfile(member, io.BytesIO(payload) if payload is not None else None)
+        os.chmod(destination_archive, 0o600)
+        return hashlib.sha256(destination_archive.read_bytes()).hexdigest()
+
     def add_server_process(
         self, proc_root, state_root, *, pid=424242, container_path="/app/data",
         host_root=False, unknown_state_path=False, file_mount_alias=False,
@@ -523,6 +539,90 @@ class ServerStateSnapshotTests(unittest.TestCase):
             with self.assertRaisesRegex(MODULE.SnapshotError, "ACL could not be completely read"):
                 self.create_snapshot([("data", self.data)], self.archive, True)
 
+    def test_source_with_unsupported_dsm_acl_is_rejected_before_archive_creation(self):
+        original = MODULE.os.listxattr
+
+        def listxattr(path, *, follow_symlinks=True):
+            names = original(path, follow_symlinks=follow_symlinks)
+            if pathlib.Path(path) == self.data:
+                return [*names, "system.syno_acl_self"]
+            return names
+
+        with patch.object(MODULE.os, "listxattr", side_effect=listxattr):
+            with self.assertRaisesRegex(MODULE.SnapshotError, "source state contains unsupported"):
+                self.create_snapshot([("data", self.data)], self.archive, True)
+        self.assertFalse(self.archive.exists())
+        self.assertEqual(list(self.output_dir.iterdir()), [])
+
+    def test_unsupported_acl_archive_is_rejected_before_any_restore_write(self):
+        self.create_snapshot([("data", self.data)], self.archive, True)
+        tampered = self.output_dir / "unsupported-acl.tar.gz"
+        digest = self.add_unsupported_acl_to_archive(self.archive, tampered)
+        parent = self.root / "unsupported-acl-restore"
+        parent.mkdir(mode=0o700)
+        target = parent / "state"
+        target.mkdir(mode=0o700)
+        before = (target.stat().st_mode, target.stat().st_uid, target.stat().st_gid, target.stat().st_mtime_ns)
+        with self.assertRaisesRegex(MODULE.SnapshotError, "snapshot archive contains unsupported"):
+            self.restore_snapshot(tampered, [("data", target)], digest, True)
+        after = (target.stat().st_mode, target.stat().st_uid, target.stat().st_gid, target.stat().st_mtime_ns)
+        self.assertEqual(after, before)
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_restore_rejects_unsupported_acl_on_parent_before_target_creation(self):
+        created = self.create_snapshot([("data", self.data)], self.archive, True)
+        parent = self.root / "acl-parent"
+        parent.mkdir(mode=0o700)
+        target = parent / "state"
+        original = MODULE.os.listxattr
+
+        def listxattr(path, *, follow_symlinks=True):
+            names = original(path, follow_symlinks=follow_symlinks)
+            if pathlib.Path(path) == parent:
+                return [*names, "system.syno_acl_self"]
+            return names
+
+        with patch.object(MODULE.os, "listxattr", side_effect=listxattr):
+            with self.assertRaisesRegex(MODULE.SnapshotError, "restore target parent contains unsupported"):
+                self.restore_snapshot(self.archive, [("data", target)], created["archive_sha256"], True)
+        self.assertFalse(target.exists())
+        self.assertEqual(list(parent.iterdir()), [])
+
+    def test_restore_rejects_unsupported_acl_on_empty_target_before_writes(self):
+        created = self.create_snapshot([("data", self.data)], self.archive, True)
+        parent = self.root / "acl-target-parent"
+        parent.mkdir(mode=0o700)
+        target = parent / "state"
+        target.mkdir(mode=0o700)
+        original = MODULE.os.listxattr
+
+        def listxattr(path, *, follow_symlinks=True):
+            names = original(path, follow_symlinks=follow_symlinks)
+            if pathlib.Path(path) == target:
+                return [*names, "system.posix_acl_default"]
+            return names
+
+        with patch.object(MODULE.os, "listxattr", side_effect=listxattr):
+            with self.assertRaisesRegex(MODULE.SnapshotError, "restore target contains unsupported"):
+                self.restore_snapshot(self.archive, [("data", target)], created["archive_sha256"], True)
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_metadata_inventory_identifies_unsupported_acl_xattr_names(self):
+        original = MODULE.os.listxattr
+
+        def listxattr(path, *, follow_symlinks=True):
+            names = original(path, follow_symlinks=follow_symlinks)
+            if pathlib.Path(path) == self.data:
+                return [*names, "system.syno_acl_self"]
+            return names
+
+        with patch.object(MODULE.os, "listxattr", side_effect=listxattr):
+            result = MODULE.metadata_inventory([("data", self.data)])
+        self.assertEqual(result["dsm_acl_support"], "unsupported")
+        self.assertEqual(result["unsupported_acl_metadata"], [
+            {"path": "data/", "xattr_names": ["system.syno_acl_self"]}
+        ])
+
     def test_create_verify_and_restore_preserve_data_identity(self):
         created = self.create_snapshot([("data", self.data)], self.archive, True)
         self.assertEqual(self.archive.stat().st_mode & 0o777, 0o600)
@@ -543,7 +643,8 @@ class ServerStateSnapshotTests(unittest.TestCase):
         restored = self.restore_snapshot(self.archive, [("data", target)], created["archive_sha256"], True)
         self.assertEqual(restored["owner_restored"], True)
         self.assertTrue(restored["extended_attributes_verified"])
-        self.assertEqual(restored["dsm_acl_field_qualification"], "not_performed")
+        self.assertEqual(restored["dsm_acl_field_qualification"], "unsupported")
+        self.assertFalse(restored["unsupported_acl_metadata_present"])
         self.assertEqual(json.loads((target / "state-v2.json").read_text())["orphaned_devices"], state_fixture()["orphaned_devices"])
         self.assertEqual(
             (target / "tokens-state-v1.json").read_bytes(),
