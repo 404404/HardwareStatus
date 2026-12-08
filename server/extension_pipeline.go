@@ -353,7 +353,11 @@ func snapshotExtension(input ExtensionSnapshot, now time.Time) ExtensionSnapshot
 	applyDomainFreshness("docker", stats.Docker.UpdatedAt, dockerStaleAfter, now, &stats.Docker.Stale, &stats.Docker.Error)
 	applyDomainFreshness("hermes", stats.Hermes.UpdatedAt, hermesStaleAfter, now, &stats.Hermes.Stale, &stats.Hermes.Error)
 	applyDomainFreshness("lucky", stats.Lucky.UpdatedAt, luckyStaleAfter, now, &stats.Lucky.Stale, &stats.Lucky.Error)
-	applyDomainFreshness("easytier", stats.EasyTier.UpdatedAt, easyTierStaleAfter, now, &stats.EasyTier.Stale, &stats.EasyTier.Error)
+	easyTierThreshold := easyTierStaleAfter
+	if stats.EasyTier.Source == EasyTierSourceReporter && stats.EasyTier.Reporting != nil {
+		easyTierThreshold = time.Duration(stats.EasyTier.Reporting.StaleAfterSeconds) * time.Second
+	}
+	applyDomainFreshness("easytier", stats.EasyTier.UpdatedAt, easyTierThreshold, now, &stats.EasyTier.Stale, &stats.EasyTier.Error)
 	if stats.UniFi.Configured && stats.UniFi.Transport.Status == UniFiTransportAvailable {
 		applyDomainFreshness("unifi", stats.UniFi.UpdatedAt, uniFiStaleAfter, now, &stats.UniFi.Stale, &stats.UniFi.Error)
 		if stats.UniFi.Stale && stats.UniFi.Error == nil {

@@ -749,8 +749,61 @@ class ServerStateSnapshotTests(unittest.TestCase):
             {"path": "data/data/stats.json", "type": "file"},
             {"path": "data/data/state-v2.json~", "type": "file"},
         ]
+        content = {
+            "data/data/stats.json": b'{"servers": []}',
+            "data/data/state-v2.json~": json.dumps(state_fixture()).encode(),
+        }
         with self.assertRaisesRegex(MODULE.SnapshotError, "Device v2 identity and replay state"):
-            MODULE._validate_required_state(records)
+            MODULE._validate_required_state(records, content)
+
+    def test_custom_device_v2_persistence_filename_is_validated_and_restored(self):
+        state_path = self.data / "state-v2.json"
+        backup_path = self.data / "state-v2.json~"
+        custom_state_path = self.data / "stats.json.state-v2"
+        custom_backup_path = self.data / "stats.json.state-v2~"
+        state_path.rename(custom_state_path)
+        backup_path.rename(custom_backup_path)
+
+        inventory = MODULE.consistent_inventory(
+            [("data", self.data)], proc_root=self.proc_root, lifecycle_frozen=True
+        )
+        self.assertEqual(inventory["device_count"], 2)
+        self.assertEqual(inventory["orphan_count"], 1)
+
+        created = self.create_snapshot([("data", self.data)], self.archive, True)
+        self.assertEqual(created["device_count"], 2)
+        self.assertEqual(created["orphan_count"], 1)
+        report, content = MODULE.verify_snapshot(self.archive, created["archive_sha256"])
+        self.assertEqual(report["device_count"], 2)
+        self.assertEqual(report["orphan_count"], 1)
+        self.assertIn("data/data/stats.json.state-v2", content)
+
+        destination_parent = self.root / "custom-state-restore"
+        destination_parent.mkdir(mode=0o700)
+        destination = destination_parent / "data"
+        restored = MODULE.restore_snapshot(
+            self.archive, [("data", destination)], created["archive_sha256"], True,
+            lifecycle_frozen=True,
+        )
+        self.assertEqual(restored["device_count"], 2)
+        self.assertEqual(restored["orphan_count"], 1)
+        self.assertEqual(
+            json.loads((destination / "stats.json.state-v2").read_text())["version"], 2
+        )
+
+    def test_custom_device_v2_filename_does_not_bypass_envelope_validation(self):
+        state_path = self.data / "state-v2.json"
+        custom_state_path = self.data / "configured-device-state"
+        state_path.rename(custom_state_path)
+        custom_state_path.write_text("{}", encoding="utf-8")
+        with self.assertRaisesRegex(MODULE.SnapshotError, "Device v2 identity and replay state"):
+            self.create_snapshot([("data", self.data)], self.archive, True)
+
+    def test_multiple_device_v2_state_files_are_rejected_as_ambiguous(self):
+        custom_state_path = self.data / "configured-device-state"
+        custom_state_path.write_bytes((self.data / "state-v2.json").read_bytes())
+        with self.assertRaisesRegex(MODULE.SnapshotError, "multiple Device v2 persistence files"):
+            self.create_snapshot([("data", self.data)], self.archive, True)
 
     def test_process_visibility_failure_refuses_to_assert_no_writer(self):
         proc_root = self.root / "proc-fixture"
@@ -773,6 +826,8 @@ class ServerStateSnapshotTests(unittest.TestCase):
     def test_restore_rejects_duplicate_or_overlapping_data_roots(self):
         second_root = self.root / "second-data"
         make_root(second_root)
+        (second_root / "state-v2.json").unlink()
+        (second_root / "state-v2.json~").unlink()
         multi_archive = self.output_dir / "multi-root.tar.gz"
         multi_result = self.create_snapshot(
             [("data", self.data), ("tokens", second_root)], multi_archive, True

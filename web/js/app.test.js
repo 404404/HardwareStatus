@@ -988,6 +988,16 @@ async function run(){
   assert.match(escapedMarkup, /&lt;script&gt;/);
 
   assert.equal(app.buildViewModel({ servers: [] }).host, null);
+  const registrylessStats = {
+    servers: [{name: 'legacy-registryless', online4: true, online6: false, cpu: 17}]
+  };
+  assert.equal(app.dashboardPageForDocument(registrylessStats, 'devices', 'unknown'), 'home');
+  assert.equal(app.dashboardPageForDocument(registrylessStats, 'tokens', 'disabled'), 'home');
+  assert.equal(app.dashboardPageForDocument(registrylessStats, 'tokens', 'available'), 'tokens');
+  assert.equal(app.dashboardPageForDocument(registrylessStats, 'hardware', 'disabled'), 'hardware');
+  assert.equal(app.dashboardPageForDocument(statsDocument('normal'), 'devices', 'unknown'), 'devices');
+  assert.equal(app.dashboardPageForDocument(statsDocument('normal'), 'tokens', 'disabled'), 'devices');
+  assert.equal(app.buildViewModel(registrylessStats).host.name, 'legacy-registryless');
   const firstDisabled = { name: 'disabled', disabled: true };
   const firstEnabled = { name: 'enabled', disabled: false };
   assert.equal(app.selectSingleHost([firstDisabled, firstEnabled]).name, 'enabled');

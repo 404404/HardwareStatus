@@ -910,7 +910,7 @@ def consistent_inventory(
     with WriterGuards(roots, proc_root) as guards:
         root_metadata_before = [_root_record(root, label) for label, root in sorted(data_dirs)]
         records, content = scan_roots(data_dirs)
-        _validate_required_state(records)
+        _validate_required_state(records, content)
         guards.check()
         second_records, _ = scan_roots(data_dirs, retain_content=False)
         root_metadata_after = [_root_record(root, label) for label, root in sorted(data_dirs)]
@@ -971,6 +971,8 @@ def _validate_json_file(name: str, data: bytes) -> None:
         value = json.loads(data)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise SnapshotError("JSON state file is invalid: " + name) from exc
+    if _is_device_v2_state_document(value):
+        _reject_secrets(value)
     base_name = name.split(".revoked-", 1)[0].split("~", 1)[0]
     if base_name == "stats.json" and (not isinstance(value, dict) or not isinstance(value.get("servers"), list)):
         raise SnapshotError("stats.json does not contain a servers array")
@@ -1041,7 +1043,7 @@ def create_snapshot(
     with WriterGuards(roots, proc_root) as guards:
         root_metadata_before = [_root_record(root, label) for label, root in sorted(data_dirs)]
         records, content = scan_roots(data_dirs)
-        _validate_required_state(records)
+        _validate_required_state(records, content)
         # A file-descriptor scan is only supplementary. The caller must keep
         # restart/deployment controls frozen for the entire lifecycle window.
         # Recheck process identity and content while holding every compatible
@@ -1121,24 +1123,53 @@ def create_snapshot(
         return result
 
 
-def _validate_required_state(records: list[dict]) -> None:
-    files = {pathlib.PurePosixPath(item["path"]).name for item in records if item["type"] == "file"}
-    if "state-v2.json" not in files:
+def _is_device_v2_state_document(value) -> bool:
+    return (
+        isinstance(value, dict)
+        and type(value.get("version")) is int
+        and value.get("version") == 2
+        and isinstance(value.get("devices"), list)
+        and isinstance(value.get("orphaned_devices"), list)
+    )
+
+
+def _find_device_v2_state(records: list[dict], content: dict[str, bytes]) -> tuple[str, dict] | None:
+    candidates = []
+    for record in records:
+        if record.get("type") != "file":
+            continue
+        path = record.get("path")
+        name = pathlib.PurePosixPath(path).name if isinstance(path, str) else ""
+        if not name or name.endswith("~") or ".corrupt" in name or ".revoked-" in name:
+            continue
+        payload = content.get(path)
+        if payload is None:
+            continue
+        try:
+            document = json.loads(payload)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if _is_device_v2_state_document(document):
+            _reject_secrets(document)
+            candidates.append((path, document))
+    if len(candidates) > 1:
+        raise SnapshotError("multiple Device v2 persistence files are present; refusing ambiguous state selection")
+    return candidates[0] if candidates else None
+
+
+def _validate_required_state(records: list[dict], content: dict[str, bytes]) -> None:
+    if _find_device_v2_state(records, content) is None:
         raise SnapshotError("snapshot does not include the required Device v2 identity and replay state")
 
 
 def _device_count(records: list[dict], content: dict[str, bytes]) -> int | None:
-    for record in records:
-        if pathlib.PurePosixPath(record["path"]).name == "state-v2.json" and record["path"] in content:
-            return len(json.loads(content[record["path"]]).get("devices", []))
-    return None
+    state = _find_device_v2_state(records, content)
+    return len(state[1]["devices"]) if state is not None else None
 
 
 def _orphan_count(records: list[dict], content: dict[str, bytes]) -> int | None:
-    for record in records:
-        if pathlib.PurePosixPath(record["path"]).name == "state-v2.json" and record["path"] in content:
-            return len(json.loads(content[record["path"]]).get("orphaned_devices", []))
-    return None
+    state = _find_device_v2_state(records, content)
+    return len(state[1]["orphaned_devices"]) if state is not None else None
 
 
 def verify_snapshot(path: pathlib.Path, expected_sha256: str | None = None) -> tuple[dict, dict[str, bytes]]:
@@ -1270,7 +1301,7 @@ def verify_snapshot(path: pathlib.Path, expected_sha256: str | None = None) -> t
                 content[name] = payload
             if set(by_name) != expected_names:
                 raise SnapshotError("snapshot has unmanifested archive members")
-            _validate_required_state(entries)
+            _validate_required_state(entries, content)
             for name, payload in content.items():
                 if _is_json_state_name(pathlib.PurePosixPath(name).name) or pathlib.PurePosixPath(name).suffix.lower() == ".json":
                     _validate_json_file(pathlib.PurePosixPath(name).name, payload)

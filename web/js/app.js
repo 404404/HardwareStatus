@@ -677,6 +677,17 @@ function selectSingleHost(servers){
   return servers.find(server => server && server.disabled !== true) || servers[0] || null;
 }
 
+function dashboardPageForDocument(documentValue, requestedPage, globalModulesStatus = 'unknown'){
+  let page = normalizePageName(requestedPage);
+  if(page === 'tokens' && globalModulesStatus === 'disabled') page = 'devices';
+  const servers = Array.isArray(documentValue?.servers) ? documentValue.servers : [];
+  const hasDeviceV2Identity = servers.some(
+    server => server && typeof server === 'object' && validDeviceId(server.device_id)
+  );
+  if(!hasDeviceV2Identity && page === 'devices' && selectSingleHost(servers)) return 'home';
+  return page;
+}
+
 function normalizeStatsPayload(documentValue){
   const documentObject = documentValue && typeof documentValue === 'object' ? documentValue : {};
   if(Array.isArray(documentObject.servers) &&
@@ -2570,6 +2581,9 @@ function renderDeviceSelector(view){
 
 function renderDashboard(view){
   dashboardState.view = view;
+  dashboardState.activePage = dashboardPageForDocument(
+    view.document, dashboardState.activePage, dashboardState.globalModulesStatus
+  );
   renderDeviceSelector(view);
   const globalScope = ['devices', 'tokens'].includes(dashboardState.activePage);
   byId('deviceHeader').hidden = globalScope || !view.host;
@@ -2683,14 +2697,15 @@ function selectDevice(deviceId, options = {}){
 }
 
 function applyPageVisibility(){
-	let activePage = normalizePageName(dashboardState.activePage);
+	let activePage = dashboardPageForDocument(
+    dashboardState.currentStats || dashboardState.view?.document,
+    dashboardState.activePage,
+    dashboardState.globalModulesStatus
+  );
 	const pages = ['devices', 'home', 'hardware', 'unifi', 'docker', 'lucky', 'easytier', 'diagnostics', 'tokens'];
-  if(activePage === 'tokens' && dashboardState.globalModulesStatus === 'disabled'){
-		activePage = 'devices';
-    dashboardState.activePage = 'devices';
-    replaceDashboardHash();
-  }
+	const pageChanged = activePage !== dashboardState.activePage;
 	dashboardState.activePage = activePage;
+	if(pageChanged) replaceDashboardHash();
 	const globalScope = ['devices', 'tokens'].includes(activePage);
 	const selector = byId('deviceSelector');
 	if(selector) selector.hidden = activePage === 'tokens' || !dashboardState.view?.devices?.length;
@@ -2717,7 +2732,9 @@ function applyPageVisibility(){
 
 function setActivePage(page, options = {}){
   const requestedPage = normalizePageName(page);
-	const nextPage = requestedPage === 'tokens' && dashboardState.globalModulesStatus === 'disabled' ? 'devices' : requestedPage;
+	const nextPage = dashboardPageForDocument(
+    dashboardState.currentStats, requestedPage, dashboardState.globalModulesStatus
+  );
   dashboardState.activePage = nextPage;
   if(nextPage !== 'home') closeProfileModal();
   applyPageVisibility();
@@ -2731,7 +2748,7 @@ function setActivePage(page, options = {}){
     replaceDashboardHash();
   }
   if(nextPage === 'home') requestAnimationFrame(fitOverviewSingleLineValues);
-  return nextPage;
+  return dashboardState.activePage;
 }
 
 function renderTokensPage(){
@@ -3046,11 +3063,14 @@ async function refreshGlobalModules(fetchImplementation = fetch){
   }
   const tab = byId('tokensTab');
   if(tab) tab.hidden = !dashboardState.globalTokensEnabled && dashboardState.globalModulesStatus !== 'unavailable';
+  const pageBeforeVisibility = dashboardState.activePage;
   if(dashboardState.globalModulesStatus === 'disabled' && dashboardState.activePage === 'tokens'){
     dashboardState.activePage = 'devices';
-    replaceDashboardHash();
   }
   applyPageVisibility();
+  if(pageBeforeVisibility !== dashboardState.activePage && dashboardState.currentStats){
+    renderDashboard(buildViewModel(dashboardState.currentStats, dashboardState.selectedDeviceId));
+  }
   if(dashboardState.globalTokensEnabled){
     if(dashboardState.activePage === 'tokens'){
       if(byId('dashboard')) byId('dashboard').hidden = false;
@@ -3137,14 +3157,17 @@ function applySuccessfulDocument(documentValue){
     typeof window === 'undefined' ? '' : window.location.hash
   );
   const storedDeviceId = readStoredDeviceId(browserStorage());
-  const globalRoute = ['devices', 'tokens'].includes(route.page);
+  const activePage = dashboardPageForDocument(
+    currentStats, route.page, dashboardState.globalModulesStatus
+  );
+  const globalRoute = ['devices', 'tokens'].includes(activePage);
   const devices = selectableDevices(currentStats);
   const retainedSelection = route.deviceId || dashboardState.selectedDeviceId || storedDeviceId;
   const selection = globalRoute
     ? {selectedDeviceId: devices.some(device => device.device_id === retainedSelection) ? retainedSelection : resolveDeviceSelection(currentStats, null, storedDeviceId).selectedDeviceId, recovered: false}
     : resolveDeviceSelection(currentStats, route.deviceId, dashboardState.selectedDeviceId || storedDeviceId);
   dashboardState.currentStats = currentStats;
-  dashboardState.activePage = route.page;
+  dashboardState.activePage = activePage;
   dashboardState.selectedDeviceId = selection.selectedDeviceId;
   dashboardState.deviceSelectionNotice = selection.recovered || route.needsRewrite
     ? '原设备选择已失效，已恢复到可用设备。'
@@ -3356,13 +3379,16 @@ function initDashboard(){
     if(!dashboardState.currentStats) return;
     const current = dashboardState.currentStats;
     const stored = readStoredDeviceId(browserStorage());
-    if(['devices', 'tokens'].includes(route.page)){
+    const activePage = dashboardPageForDocument(
+      current, route.page, dashboardState.globalModulesStatus
+    );
+    if(['devices', 'tokens'].includes(activePage)){
       const devices = selectableDevices(current);
       const retained = route.deviceId || dashboardState.selectedDeviceId || stored;
       dashboardState.selectedDeviceId = devices.some(device => device.device_id === retained)
         ? retained
         : resolveDeviceSelection(current, null, stored).selectedDeviceId;
-      dashboardState.activePage = route.page;
+      dashboardState.activePage = activePage;
       dashboardState.deviceSelectionNotice = route.needsRewrite ? '无效的页面参数已清理。' : '';
       renderDashboard(buildViewModel(current, dashboardState.selectedDeviceId));
       replaceDashboardHash();
@@ -3370,7 +3396,7 @@ function initDashboard(){
     }
     const selection = resolveDeviceSelection(current, route.deviceId, dashboardState.selectedDeviceId || stored);
     dashboardState.selectedDeviceId = selection.selectedDeviceId;
-    dashboardState.activePage = route.page;
+    dashboardState.activePage = activePage;
     dashboardState.deviceSelectionNotice = selection.recovered || route.needsRewrite
       ? '原设备选择已失效，已恢复到可用设备。'
       : '';
@@ -3473,6 +3499,7 @@ const exported = {
   normalizedDeviceStatus,
   percentage,
   pageFromHash,
+  dashboardPageForDocument,
   parseDashboardHash,
   profileModalMarkup,
   readStoredDeviceId,

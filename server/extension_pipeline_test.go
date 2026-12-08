@@ -297,6 +297,38 @@ func TestSnapshotRecomputesFreshnessWithoutMutatingNodeState(t *testing.T) {
 	}
 }
 
+func TestReporterSnapshotUsesConfiguredFreshnessThreshold(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	stats := mustDecodeUpdate(t, "update-normal.json")
+	stats.EasyTier.Source = EasyTierSourceReporter
+	stats.EasyTier.Reporting = &EasyTierReporting{
+		SourceID: "gk50-easytier", LastAttemptStatus: "healthy", StaleAfterSeconds: 360,
+	}
+	updatedAt := now.Add(-360 * time.Second).Format(time.RFC3339)
+	stats.EasyTier.UpdatedAt = &updatedAt
+	stats.EasyTier.Stale = true
+
+	snapshot := snapshotExtension(extensionSnapshotAt(*stats, now), now)
+	if snapshot.EasyTier.Stale {
+		t.Fatal("Reporter snapshot at its configured freshness threshold was marked stale")
+	}
+
+	updatedAt = now.Add(-361 * time.Second).Format(time.RFC3339)
+	stats.EasyTier.UpdatedAt = &updatedAt
+	snapshot = snapshotExtension(extensionSnapshotAt(*stats, now), now)
+	if !snapshot.EasyTier.Stale {
+		t.Fatal("Reporter snapshot beyond its configured freshness threshold was not marked stale")
+	}
+
+	stats.EasyTier.Source = EasyTierSourceCLI
+	updatedAt = now.Add(-easyTierStaleAfter - time.Second).Format(time.RFC3339)
+	stats.EasyTier.UpdatedAt = &updatedAt
+	snapshot = snapshotExtension(extensionSnapshotAt(*stats, now), now)
+	if !snapshot.EasyTier.Stale {
+		t.Fatal("local CLI freshness was changed by Reporter threshold metadata")
+	}
+}
+
 func TestSnapshotDiagnosticsUseSameFreshnessProjectionAndRetainDecodeEvidence(t *testing.T) {
 	app := newTestApp(t, minimalTestConfig())
 	now := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC)
