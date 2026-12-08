@@ -129,6 +129,8 @@ python3 scripts/server_state_snapshot.py create \
   --apply --lifecycle-frozen
 ```
 
+若 Device v2 持久化文件使用自定义名称，且工具无法无歧义推断（例如文件名以 `~` 结尾，或包含 `.corrupt`、`.revoked-`），一致性 inventory 和快照创建时必须通过 `--device-state-file LABEL=相对路径` 指明其相对于带标签数据根目录的精确路径。该文件路径会记录在归档 manifest 中，供后续校验和恢复使用。例如，若状态文件为 `/absolute/path/to/server-data/custom/state.corrupt~`，应指定 `--device-state-file data=custom/state.corrupt~`。
+
 工具会拒绝活动 writer lock、有效持久化路径与目标共享/重叠、Server 路径未知、`/proc` 可见性不完整、符号链接、特殊或不安全文件、损坏状态 JSON及覆盖操作。schema-v2归档仅所有者可访问；每项及根目录记录内容 SHA-256、大小、mode、UID/GID和可完整读取的 xattr。DSM 原生 ACL 与 POSIX ACL 元数据不受支持，绝不会转换为 Unix mode。元数据盘点会列出可见 ACL xattr 名称，并报告 `dsm_acl_support: unsupported`。源目录含有可识别的 DSM/POSIX ACL 元数据时，一致性快照会拒绝创建；xattr 或权限元数据无法完整检查时也会 fail closed。验证器会在恢复写入前拒绝包含不支持 ACL 元数据的归档；恢复前会检查现存目标父目录及已存在的空目标目录。该工具不会调用 `synoacltool`，也不恢复 DSM ACL 规则。若源状态或目标目录存在 ACL，或无法检查其权限元数据，不要使用此工具执行恢复。无 DSM ACL 的权限模型可单独使用隔离 DSM fixture 进行资格验证，fixture 应匹配 UID/GID、Unix mode、普通 xattr 和 Server 访问行为；这不构成通用 DSM ACL 往返支持，`DSM_NATIVE_ACL_SUPPORT=UNSUPPORTED`、`DSM_ACL_ROUNDTRIP=UNSUPPORTED`。任何发布门禁调整都必须有独立证据、独立 Review 及操作员批准。schema-v1归档不能由schema-v2验证器接受，需在新的生命周期门禁下重新生成。传输或恢复前验证归档：
 
 ```sh

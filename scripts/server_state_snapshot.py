@@ -200,6 +200,18 @@ def parse_data_dir(value: str) -> tuple[str, pathlib.Path]:
     return label, path
 
 
+def parse_device_state_file(value: str) -> str:
+    if "=" not in value:
+        raise argparse.ArgumentTypeError("Device v2 state files must use LABEL=RELATIVE_PATH")
+    label, relative_path = value.split("=", 1)
+    if not LABEL_RE.fullmatch(label):
+        raise argparse.ArgumentTypeError("Device v2 state file label is invalid")
+    try:
+        return str(_safe_archive_path(f"data/{label}/{relative_path}"))
+    except SnapshotError as exc:
+        raise argparse.ArgumentTypeError("Device v2 state file path is invalid") from exc
+
+
 def reject_symlink_path(path: pathlib.Path) -> None:
     current = pathlib.Path(path.anchor)
     for part in path.parts[1:]:
@@ -731,7 +743,8 @@ class WriterGuards:
 
 
 def scan_roots(
-    data_dirs: list[tuple[str, pathlib.Path]], *, retain_content: bool = True
+    data_dirs: list[tuple[str, pathlib.Path]], *, retain_content: bool = True,
+    device_state_path: str | None = None,
 ) -> tuple[list[dict], dict[str, bytes]]:
     if not data_dirs or len({label for label, _ in data_dirs}) != len(data_dirs):
         raise SnapshotError("at least one uniquely labeled data directory is required")
@@ -740,6 +753,8 @@ def scan_roots(
         raise SnapshotError("each state directory must be listed exactly once")
     if any(not root.is_absolute() or pathlib.Path(os.path.normpath(root)) != root for root in normalized_roots):
         raise SnapshotError("state data directories must be normalized absolute paths")
+    if device_state_path is not None:
+        device_state_path = str(_safe_archive_path(device_state_path))
     for index, root in enumerate(normalized_roots):
         for other in normalized_roots[index + 1:]:
             if root in other.parents or other in root.parents:
@@ -807,12 +822,15 @@ def scan_roots(
                     opened_after.st_ino, opened_after.st_dev, opened_after.st_size, opened_after.st_mtime_ns
                 ) or len(data) != info_before.st_size:
                     raise SnapshotError("state file changed during snapshot preflight")
-                if _is_json_state_name(path.name) or path.suffix.lower() == ".json":
-                    _validate_json_file(path.name, data)
-                if SECRET_MATERIAL_RE.search(data):
-                    raise SnapshotError("secret-like material found in state data; refusing archive")
                 rel = path.relative_to(root).as_posix()
                 member = f"data/{label}/{rel}"
+                if _is_json_state_name(path.name) or path.suffix.lower() == ".json":
+                    selected_state_or_backup = device_state_path is not None and member in (
+                        device_state_path, device_state_path + "~"
+                    )
+                    _validate_json_file(path.name, data, allow_selected_device_v2=selected_state_or_backup)
+                if SECRET_MATERIAL_RE.search(data):
+                    raise SnapshotError("secret-like material found in state data; refusing archive")
                 total += len(data)
                 if total > MAX_TOTAL_BYTES or len(records) >= MAX_MEMBERS:
                     raise SnapshotError("state snapshot exceeds size or file-count limit")
@@ -903,16 +921,17 @@ def consistent_inventory(
     *,
     proc_root: pathlib.Path = pathlib.Path("/proc"),
     lifecycle_frozen: bool = False,
+    device_state_path: str | None = None,
 ) -> dict:
     if not lifecycle_frozen:
         raise SnapshotError("consistent inventory requires an operator-established lifecycle freeze")
     roots = [root for _, root in data_dirs]
     with WriterGuards(roots, proc_root) as guards:
         root_metadata_before = [_root_record(root, label) for label, root in sorted(data_dirs)]
-        records, content = scan_roots(data_dirs)
-        _validate_required_state(records, content)
+        records, content = scan_roots(data_dirs, device_state_path=device_state_path)
+        state = _validate_required_state(records, content, device_state_path)
         guards.check()
-        second_records, _ = scan_roots(data_dirs, retain_content=False)
+        second_records, _ = scan_roots(data_dirs, retain_content=False, device_state_path=device_state_path)
         root_metadata_after = [_root_record(root, label) for label, root in sorted(data_dirs)]
         if records != second_records or root_metadata_before != root_metadata_after:
             raise SnapshotError("state changed during the consistent inventory window")
@@ -920,8 +939,8 @@ def consistent_inventory(
         return {"mode": "read-only", "consistency": "consistent_read_only_with_operator_freeze",
                 "data_consistent": True, "entry_count": len(records),
                 "file_count": len(content), "bytes": sum(map(len, content.values())),
-                "device_count": _device_count(records, content),
-                "orphan_count": _orphan_count(records, content)}
+                "device_count": len(state[1]["devices"]),
+                "orphan_count": len(state[1]["orphaned_devices"])}
 
 
 def _walk_error(error: OSError) -> None:
@@ -957,7 +976,9 @@ def _root_record(path: pathlib.Path, label: str) -> dict:
     }
 
 
-def _validate_json_file(name: str, data: bytes) -> None:
+def _validate_json_file(
+    name: str, data: bytes, *, allow_selected_device_v2: bool = False
+) -> None:
     if ".corrupt" in name:
         if SECRET_MATERIAL_RE.search(data):
             raise SnapshotError("secret-like material found in quarantined state evidence")
@@ -971,22 +992,26 @@ def _validate_json_file(name: str, data: bytes) -> None:
         value = json.loads(data)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise SnapshotError("JSON state file is invalid: " + name) from exc
-    if _is_device_v2_state_document(value):
+    is_device_v2_state = _is_device_v2_state_document(value)
+    if allow_selected_device_v2 and not is_device_v2_state:
+        raise SnapshotError("configured Device v2 state file does not match the supported persistence envelope")
+    if is_device_v2_state:
         _reject_secrets(value)
     base_name = name.split(".revoked-", 1)[0].split("~", 1)[0]
-    if base_name == "stats.json" and (not isinstance(value, dict) or not isinstance(value.get("servers"), list)):
-        raise SnapshotError("stats.json does not contain a servers array")
     if base_name == "state-v2.json" and (
         not isinstance(value, dict) or value.get("version") != 2
         or not isinstance(value.get("devices"), list)
         or not isinstance(value.get("orphaned_devices"), list)
     ):
         raise SnapshotError("state-v2.json does not match the supported Device v2 persistence envelope")
-    if base_name == "tokens-state-v1.json" and ".corrupt" not in name and (
-        not isinstance(value, dict) or value.get("schema_version") != 1
-        or "collector" not in value or "last_good_snapshot" not in value
-    ):
-        raise SnapshotError("Tokens state does not match the supported snapshot envelope")
+    if not (allow_selected_device_v2 and is_device_v2_state):
+        if base_name == "stats.json" and (not isinstance(value, dict) or not isinstance(value.get("servers"), list)):
+            raise SnapshotError("stats.json does not contain a servers array")
+        if base_name == "tokens-state-v1.json" and ".corrupt" not in name and (
+            not isinstance(value, dict) or value.get("schema_version") != 1
+            or "collector" not in value or "last_good_snapshot" not in value
+        ):
+            raise SnapshotError("Tokens state does not match the supported snapshot envelope")
     _reject_secrets(value)
 
 
@@ -1024,6 +1049,7 @@ def create_snapshot(
     apply: bool,
     proc_root: pathlib.Path = pathlib.Path("/proc"),
     lifecycle_frozen: bool = False,
+    device_state_path: str | None = None,
 ) -> dict:
     roots = [root for _, root in data_dirs]
     if not output.is_absolute():
@@ -1042,14 +1068,14 @@ def create_snapshot(
         raise SnapshotError("consistent snapshot requires an operator-established lifecycle freeze")
     with WriterGuards(roots, proc_root) as guards:
         root_metadata_before = [_root_record(root, label) for label, root in sorted(data_dirs)]
-        records, content = scan_roots(data_dirs)
-        _validate_required_state(records, content)
+        records, content = scan_roots(data_dirs, device_state_path=device_state_path)
+        state = _validate_required_state(records, content, device_state_path)
         # A file-descriptor scan is only supplementary. The caller must keep
         # restart/deployment controls frozen for the entire lifecycle window.
         # Recheck process identity and content while holding every compatible
         # per-root advisory lock.
         guards.check()
-        second_records, _ = scan_roots(data_dirs, retain_content=False)
+        second_records, _ = scan_roots(data_dirs, retain_content=False, device_state_path=device_state_path)
         root_metadata = [_root_record(root, label) for label, root in sorted(data_dirs)]
         if records != second_records or root_metadata_before != root_metadata:
             raise SnapshotError("state changed during the consistency snapshot window")
@@ -1067,12 +1093,14 @@ def create_snapshot(
             "writer_state": "no-target-server-or-active-known-lock-detected",
             "lifecycle_control": "operator-attested-target-stop-restart-disabled",
             "data_roots": sorted(label for label, _ in data_dirs),
+            "device_v2_state_file": state[0],
             "root_metadata": root_metadata,
             "entries": records,
         }
         result = {"mode": "apply" if apply else "dry-run", "entry_count": len(records),
                   "file_count": len(content), "bytes": sum(map(len, content.values())),
-                  "device_count": _device_count(records, content), "orphan_count": _orphan_count(records, content)}
+                  "device_count": len(state[1]["devices"]),
+                  "orphan_count": len(state[1]["orphaned_devices"])}
         manifest_bytes = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
         fd, temporary_name = tempfile.mkstemp(prefix=".hardwarestatus-snapshot-", suffix=".tmp", dir=parent)
         try:
@@ -1133,14 +1161,15 @@ def _is_device_v2_state_document(value) -> bool:
     )
 
 
-def _find_device_v2_state(records: list[dict], content: dict[str, bytes]) -> tuple[str, dict] | None:
+def _find_device_v2_state(
+    records: list[dict], content: dict[str, bytes], expected_path: str | None = None
+) -> tuple[str, dict] | None:
     candidates = []
     for record in records:
         if record.get("type") != "file":
             continue
         path = record.get("path")
-        name = pathlib.PurePosixPath(path).name if isinstance(path, str) else ""
-        if not name or name.endswith("~") or ".corrupt" in name or ".revoked-" in name:
+        if not isinstance(path, str):
             continue
         payload = content.get(path)
         if payload is None:
@@ -1152,27 +1181,74 @@ def _find_device_v2_state(records: list[dict], content: dict[str, bytes]) -> tup
         if _is_device_v2_state_document(document):
             _reject_secrets(document)
             candidates.append((path, document))
+
+    candidate_paths = {path for path, _ in candidates}
+    if expected_path is not None:
+        expected_path = str(_safe_archive_path(expected_path))
+        selected = [candidate for candidate in candidates if candidate[0] == expected_path]
+        if len(selected) != 1:
+            raise SnapshotError("configured Device v2 state file is missing or invalid")
+        unexpected = candidate_paths - {expected_path, expected_path + "~"}
+        if unexpected:
+            raise SnapshotError("multiple Device v2 persistence files are present; refusing ambiguous state selection")
+        return selected[0]
+
+    preferred = [candidate for candidate in candidates
+                 if pathlib.PurePosixPath(candidate[0]).name == "state-v2.json"]
+    if len(preferred) > 1:
+        raise SnapshotError("multiple Device v2 persistence files are present; refusing ambiguous state selection")
+    if preferred:
+        selected_path = preferred[0][0]
+        if candidate_paths - {selected_path, selected_path + "~"}:
+            raise SnapshotError("multiple Device v2 persistence files are present; refusing ambiguous state selection")
+        return preferred[0]
+
+    derived = [candidate for candidate in candidates
+               if pathlib.PurePosixPath(candidate[0]).name.endswith(".state-v2")]
+    if len(derived) > 1:
+        raise SnapshotError("multiple Device v2 persistence files are present; refusing ambiguous state selection")
+    if derived:
+        selected_path = derived[0][0]
+        if candidate_paths - {selected_path, selected_path + "~"}:
+            raise SnapshotError("multiple Device v2 persistence files are present; refusing ambiguous state selection")
+        return derived[0]
+
     if len(candidates) > 1:
         raise SnapshotError("multiple Device v2 persistence files are present; refusing ambiguous state selection")
-    return candidates[0] if candidates else None
+    if candidates:
+        name = pathlib.PurePosixPath(candidates[0][0]).name
+        if name.endswith("~") or ".corrupt" in name or ".revoked-" in name:
+            raise SnapshotError(
+                "Device v2 identity and replay state filename is ambiguous; specify --device-state-file"
+            )
+        raise SnapshotError("noncanonical Device v2 state filename; specify --device-state-file")
+    return None
 
 
-def _validate_required_state(records: list[dict], content: dict[str, bytes]) -> None:
-    if _find_device_v2_state(records, content) is None:
+def _validate_required_state(
+    records: list[dict], content: dict[str, bytes], expected_path: str | None = None
+) -> tuple[str, dict]:
+    state = _find_device_v2_state(records, content, expected_path)
+    if state is None:
         raise SnapshotError("snapshot does not include the required Device v2 identity and replay state")
+    return state
 
 
-def _device_count(records: list[dict], content: dict[str, bytes]) -> int | None:
-    state = _find_device_v2_state(records, content)
+def _device_count(records: list[dict], content: dict[str, bytes], expected_path: str | None = None) -> int | None:
+    state = _find_device_v2_state(records, content, expected_path)
     return len(state[1]["devices"]) if state is not None else None
 
 
-def _orphan_count(records: list[dict], content: dict[str, bytes]) -> int | None:
-    state = _find_device_v2_state(records, content)
+def _orphan_count(records: list[dict], content: dict[str, bytes], expected_path: str | None = None) -> int | None:
+    state = _find_device_v2_state(records, content, expected_path)
     return len(state[1]["orphaned_devices"]) if state is not None else None
 
 
-def verify_snapshot(path: pathlib.Path, expected_sha256: str | None = None) -> tuple[dict, dict[str, bytes]]:
+def verify_snapshot(
+    path: pathlib.Path,
+    expected_sha256: str | None = None,
+    device_state_path: str | None = None,
+) -> tuple[dict, dict[str, bytes]]:
     if not path.is_absolute():
         raise SnapshotError("snapshot archive path must be absolute")
     reject_symlink_path(path.absolute())
@@ -1224,6 +1300,14 @@ def verify_snapshot(path: pathlib.Path, expected_sha256: str | None = None) -> t
                     or manifest.get("writer_state") != "no-target-server-or-active-known-lock-detected"
                     or manifest.get("lifecycle_control") != "operator-attested-target-stop-restart-disabled"):
                 raise SnapshotError("snapshot manifest schema or writer state is invalid")
+            manifest_state_path = None
+            if "device_v2_state_file" in manifest:
+                manifest_state_path = str(_safe_archive_path(manifest["device_v2_state_file"]))
+            if device_state_path is not None:
+                device_state_path = str(_safe_archive_path(device_state_path))
+                if manifest_state_path is not None and manifest_state_path != device_state_path:
+                    raise SnapshotError("requested Device v2 state file differs from the snapshot manifest")
+            selected_state_path = device_state_path or manifest_state_path
             entries = manifest.get("entries")
             if not isinstance(entries, list) or len(entries) > MAX_MEMBERS:
                 raise SnapshotError("snapshot manifest entries are invalid")
@@ -1301,13 +1385,16 @@ def verify_snapshot(path: pathlib.Path, expected_sha256: str | None = None) -> t
                 content[name] = payload
             if set(by_name) != expected_names:
                 raise SnapshotError("snapshot has unmanifested archive members")
-            _validate_required_state(entries, content)
+            state = _validate_required_state(entries, content, selected_state_path)
             for name, payload in content.items():
                 if _is_json_state_name(pathlib.PurePosixPath(name).name) or pathlib.PurePosixPath(name).suffix.lower() == ".json":
-                    _validate_json_file(pathlib.PurePosixPath(name).name, payload)
+                    _validate_json_file(
+                        pathlib.PurePosixPath(name).name, payload,
+                        allow_selected_device_v2=(name in (state[0], state[0] + "~")),
+                    )
             return {"archive_sha256": actual, "archive_size": path.stat().st_size,
-                    "entry_count": len(entries), "device_count": _device_count(entries, content),
-                    "orphan_count": _orphan_count(entries, content), "manifest": manifest}, content
+                    "entry_count": len(entries), "device_count": len(state[1]["devices"]),
+                    "orphan_count": len(state[1]["orphaned_devices"]), "manifest": manifest}, content
     except (OSError, tarfile.TarError, json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError) as exc:
         if isinstance(exc, SnapshotError):
             raise
@@ -1321,8 +1408,9 @@ def restore_snapshot(
     apply: bool,
     proc_root: pathlib.Path = pathlib.Path("/proc"),
     lifecycle_frozen: bool = False,
+    device_state_path: str | None = None,
 ) -> dict:
-    report, content = verify_snapshot(path, expected_sha256)
+    report, content = verify_snapshot(path, expected_sha256, device_state_path)
     manifest = report["manifest"]
     target_map = dict(targets)
     required_labels = set(manifest["data_roots"])
@@ -1446,12 +1534,16 @@ def parse_args():
     subparsers = parser.add_subparsers(dest="command", required=True)
     inventory = subparsers.add_parser("inventory")
     inventory.add_argument("--data-dir", action="append", type=parse_data_dir, required=True)
+    inventory.add_argument("--device-state-file", type=parse_device_state_file,
+                           help="exact Device v2 state file as LABEL=PATH_RELATIVE_TO_DATA_DIR for custom filenames")
     inventory.add_argument("--consistent", action="store_true",
                            help="require all target writers stopped and return full validated state counts")
     inventory.add_argument("--lifecycle-frozen", action="store_true",
                            help="operator attests target Server restart/deploy is disabled for the entire operation")
     create = subparsers.add_parser("create")
     create.add_argument("--data-dir", action="append", type=parse_data_dir, required=True)
+    create.add_argument("--device-state-file", type=parse_device_state_file,
+                        help="exact Device v2 state file as LABEL=PATH_RELATIVE_TO_DATA_DIR for custom filenames")
     create.add_argument("--output", required=True, type=pathlib.Path)
     create.add_argument("--apply", action="store_true")
     create.add_argument("--lifecycle-frozen", action="store_true",
@@ -1459,10 +1551,14 @@ def parse_args():
     verify = subparsers.add_parser("verify")
     verify.add_argument("--archive", required=True, type=pathlib.Path)
     verify.add_argument("--expected-sha256")
+    verify.add_argument("--device-state-file", type=parse_device_state_file,
+                        help="override the archive's Device v2 state file identity")
     restore = subparsers.add_parser("restore")
     restore.add_argument("--archive", required=True, type=pathlib.Path)
     restore.add_argument("--expected-sha256", required=True)
     restore.add_argument("--target-dir", action="append", type=parse_data_dir, required=True)
+    restore.add_argument("--device-state-file", type=parse_device_state_file,
+                         help="override the archive's Device v2 state file identity")
     restore.add_argument("--apply", action="store_true")
     restore.add_argument("--lifecycle-frozen", action="store_true",
                          help="operator attests target Server restart/deploy is disabled for the entire operation")
@@ -1476,16 +1572,19 @@ def main() -> int:
             if not args.consistent:
                 result = metadata_inventory(args.data_dir)
             else:
-                result = consistent_inventory(args.data_dir, lifecycle_frozen=args.lifecycle_frozen)
+                result = consistent_inventory(args.data_dir, lifecycle_frozen=args.lifecycle_frozen,
+                                              device_state_path=args.device_state_file)
         elif args.command == "create":
             result = create_snapshot(args.data_dir, args.output, args.apply,
-                                     lifecycle_frozen=args.lifecycle_frozen)
+                                     lifecycle_frozen=args.lifecycle_frozen,
+                                     device_state_path=args.device_state_file)
         elif args.command == "verify":
-            report, _ = verify_snapshot(args.archive, args.expected_sha256)
+            report, _ = verify_snapshot(args.archive, args.expected_sha256, args.device_state_file)
             result = {key: value for key, value in report.items() if key != "manifest"}
         else:
             result = restore_snapshot(args.archive, args.target_dir, args.expected_sha256, args.apply,
-                                      lifecycle_frozen=args.lifecycle_frozen)
+                                      lifecycle_frozen=args.lifecycle_frozen,
+                                      device_state_path=args.device_state_file)
     except (SnapshotError, OSError, ValueError) as exc:
         print("SERVER_STATE_SNAPSHOT=FAIL: " + str(exc), file=sys.stderr)
         return 1

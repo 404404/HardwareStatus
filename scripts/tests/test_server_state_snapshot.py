@@ -744,6 +744,15 @@ class ServerStateSnapshotTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(MODULE.SnapshotError):
                 MODULE._safe_archive_path(name)
 
+    def test_device_state_file_argument_requires_safe_labeled_relative_path(self):
+        self.assertEqual(
+            MODULE.parse_device_state_file("data=custom/state.corrupt~"),
+            "data/data/custom/state.corrupt~",
+        )
+        for value in ("missing-label", "invalid.label=state", "data=../outside", "data=/absolute"):
+            with self.subTest(value=value), self.assertRaises(MODULE.argparse.ArgumentTypeError):
+                MODULE.parse_device_state_file(value)
+
     def test_snapshot_requires_primary_device_v2_file_not_only_stats_or_backup(self):
         records = [
             {"path": "data/data/stats.json", "type": "file"},
@@ -798,6 +807,92 @@ class ServerStateSnapshotTests(unittest.TestCase):
         custom_state_path.write_text("{}", encoding="utf-8")
         with self.assertRaisesRegex(MODULE.SnapshotError, "Device v2 identity and replay state"):
             self.create_snapshot([("data", self.data)], self.archive, True)
+
+    def test_custom_marker_like_device_state_path_requires_and_records_explicit_identity(self):
+        state_path = self.data / "state-v2.json"
+        backup_path = self.data / "state-v2.json~"
+        custom_state_path = self.data / "device-state.corrupt~"
+        custom_backup_path = self.data / "device-state.corrupt~~"
+        state_path.rename(custom_state_path)
+        backup_path.rename(custom_backup_path)
+        expected_state_path = "data/data/device-state.corrupt~"
+
+        with self.assertRaisesRegex(MODULE.SnapshotError, "ambiguous state selection"):
+            MODULE.consistent_inventory(
+                [("data", self.data)], proc_root=self.proc_root, lifecycle_frozen=True
+            )
+
+        inventory = MODULE.consistent_inventory(
+            [("data", self.data)], proc_root=self.proc_root, lifecycle_frozen=True,
+            device_state_path=expected_state_path,
+        )
+        self.assertEqual(inventory["device_count"], 2)
+        created = MODULE.create_snapshot(
+            [("data", self.data)], self.archive, True, proc_root=self.proc_root,
+            lifecycle_frozen=True, device_state_path=expected_state_path,
+        )
+        report, content = MODULE.verify_snapshot(self.archive, created["archive_sha256"])
+        self.assertEqual(report["device_count"], 2)
+        self.assertEqual(report["manifest"]["device_v2_state_file"], expected_state_path)
+        self.assertIn(expected_state_path, content)
+
+        destination_parent = self.root / "marker-state-restore"
+        destination_parent.mkdir(mode=0o700)
+        destination = destination_parent / "data"
+        restored = MODULE.restore_snapshot(
+            self.archive, [("data", destination)], created["archive_sha256"], True,
+            proc_root=self.proc_root, lifecycle_frozen=True,
+        )
+        self.assertEqual(restored["device_count"], 2)
+        self.assertEqual(json.loads((destination / custom_state_path.name).read_text())["version"], 2)
+
+    def test_custom_device_state_basename_does_not_trigger_other_state_validators(self):
+        for index, basename in enumerate(("stats.json", "tokens-state-v1.json")):
+            with self.subTest(basename=basename), tempfile.TemporaryDirectory() as temporary:
+                data = pathlib.Path(temporary) / "data"
+                make_root(data)
+                custom_dir = data / "custom"
+                custom_dir.mkdir(mode=0o700)
+                (data / "state-v2.json").rename(custom_dir / basename)
+                (data / "state-v2.json~").rename(custom_dir / (basename + "~"))
+                expected_path = f"data/data/custom/{basename}"
+                archive = self.output_dir / f"custom-basename-{index}.tar.gz"
+
+                created = MODULE.create_snapshot(
+                    [("data", data)], archive, True, proc_root=self.proc_root,
+                    lifecycle_frozen=True, device_state_path=expected_path,
+                )
+                report, _ = MODULE.verify_snapshot(archive, created["archive_sha256"])
+                self.assertEqual(report["device_count"], 2)
+                self.assertEqual(report["manifest"]["device_v2_state_file"], expected_path)
+
+    def test_reserved_stats_filename_cannot_be_auto_detected_as_device_state(self):
+        for include_stats_contract in (False, True):
+            with self.subTest(include_stats_contract=include_stats_contract), tempfile.TemporaryDirectory() as temporary:
+                data = pathlib.Path(temporary) / "data"
+                make_root(data)
+                (data / "state-v2.json").unlink()
+                (data / "state-v2.json~").unlink()
+                document = {
+                    "version": 2,
+                    "devices": [],
+                    "orphaned_devices": [],
+                }
+                if include_stats_contract:
+                    document["servers"] = []
+                (data / "stats.json").write_text(json.dumps(document), encoding="utf-8")
+                archive = self.output_dir / f"reserved-stats-{include_stats_contract}.tar.gz"
+
+                expected_message = (
+                    "stats.json does not contain a servers array"
+                    if not include_stats_contract
+                    else "noncanonical Device v2 state filename"
+                )
+                with self.assertRaisesRegex(MODULE.SnapshotError, expected_message):
+                    MODULE.create_snapshot(
+                        [("data", data)], archive, True, proc_root=self.proc_root,
+                        lifecycle_frozen=True,
+                    )
 
     def test_multiple_device_v2_state_files_are_rejected_as_ambiguous(self):
         custom_state_path = self.data / "configured-device-state"
@@ -876,10 +971,12 @@ class ServerStateSnapshotTests(unittest.TestCase):
         original = MODULE.scan_roots
         calls = 0
 
-        def mutate_between_scans(data_dirs, *, retain_content=True):
+        def mutate_between_scans(data_dirs, *, retain_content=True, device_state_path=None):
             nonlocal calls
             calls += 1
-            result = original(data_dirs, retain_content=retain_content)
+            result = original(
+                data_dirs, retain_content=retain_content, device_state_path=device_state_path
+            )
             if calls == 1:
                 (self.data / "stats.json").write_text(json.dumps({"servers": [{"name": "new"}]}))
             return result

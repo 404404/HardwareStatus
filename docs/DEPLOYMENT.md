@@ -215,6 +215,15 @@ python3 scripts/server_state_snapshot.py create \
   --apply --lifecycle-frozen
 ```
 
+If the configured Device v2 persistence filename is custom and cannot be
+unambiguously inferred (for example, its basename ends in `~` or contains
+`.corrupt` or `.revoked-`), pass its exact path relative to the labeled data
+root as `--device-state-file LABEL=RELATIVE_PATH` to consistent inventory and
+snapshot creation. The selected archive member is recorded in the manifest, so
+verification and restore retain the exact identity. For example, use
+`--device-state-file data=custom/state.corrupt~` when the state file is
+`/absolute/path/to/server-data/custom/state.corrupt~`.
+
 The tool rejects an active writer lock, a Server whose effective state path
 shares/overlaps the target, unknown Server paths, incomplete `/proc` visibility,
 symlinks, special or unsafe files, malformed state JSON, and overwrites. The
