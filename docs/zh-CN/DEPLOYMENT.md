@@ -98,6 +98,8 @@ replay protection 强行降级；必须使用已捕获的升级前 state。
 
 工具按请求的状态目录检查 Server，而不再因为任意同名进程全局拒绝。它从命令行参数及环境变量别名解析 Server 持久化路径，并检查进程 root、mount namespace 元数据、设备/inode路径祖先关系及文件身份。因此，若能证明生产 Server 使用完全独立的数据树，它可以继续运行而不阻止隔离 Preview 操作。共享、重叠、无法解析或不可读取的路径均 fail closed。Docker bind mount 通过运行中进程的有效 mount namespace 判断；打开文件描述符检查只是补充证据，不能用来证明不存在 writer。
 
+Mount identity 不再简化为比较 `stat.st_dev` 与 mountinfo 的 `major:minor`。Btrfs 的 `stat` 可能报告每个子卷的 cooked device，与 mountinfo raw device 不同。工具仅在已打开目录的 `fdinfo` `mnt_id` 唯一对应 mountinfo 记录，且该挂载点报告相同 cooked `st_dev` 时接受这种文件系统特定差异。配置路径和目标对象仍通过 device/inode 及祖先关系比较；mount ID 或文件系统 UUID 本身均不能证明状态目录隔离。`mnt_id` 缺失/不匹配、挂载点元数据不一致或文件系统不受支持时仍 fail closed。Linux 从 3.15 起提供 `mnt_id`，但必须在目标 DSM 内核上实际确认；代码兼容性不等同于 DSM 现场资格。
+
 工具本身不能关闭服务管理器的自动重启、串行化 Container Manager 部署或隔离任意旧版 writer。执行一致性 inventory、快照或恢复前，操作人员必须停止目标 Server、禁用自动重启、暂停计划任务/并发部署，并在命令结束前保持该生命周期冻结。`--lifecycle-frozen` 是明确的操作人员声明，不替代上述控制。无法维持该边界时不得执行 apply。单次进程扫描不能消除 TOCTOU 风险。
 
 默认 inventory 和 create dry-run 仅盘点元数据，并明确标记为非一致性；它们不校验状态 JSON，也不构成可恢复备份：

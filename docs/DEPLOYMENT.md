@@ -161,6 +161,19 @@ unresolvable, or unreadable paths fail closed. Docker bind mounts are evaluated
 through the running process's effective mount namespace; open file descriptors
 are supplementary only and are not treated as proof that no writer exists.
 
+Mount identity is not reduced to a raw `stat.st_dev` versus mountinfo
+`major:minor` comparison. Btrfs may expose a per-subvolume cooked device from
+`stat` that differs from the raw mountinfo device. The tool accepts that
+filesystem-specific difference only when the opened directory's `fdinfo`
+`mnt_id` selects a unique matching mountinfo record and the selected mount
+point reports the same cooked `st_dev`. The configured path and target objects
+are still compared by device/inode and ancestry; mount IDs or a filesystem UUID
+alone never prove that two state trees are separate. Missing/mismatched
+`mnt_id`, inconsistent mountpoint metadata, or an unsupported filesystem
+continues to fail closed. `mnt_id` exists in Linux since 3.15, but must be
+confirmed on the exact DSM kernel; this code-level compatibility does not
+constitute DSM field qualification.
+
 The tool cannot disable a service-manager restart policy, serialize a Container
 Manager deployment, or fence arbitrary legacy writers. Before any consistent
 inventory, snapshot, or restore, the operator must stop the target Server,

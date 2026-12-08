@@ -25,6 +25,7 @@ import sys
 import tarfile
 import tempfile
 from datetime import datetime, timezone
+from typing import NamedTuple
 
 
 LOCK_NAME = ".hardwarestatus-server-writer.lock"
@@ -177,6 +178,134 @@ def _decode_mount_field(value: str) -> str:
     return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match.group(1), 8)), value)
 
 
+class MountInfoEntry(NamedTuple):
+    mount_id: int
+    parent_id: int
+    raw_device: tuple[int, int]
+    root: pathlib.PurePosixPath
+    mount_point: pathlib.PurePosixPath
+    filesystem: str
+
+
+def _parse_mountinfo(mountinfo: str) -> list[MountInfoEntry]:
+    entries = []
+    seen_ids = set()
+    for line in mountinfo.splitlines():
+        fields = line.split()
+        try:
+            separator = fields.index("-")
+            if (not fields[0].isdecimal() or not fields[1].isdecimal()
+                    or not re.fullmatch(r"[0-9]+:[0-9]+", fields[2])):
+                raise ValueError
+            mount_id = int(fields[0])
+            parent_id = int(fields[1])
+            major_text, minor_text = fields[2].split(":", 1)
+            raw_device = (int(major_text), int(minor_text))
+            root_text = _decode_mount_field(fields[3])
+            mount_point_text = _decode_mount_field(fields[4])
+            filesystem = fields[separator + 1]
+        except (ValueError, IndexError) as exc:
+            raise SnapshotError("Server mount namespace metadata is malformed") from exc
+        root = pathlib.PurePosixPath(root_text)
+        mount_point = pathlib.PurePosixPath(mount_point_text)
+        if (separator < 6 or len(fields) < separator + 4 or mount_id <= 0 or parent_id <= 0
+                or mount_id in seen_ids or min(raw_device) < 0 or not filesystem
+                or not root.is_absolute() or not mount_point.is_absolute()
+                or str(root) != root_text or str(mount_point) != mount_point_text
+                or ".." in root.parts or ".." in mount_point.parts):
+            raise SnapshotError("Server mount namespace metadata is malformed")
+        seen_ids.add(mount_id)
+        entries.append(MountInfoEntry(mount_id, parent_id, raw_device, root, mount_point, filesystem))
+    if not entries:
+        raise SnapshotError("Server mount namespace metadata is empty")
+    return entries
+
+
+def _mount_entries_for_path(path: pathlib.PurePosixPath, mountinfo: str) -> list[MountInfoEntry]:
+    matches = [entry for entry in _parse_mountinfo(mountinfo)
+               if path == entry.mount_point or entry.mount_point in path.parents]
+    if not matches:
+        raise SnapshotError("Server persistence path has no verifiable mount namespace entry")
+    longest = max(len(entry.mount_point.parts) for entry in matches)
+    return [entry for entry in matches if len(entry.mount_point.parts) == longest]
+
+
+def _fd_mount_id(fd: int) -> int:
+    """Read the kernel-provided mount ID for an opened path (available since Linux 3.15)."""
+    try:
+        raw = pathlib.Path("/proc/self/fdinfo", str(fd)).read_text(encoding="ascii")
+    except OSError as exc:
+        raise SnapshotError("cannot read file-descriptor mount identity") from exc
+    if len(raw) > 64 << 10:
+        raise SnapshotError("file-descriptor mount identity exceeds the safety limit")
+    values = []
+    for line in raw.splitlines():
+        key, separator, value = line.partition(":")
+        if separator and key.strip() == "mnt_id":
+            value = value.strip()
+            if not value.isdecimal():
+                raise SnapshotError("file-descriptor mount identity is malformed")
+            values.append(int(value))
+    if len(values) != 1 or values[0] <= 0:
+        raise SnapshotError("file-descriptor mount identity is unavailable or ambiguous")
+    return values[0]
+
+
+def _open_namespace_directory(root_link: pathlib.Path, path: pathlib.PurePosixPath) -> int:
+    """Pin the resolved directory reached through /proc/PID/root."""
+    flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0)
+    process_path = pathlib.Path(str(root_link) + str(path))
+    try:
+        fd = os.open(process_path, flags)
+    except OSError as exc:
+        raise SnapshotError("cannot resolve Server state path through its mount namespace") from exc
+    if not stat.S_ISDIR(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise SnapshotError("Server persistence parent is not a directory")
+    return fd
+
+
+def _validated_process_directory(
+    root_link: pathlib.Path, path: pathlib.PurePosixPath, mountinfo: str
+) -> os.stat_result:
+    """Validate the selected mount using mnt_id, then validate its filesystem device identity.
+
+    mountinfo major:minor is the raw device number. Btrfs may report a cooked
+    per-subvolume st_dev through stat. Only accept that mismatch when fdinfo
+    pins the exact mountinfo record and the path and that record's mount point
+    have the same cooked st_dev. Directory overlap continues to use device and
+    inode object identities, never mount IDs or filesystem UUIDs alone.
+    """
+    path_fd = _open_namespace_directory(root_link, path)
+    try:
+        info = os.fstat(path_fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise SnapshotError("Server persistence parent is not a directory")
+        mount_id = _fd_mount_id(path_fd)
+        candidates = _mount_entries_for_path(path, mountinfo)
+        selected = [entry for entry in candidates if entry.mount_id == mount_id]
+        if len(selected) != 1:
+            raise SnapshotError("opened Server path does not match a unique mountinfo entry")
+        entry = selected[0]
+        cooked_device = (os.major(info.st_dev), os.minor(info.st_dev))
+        if cooked_device != entry.raw_device:
+            if entry.filesystem != "btrfs":
+                raise SnapshotError("Server state path disagrees with mount namespace metadata")
+            mount_fd = _open_namespace_directory(root_link, entry.mount_point)
+            try:
+                mount_info = os.fstat(mount_fd)
+                mount_id_at_point = _fd_mount_id(mount_fd)
+                if (mount_id_at_point != entry.mount_id
+                        or not stat.S_ISDIR(mount_info.st_mode)
+                        or mount_info.st_dev != info.st_dev):
+                    raise SnapshotError("Btrfs cooked device mapping cannot be verified")
+            finally:
+                os.close(mount_fd)
+        return info
+    finally:
+        os.close(path_fd)
+
+
 def _server_state_paths(argv: list[str], environ: dict[str, str]) -> list[pathlib.PurePosixPath]:
     """Resolve only persistence path inputs; never expose the process environment."""
     env_values = {}
@@ -226,24 +355,6 @@ def _server_state_paths(argv: list[str], environ: dict[str, str]) -> list[pathli
     return paths
 
 
-def _mount_device_for(path: pathlib.PurePosixPath, mountinfo: str) -> tuple[int, int]:
-    matches = []
-    for line in mountinfo.splitlines():
-        fields = line.split(" ")
-        try:
-            separator = fields.index("-")
-            major_text, minor_text = fields[2].split(":", 1)
-            mountpoint = pathlib.PurePosixPath(_decode_mount_field(fields[4]))
-        except (ValueError, IndexError):
-            raise SnapshotError("Server mount namespace metadata is malformed")
-        if (path == mountpoint or mountpoint in path.parents) and separator + 1 < len(fields):
-            matches.append((len(mountpoint.parts), int(major_text), int(minor_text)))
-    if not matches:
-        raise SnapshotError("Server persistence path has no verifiable mount namespace entry")
-    _, major, minor = max(matches)
-    return major, minor
-
-
 def _directory_is_ancestor(ancestor: pathlib.Path, descendant: pathlib.Path) -> bool:
     try:
         ancestor_info = os.stat(ancestor)
@@ -278,6 +389,21 @@ def _proc_start_time(path: pathlib.Path) -> bytes:
     if len(fields) <= 19 or not fields[19].isdigit():
         raise SnapshotError("process identity metadata is incomplete")
     return fields[19]
+
+
+def _process_mount_namespace(process: pathlib.Path) -> str:
+    return os.readlink(process / "ns/mnt")
+
+
+def _process_mountinfo(process: pathlib.Path) -> str:
+    return (process / "mountinfo").read_text(encoding="utf-8")
+
+
+def _process_root_identity(process: pathlib.Path) -> tuple[int, int]:
+    info = os.stat(process / "root")
+    if not stat.S_ISDIR(info.st_mode):
+        raise SnapshotError("Server process root is not a directory")
+    return info.st_dev, info.st_ino
 
 
 def _server_state_environment(raw: bytes) -> dict[str, str]:
@@ -359,7 +485,7 @@ def active_server_processes(
     conflicts = []
     current_pid = os.getpid()
     try:
-        processes = list(proc_root.iterdir())
+        processes = sorted(proc_root.iterdir(), key=lambda item: item.name)
     except OSError as exc:
         raise SnapshotError("cannot completely inspect process table for active Server writers") from exc
     if len(processes) > MAX_PROC_ENTRIES:
@@ -401,9 +527,10 @@ def active_server_processes(
         if is_server:
             try:
                 raw_env = (item / "environ").read_bytes()
-                raw_mountinfo = (item / "mountinfo").read_text(encoding="utf-8")
-                mount_namespace = os.readlink(item / "ns/mnt")
+                raw_mountinfo = _process_mountinfo(item)
+                mount_namespace = _process_mount_namespace(item)
                 root_link = item / "root"
+                root_identity = _process_root_identity(item)
                 if len(raw_mountinfo) > 4 << 20 or not mount_namespace:
                     raise SnapshotError("Server process namespace metadata exceeds inspection limits")
                 environ = _server_state_environment(raw_env)
@@ -411,12 +538,7 @@ def active_server_processes(
                 checked_server_directories = set()
                 for state_path in state_paths:
                     process_directory = pathlib.Path(str(root_link) + str(state_path.parent))
-                    directory_info = os.stat(process_directory)
-                    if not stat.S_ISDIR(directory_info.st_mode):
-                        raise SnapshotError("Server persistence parent is not a directory")
-                    major, minor = _mount_device_for(state_path.parent, raw_mountinfo)
-                    if (os.major(directory_info.st_dev), os.minor(directory_info.st_dev)) != (major, minor):
-                        raise SnapshotError("Server state path disagrees with mount namespace metadata")
+                    directory_info = _validated_process_directory(root_link, state_path.parent, raw_mountinfo)
                     process_identity = (directory_info.st_dev, directory_info.st_ino)
                     overlaps = process_identity in target_objects or any(
                         _directory_is_ancestor(root, process_directory)
@@ -499,12 +621,14 @@ def active_server_processes(
             raise SnapshotError("process identity changed while checking state writers")
         if is_server:
             try:
-                namespace_end = os.readlink(item / "ns/mnt")
-                mountinfo_end = (item / "mountinfo").read_text(encoding="utf-8")
+                namespace_end = _process_mount_namespace(item)
+                mountinfo_end = _process_mountinfo(item)
+                root_identity_end = _process_root_identity(item)
                 env_end = _server_state_environment((item / "environ").read_bytes())
             except (OSError, UnicodeError) as exc:
                 raise SnapshotError("Server process namespace changed or became unreadable during inspection") from exc
-            if namespace_end != mount_namespace or mountinfo_end != raw_mountinfo or env_end != environ:
+            if (namespace_end != mount_namespace or mountinfo_end != raw_mountinfo
+                    or root_identity_end != root_identity or env_end != environ):
                 raise SnapshotError("Server process paths or mount namespace changed during inspection")
     return sorted(set(conflicts))
 

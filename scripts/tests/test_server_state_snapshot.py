@@ -86,6 +86,7 @@ class ServerStateSnapshotTests(unittest.TestCase):
     def add_server_process(
         self, proc_root, state_root, *, pid=424242, container_path="/app/data",
         host_root=False, unknown_state_path=False, file_mount_alias=False,
+        btrfs=False, mount_id_override=None, raw_device_override=None, mount_root="/",
     ):
         process = proc_root / str(pid)
         rootfs = self.root / f"rootfs-{pid}"
@@ -101,13 +102,7 @@ class ServerStateSnapshotTests(unittest.TestCase):
             (process / "root").symlink_to("/", target_is_directory=True)
             state_dir = state_root
             files = [state_dir / "stats.json", state_dir / "state-v2.json", state_dir / "tokens-state-v1.json"]
-            mountpoint = state_dir
-            root_device = os.stat(state_dir).st_dev
-            device_text = f"{os.major(root_device)}:{os.minor(root_device)}"
-            mountinfo = (
-                f"1 0 {device_text} / / rw - ext4 /dev/test rw\n"
-                f"2 1 {device_text} / {mountpoint} rw - ext4 /dev/test rw\n"
-            )
+            namespace_path = pathlib.PurePosixPath(str(state_dir))
             paths = [str(path) for path in files]
         else:
             (process / "root").symlink_to(rootfs, target_is_directory=True)
@@ -116,31 +111,32 @@ class ServerStateSnapshotTests(unittest.TestCase):
                 alias = rootfs / container_path.lstrip("/")
                 if file_mount_alias:
                     alias.mkdir(parents=True)
-                    state_paths = [
-                        ("stats.json", "stats"),
-                        ("state-v2.json", "state"),
-                        ("tokens-state-v1.json", "tokens"),
-                    ]
-                    for filename, _ in state_paths:
+                    for filename in ("stats.json", "state-v2.json", "tokens-state-v1.json"):
                         os.link(state_root / filename, alias / filename)
-                    device_path = alias
                 else:
                     alias.parent.mkdir(parents=True, exist_ok=True)
                     alias.symlink_to(state_root, target_is_directory=True)
-                    device_path = state_root
-                device = os.stat(device_path).st_dev
-                device_text = f"{os.major(device)}:{os.minor(device)}"
-                mountinfo = (
-                    f"1 0 {device_text} / / rw - ext4 /dev/root rw\n"
-                    f"2 1 {device_text} / {container_path} rw - ext4 /dev/state rw\n"
-                )
-            else:
-                mountinfo = "1 0 0:1 / / rw - overlay overlay rw\n"
+            namespace_path = pathlib.PurePosixPath(container_path)
             paths = [
                 f"{container_path}/stats.json",
                 f"{container_path}/state-v2.json",
                 f"{container_path}/tokens-state-v1.json",
             ]
+        if not unknown_state_path:
+            directory_fd = MODULE._open_namespace_directory(process / "root", namespace_path)
+            try:
+                directory_info = os.fstat(directory_fd)
+                mount_id = mount_id_override or MODULE._fd_mount_id(directory_fd)
+            finally:
+                os.close(directory_fd)
+            cooked_device = f"{os.major(directory_info.st_dev)}:{os.minor(directory_info.st_dev)}"
+            raw_device = raw_device_override or cooked_device
+            if btrfs and raw_device == cooked_device:
+                raw_device = "0:32" if cooked_device != "0:32" else "0:33"
+            filesystem = "btrfs" if btrfs else "ext4"
+            mountinfo = f"{mount_id} {mount_id} {raw_device} {mount_root} / rw - {filesystem} /dev/test rw\n"
+        else:
+            mountinfo = "1 1 0:1 / / rw - overlay overlay rw\n"
         argv = [
             "hardwarestatus-server",
             f"--stats={paths[0]}",
@@ -244,6 +240,128 @@ class ServerStateSnapshotTests(unittest.TestCase):
                 )
                 self.assertTrue(MODULE.active_server_processes([self.data], proc_root))
 
+    def test_btrfs_raw_cooked_device_mismatch_is_accepted_only_with_matching_mount_id(self):
+        proc_root = self.root / "proc-btrfs-cooked-device"
+        proc_root.mkdir()
+        process = self.add_server_process(proc_root, self.data, pid=424270, btrfs=True)
+        entry = MODULE._parse_mountinfo((process / "mountinfo").read_text())[0]
+        path_fd = MODULE._open_namespace_directory(process / "root", pathlib.PurePosixPath("/app/data"))
+        try:
+            path_stat = os.fstat(path_fd)
+            self.assertNotEqual(entry.raw_device, (os.major(path_stat.st_dev), os.minor(path_stat.st_dev)))
+            self.assertEqual(MODULE._fd_mount_id(path_fd), entry.mount_id)
+        finally:
+            os.close(path_fd)
+        self.assertEqual(MODULE.active_server_processes([self.data], proc_root), [424270])
+
+    def test_btrfs_device_mismatch_with_unmapped_mount_id_fails_closed(self):
+        proc_root = self.root / "proc-btrfs-unmapped"
+        proc_root.mkdir()
+        self.add_server_process(
+            proc_root, self.data, pid=424271, btrfs=True, mount_id_override=987654321
+        )
+        with self.assertRaisesRegex(MODULE.SnapshotError, "does not match a unique mountinfo entry"):
+            MODULE.active_server_processes([self.data], proc_root)
+
+    def test_btrfs_device_mismatch_with_inconsistent_mountpoint_stat_fails_closed(self):
+        proc_root = self.root / "proc-btrfs-cooked-map-mismatch"
+        proc_root.mkdir()
+        self.add_server_process(proc_root, self.data, pid=424281, btrfs=True)
+        original_fstat = os.fstat
+        calls = 0
+
+        def mismatched_mountpoint(fd):
+            nonlocal calls
+            calls += 1
+            info = original_fstat(fd)
+            if calls == 2:
+                values = list(info)
+                values[2] = info.st_dev + 1
+                return os.stat_result(values)
+            return info
+
+        with patch.object(MODULE.os, "fstat", side_effect=mismatched_mountpoint):
+            with self.assertRaisesRegex(MODULE.SnapshotError, "cooked device mapping"):
+                MODULE.active_server_processes([self.data], proc_root)
+
+    def test_fdinfo_mount_id_unavailable_fails_closed(self):
+        proc_root = self.root / "proc-btrfs-no-fdinfo"
+        proc_root.mkdir()
+        self.add_server_process(proc_root, self.data, pid=424272, btrfs=True)
+        with patch.object(MODULE, "_fd_mount_id", side_effect=MODULE.SnapshotError(
+                "file-descriptor mount identity is unavailable or ambiguous")):
+            with self.assertRaisesRegex(MODULE.SnapshotError, "mount identity"):
+                MODULE.active_server_processes([self.data], proc_root)
+
+    def test_non_btrfs_raw_device_mismatch_remains_rejected(self):
+        proc_root = self.root / "proc-ext4-device-mismatch"
+        proc_root.mkdir()
+        self.add_server_process(
+            proc_root, self.data, pid=424273, raw_device_override="0:32"
+        )
+        with self.assertRaisesRegex(MODULE.SnapshotError, "disagrees with mount namespace"):
+            MODULE.active_server_processes([self.data], proc_root)
+
+    def test_independent_directories_on_btrfs_mounts_do_not_conflict_by_device_alone(self):
+        for index, (label, mount_root) in enumerate((
+                ("same-subvolume-independent-dir", "/@"),
+                ("different-subvolume", "/@snapshot-42"))):
+            with self.subTest(subvolume_case=label):
+                independent = self.root / f"{label}-{index}"
+                make_root(independent)
+                proc_root = self.root / f"proc-{label}-{index}"
+                proc_root.mkdir()
+                self.add_server_process(
+                    proc_root, independent, pid=424274 + index,
+                    btrfs=True, mount_root=mount_root,
+                )
+                self.assertEqual(MODULE.active_server_processes([self.data], proc_root), [])
+
+    def test_different_mount_ids_do_not_hide_shared_state_object(self):
+        proc_root = self.root / "proc-shared-btrfs-object"
+        proc_root.mkdir()
+        self.add_server_process(
+            proc_root, self.data, pid=424276, mount_id_override=7001
+        )
+        self.add_server_process(
+            proc_root, self.data, pid=424277, mount_id_override=7002
+        )
+        with patch.object(MODULE, "_fd_mount_id", side_effect=[7001, 7002]):
+            self.assertEqual(MODULE.active_server_processes([self.data], proc_root), [424276, 424277])
+
+    def test_mount_namespace_change_during_writer_scan_fails_closed(self):
+        proc_root = self.root / "proc-mnt-namespace-race"
+        proc_root.mkdir()
+        process = self.add_server_process(proc_root, self.data, pid=424278)
+        with patch.object(MODULE, "_process_mount_namespace", side_effect=["mnt:[4242]", "mnt:[4243]"]):
+            with self.assertRaisesRegex(MODULE.SnapshotError, "namespace changed"):
+                MODULE.active_server_processes([self.data], proc_root)
+
+    def test_mountinfo_relationship_change_during_writer_scan_fails_closed(self):
+        proc_root = self.root / "proc-mountinfo-race"
+        proc_root.mkdir()
+        process = self.add_server_process(proc_root, self.data, pid=424279)
+        original = MODULE._process_mountinfo
+        calls = 0
+
+        def changed_mountinfo(item):
+            nonlocal calls
+            calls += 1
+            current = original(item)
+            return current if calls == 1 else current + "999 1 0:1 / /changed rw - ext4 /dev/other rw\n"
+
+        with patch.object(MODULE, "_process_mountinfo", side_effect=changed_mountinfo):
+            with self.assertRaisesRegex(MODULE.SnapshotError, "paths or mount namespace changed"):
+                MODULE.active_server_processes([self.data], proc_root)
+
+    def test_process_root_change_during_writer_scan_fails_closed(self):
+        proc_root = self.root / "proc-root-race"
+        proc_root.mkdir()
+        self.add_server_process(proc_root, self.data, pid=424280)
+        with patch.object(MODULE, "_process_root_identity", side_effect=[(1, 10), (1, 11)]):
+            with self.assertRaisesRegex(MODULE.SnapshotError, "paths or mount namespace changed"):
+                MODULE.active_server_processes([self.data], proc_root)
+
     def test_server_tree_scan_detects_hidden_mount_alias_and_fails_closed_on_walk_error(self):
         server_root = self.root / "server-data-tree"
         server_root.mkdir()
@@ -270,7 +388,7 @@ class ServerStateSnapshotTests(unittest.TestCase):
         proc_root = self.root / "proc-unknown"
         proc_root.mkdir()
         self.add_server_process(proc_root, self.data, unknown_state_path=True)
-        with self.assertRaisesRegex(MODULE.SnapshotError, "cannot determine whether a Server uses"):
+        with self.assertRaisesRegex(MODULE.SnapshotError, "cannot resolve Server state path"):
             MODULE.active_server_processes([self.data], proc_root)
 
     def test_lifecycle_freeze_is_required_for_consistent_read_write_operations(self):
