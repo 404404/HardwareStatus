@@ -43,7 +43,7 @@ class CandidateSourceValidationTests(unittest.TestCase):
         self.assertIn('branches: ["3.0"]', workflow)
         self.assertIn("client-runtime:", workflow)
         self.assertIn('python-version: "3.14.10"', workflow)
-        self.assertIn('go-version: "1.27.4"', workflow)
+        self.assertIn('go-version: "1.27.5"', workflow)
         self.assertIn("govulncheck@v1.10.0", workflow)
         self.assertIn('name: Run all Client tests on Python 3.14', workflow)
         self.assertIn('"catalog"', (ROOT / "scripts/validate_candidate_source.py").read_text(encoding="utf-8"))
