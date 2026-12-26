@@ -110,7 +110,27 @@ async function run(){
   assert.deepEqual(app.deviceConfiguredCollectors({...legacyEmpty, hardware: {updated_at: 'not-a-timestamp'}}), []);
   const legacyObserved = {...legacyEmpty, lucky: {status: 'available', updated_at: '2026-12-07T00:00:00Z'}};
   assert.deepEqual(app.deviceConfiguredCollectors(legacyObserved), ['lucky']);
-  assert.match(app.globalComponentRows(legacyObserved), /旧客户端未报告组件配置/);
+  assert.match(app.globalComponentRows(legacyObserved), /未声明组件配置/);
+  assert.doesNotMatch(app.globalComponentRows(legacyObserved), /旧客户端/);
+  const currentWithoutDeclaration = {...legacyObserved, client_build: {version: '3.2'}};
+  assert.doesNotMatch(app.globalComponentRows(currentWithoutDeclaration), /旧客户端/);
+  const dockerObserved = {
+    client_type: 'physical', configured_collectors: ['docker'], stale: false,
+    docker: {running: 0, total: 0, updated_at: '2026-12-08T00:00:00Z', stale: false, error: null},
+    collection_diagnostics: [{domain: 'docker', component: 'docker', status: 'available'}]
+  };
+  assert.equal(app.collectorRuntimeState(dockerObserved, 'docker'), 'running');
+  for (const changes of [{stale: true}, {error: {code: 'docker_unavailable'}}, {updated_at: null}, {running: 2}]) {
+    assert.equal(app.collectorRuntimeState({...dockerObserved, docker: {...dockerObserved.docker, ...changes}}, 'docker'), 'not_observed');
+  }
+  assert.equal(app.collectorRuntimeState({...dockerObserved, stale: true}, 'docker'), 'not_observed');
+  assert.equal(app.collectorRuntimeState({...dockerObserved, collection_diagnostics: [{domain: 'docker', component: 'docker', status: 'unavailable'}]}, 'docker'), 'not_observed');
+  const disabledHermes = {client_type: 'physical', hermes: {stale: true, error: {code: 'not_configured'}}};
+  assert.equal(app.collectorRuntimeState(disabledHermes, 'hermes'), 'disabled');
+  assert.equal(app.collectorDataState(disabledHermes, 'hermes'), 'disabled');
+  assert.match(app.globalComponentRows(disabledHermes), /Hermes/);
+  assert.doesNotMatch(app.globalComponentRows({...disabledHermes, client_type: 'virtual', configured_collectors: ['unifi']}), /Hermes/);
+  assert.equal(app.collectorDataState({...disabledHermes, hermes: {stale: true, error: {code: 'not_reported'}}}, 'hermes'), 'not_observed');
   assert.match(app.globalComponentRows(legacyObserved), /采集成功/);
   const mixedHardwareDiagnostics = [
     {domain: 'hardware', component: 'hardware', status: 'available'},

@@ -248,6 +248,13 @@ def not_reported_hermes():
     }
 
 
+def disabled_physical_collector(name):
+    """Report an explicit configuration decision without claiming a sample."""
+    payload = not_reported_docker() if name == "docker" else not_reported_hermes()
+    payload["error"] = _error("not_configured", "Collector is disabled", name)
+    return payload
+
+
 def not_installed_hermes():
     """A missing optional Hermes Agent is a valid host capability state."""
     return {
@@ -2281,8 +2288,8 @@ class HostExtensionCollector(object):
             if item and not (dsm_identity and item.get("code") == "host_os_unavailable")
         ]
         self._hardware = not_reported_hardware()
-        self._docker = not_reported_docker()
-        self._hermes = not_reported_hermes()
+        self._docker = not_reported_docker() if self.docker_enabled else disabled_physical_collector("docker")
+        self._hermes = not_reported_hermes() if self.hermes_enabled else disabled_physical_collector("hermes")
         self._lucky = not_configured_lucky()
         self._easytier = not_configured_easytier()
         self._unifi = not_collected_unifi(getattr(unifi_collector.config, "profile_hint", getattr(unifi_collector.config, "profile_id", "auto"))) if unifi_collector is not None else not_configured_unifi()
@@ -2333,7 +2340,7 @@ class HostExtensionCollector(object):
 
     def collect_docker_once(self):
         if not self.docker_enabled:
-            payload = not_reported_docker()
+            payload = disabled_physical_collector("docker")
             self._store("docker", payload)
             return payload
         try:
@@ -2355,7 +2362,7 @@ class HostExtensionCollector(object):
 
     def collect_hermes_once(self):
         if not self.hermes_enabled:
-            payload = not_reported_hermes()
+            payload = disabled_physical_collector("hermes")
             self._store("hermes", payload)
             return payload
         payload = read_hermes_snapshot(self.hermes_status_file, self.hermes_export_enabled)

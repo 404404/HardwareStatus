@@ -1208,9 +1208,10 @@ function legacyObservedCollectors(device){
   return Object.keys(COLLECTOR_LABELS).filter(name => {
     const domain = componentEvidenceObject(device, name);
     const diagnostic = componentDiagnostics(device, name).some(item => !['not_reported', 'not_configured', 'not_installed', 'not_observed'].includes(String(item?.status || '').toLowerCase()));
+    const placeholder = ['not_reported', 'not_configured', 'not_installed'].includes(domain.error?.code);
     const explicit = typeof domain.status === 'string' && Boolean(domain.status.trim())
       || typeof domain.updated_at === 'string' && Number.isFinite(Date.parse(domain.updated_at))
-      || domain.error !== undefined && domain.error !== null;
+      || domain.error !== undefined && domain.error !== null && !placeholder;
     return diagnostic || explicit;
   });
 }
@@ -1230,6 +1231,18 @@ function collectorRuntimeState(device, name){
   if(configuration === 'disabled') return 'disabled';
   if(configuration === 'not_applicable') return 'not_applicable';
   const domain = componentEvidenceObject(device, name);
+  if(domain.error?.code === 'not_configured') return 'disabled';
+  if(device?.stale === true || domain.stale === true || domain.error) return 'not_observed';
+  if(name === 'docker'){
+    // A successful, fresh Docker API response proves the daemon answered.
+    // Zero running containers is valid and does not mean the daemon stopped.
+    const validCounts = Number.isSafeInteger(domain.running) && Number.isSafeInteger(domain.total)
+      && domain.running >= 0 && domain.total >= domain.running;
+    const validTime = typeof domain.updated_at === 'string' && Number.isFinite(Date.parse(domain.updated_at));
+    const evidence = collectorDataEvidence(device, name);
+    return validCounts && validTime && evidence.state === 'available' && !evidence.stale
+      ? 'running' : 'not_observed';
+  }
   const explicit = domain.service?.state || domain.node?.state || domain.runtime_status || domain.service_status;
   if(typeof explicit === 'string' && explicit.trim()) {
     const status = explicit.trim().toLowerCase();
@@ -1263,6 +1276,10 @@ function collectorDataEvidence(device, name){
       ? hasTimestamp && Array.isArray(domain.physical_disks)
       : hasTimestamp;
   const stale = domain.stale === true || statuses.includes('stale');
+  if(domain.error?.code === 'not_configured' || domain.status === 'not_configured' || statuses.includes('not_configured'))
+    return {state: 'disabled', stale: false};
+  if(domain.error?.code === 'not_installed' || statuses.includes('not_installed') || statuses.includes('unsupported'))
+    return {state: 'not_applicable', stale: false};
   const notReported = domain.error?.code === 'not_reported' || statuses.includes('not_reported');
   const hasCollectionDiagnostic = statuses.some(value => !['not_reported', 'not_observed'].includes(value));
   if(notReported && !hasCollectionDiagnostic) return {state: 'not_observed', stale: false};
@@ -1293,9 +1310,17 @@ function compactStatusMarkup(value, label){
 
 function globalComponentRows(device){
   const names = deviceConfiguredCollectors(device);
+  // Physical Hermes has an explicit disabled state even when it is not in
+  // the enabled list. Virtual devices never expose host-only collectors.
+  const hermesDisabled = device?.client_type !== 'virtual' && (
+    Array.isArray(device?.configured_collectors)
+      ? !device.configured_collectors.includes('hermes')
+      : device?.hermes?.error?.code === 'not_configured'
+  );
+  if(hermesDisabled && !names.includes('hermes')) names.push('hermes');
   if(!names.length) return '<div class="table-empty">未观测已启用组件</div>';
   const legacy = !Array.isArray(device?.configured_collectors);
-  return `${legacy ? '<p class="global-component-compat">旧客户端未报告组件配置；仅显示带有独立状态或诊断证据的模块。</p>' : ''}<div class="global-component-list"><strong>组件</strong><strong>运行状态</strong><strong>采集状态</strong>${names.map(name => {
+  return `${legacy ? '<p class="global-component-compat">未声明组件配置；仅显示有独立采集证据的模块。</p>' : ''}<div class="global-component-list"><strong>组件</strong><strong>运行状态</strong><strong>采集状态</strong>${names.map(name => {
     const runtime = collectorRuntimeState(device, name);
     const runtimeLabel = runtime === 'not_observed' ? '运行状态未观测' : statusText(runtime);
     const evidence = collectorDataEvidence(device, name);

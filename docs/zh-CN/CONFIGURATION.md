@@ -1,5 +1,9 @@
 # 配置
 
+## Physical 组件状态
+
+可选的 `configured_collectors` 应与 Client 实际启用的组件一致。缺少声明不能证明客户端版本落后。版本和 Revision 以 `client_build` 为准。没有声明时，总览仅显示有独立证据的组件。Docker 只有在 daemon API 成功返回有效且未过期的计数时才显示运行中。明确禁用的 Hermes 显示未开启，旧版未报告值保留为未观测。
+
 配置显式且 fail-closed。新部署使用 `HARDWARESTATUS_*`；匹配的 `HERMESSTATUS_*` alias 仍受支持。新旧 alias 冲突时会拒绝启动。旧状态路径和 secret 路径不会自动迁移。
 
 ## Server 与 Registry

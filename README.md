@@ -1,5 +1,7 @@
 # HardwareStatus
 
+**3.2.1 维护开发**修复组件配置缺失提示、Docker 运行状态及 Hermes 禁用状态的展示。详见 [3.2.1 维护说明](docs/zh-CN/RELEASE_NOTES_3.2.1.md)。正式生产基线为 3.2，维护版本尚未发布。
+
 [English](README_EN.md) · [中文文档](docs/zh-CN/README.md) · [English documentation](docs/README.md) · [GitHub](https://github.com/404404/HardwareStatus)
 
 HardwareStatus 是自托管的多设备状态与硬件观测系统。Python Client 只读取明确授权的本地主机或远端目标；Go Server 校验 Device v2 上报、保存 JSON 状态并提供只读 Web Dashboard。设备凭据、采集来源和数据归属由 Server Registry 与严格配置共同约束。
