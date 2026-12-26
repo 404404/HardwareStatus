@@ -88,10 +88,10 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
       - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0 (node24)
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache-dependency-path: server/go.sum
       - name: Verify the selected compiler and target architecture
-        run: test "$(go version)" = "go version go1.27.4 linux/amd64"
+        run: test "$(go version)" = "go version go1.27.5 linux/amd64"
       - run: go mod download
       - name: Check gofmt
         run: |
@@ -308,7 +308,7 @@ jobs:
             CATALOG_REVISION=${{ needs.catalog.outputs.revision }}
             CATALOG_SCHEMA_VERSION=${{ needs.catalog.outputs.schema_version }}
             CATALOG_SHA256=${{ needs.catalog.outputs.sha256 }}
-            GO_TOOLCHAIN_VERSION=1.27.4
+            GO_TOOLCHAIN_VERSION=1.27.5
             GOAMD64=v1
           cache-from: type=gha,scope=server
           cache-to: type=gha,mode=max,scope=server

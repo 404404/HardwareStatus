@@ -82,6 +82,18 @@ class CandidateTagContractTests(unittest.TestCase):
 
 
 class CandidateReleaseComponentContractTests(unittest.TestCase):
+    def test_3_2_1_requires_full_sha_and_paired_images(self):
+        tag = STATE.candidate_tag(REVISION, "3.2.1")
+        self.assertEqual(tag, "3.2.1-" + REVISION)
+        PROVENANCE.validate_candidate_tag(tag, "3.2.1", REVISION)
+        self.assertEqual(IMAGES.validate_component_scope("3.2.1", "server-client"), ("server", "client"))
+        self.assertIn("3.2.1", IMAGES.BUSYBOX_GATED_RELEASES)
+        with self.assertRaises(IMAGES.QualificationError):
+            IMAGES.validate_component_scope("3.2.1", "server")
+        with self.assertRaises(PROVENANCE.ValidationError):
+            PROVENANCE.validate_candidate_tag("3.2.1-" + REVISION[:12], "3.2.1", REVISION)
+
+
     def test_3_2_requires_server_and_client_and_keeps_the_security_floor(self):
         self.assertEqual(IMAGES.validate_component_scope("3.2", "server-client"), ("server", "client"))
         with self.assertRaises(IMAGES.QualificationError):

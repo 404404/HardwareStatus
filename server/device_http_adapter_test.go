@@ -1611,10 +1611,10 @@ func TestDeviceEndpointEnforcesClockSkewInBothDirections(t *testing.T) {
 		offset time.Duration
 		status int
 	}{
-		{name: "past-4m59s", offset: -4*time.Minute - 59*time.Second, status: http.StatusAccepted},
-		{name: "past-5m01s", offset: -5*time.Minute - time.Second, status: http.StatusBadRequest},
-		{name: "future-4m59s", offset: 4*time.Minute + 59*time.Second, status: http.StatusAccepted},
-		{name: "future-5m01s", offset: 5*time.Minute + time.Second, status: http.StatusBadRequest},
+		{name: "past-4m30s", offset: -4*time.Minute - 30*time.Second, status: http.StatusAccepted},
+		{name: "past-5m30s", offset: -5*time.Minute - 30*time.Second, status: http.StatusBadRequest},
+		{name: "future-4m30s", offset: 4*time.Minute + 30*time.Second, status: http.StatusAccepted},
+		{name: "future-5m30s", offset: 5*time.Minute + 30*time.Second, status: http.StatusBadRequest},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {

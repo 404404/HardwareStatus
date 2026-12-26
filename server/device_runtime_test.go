@@ -682,3 +682,23 @@ func testRegistryDevice(
 		},
 	}
 }
+
+// Exercise the exact boundary with a fixed clock, independently of HTTP
+// scheduling and RFC3339's second-resolution timestamps.
+func TestDeviceCollectedAtExactClockSkewBoundary(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		offset time.Duration
+		valid  bool
+	}{
+		{-MaxDeviceClockSkew - time.Nanosecond, false},
+		{-MaxDeviceClockSkew, true},
+		{MaxDeviceClockSkew, true},
+		{MaxDeviceClockSkew + time.Nanosecond, false},
+	} {
+		err := validateDeviceCollectedAt(now.Add(tc.offset), now)
+		if (err == nil) != tc.valid {
+			t.Errorf("offset %s: valid=%v, err=%v", tc.offset, tc.valid, err)
+		}
+	}
+}

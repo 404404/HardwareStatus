@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from candidate_tag_contract import CandidateTagError, RELEASE_COMPONENTS, validate_candidate_tag
-from client_compatibility_contract import CLIENT_3_0_1
+from client_compatibility_contract import CLIENT_3_0_1, CLIENT_3_2
 
 
 SOURCE_URL = "https://github.com/404404/HardwareStatus"
@@ -38,7 +38,7 @@ LOCAL_REPOSITORIES = {"server": "hardwarestatus-server", "client": "hardwarestat
 
 OPENSSL_APK_MIN_VERSION = "3.5.9-r2"
 BUSYBOX_APK_MIN_VERSION = "1.37.0-r32"
-BUSYBOX_GATED_RELEASES = frozenset({"3.0.1", "3.1", "3.2"})
+BUSYBOX_GATED_RELEASES = frozenset({"3.0.1", "3.1", "3.2", "3.2.1"})
 TRIVY_VERSION = "0.76.2"
 OPENSSL_APK_PROBE = r"""set -eu
 alpine_release="$(cat /etc/alpine-release)"
@@ -376,6 +376,23 @@ def build_3_1_client_compatibility_smoke(scripts: Path, args: argparse.Namespace
     ]
 
 
+def build_3_2_client_compatibility_smoke(scripts: Path, args: argparse.Namespace, output_dir: Path) -> list[str]:
+    if args.version != "3.2.1" or args.components != "server-client" or args.reference_mode != "registry-digest":
+        raise QualificationError("3.2 compatibility requires the paired 3.2.1 Registry candidate")
+    baseline = CLIENT_3_2
+    return [
+        sys.executable, str(scripts / "client_image_smoke.py"),
+        "--server-image", args.server_image, "--client-image", baseline["image"],
+        "--rc3-client-image", RC3_CLIENT_IMAGE, "--source-sha", args.revision,
+        "--version", args.version, "--client-version", baseline["version"],
+        "--client-source-sha", baseline["revision"], "--client-baseline-3-2",
+        "--catalog-revision", baseline["catalog_revision"],
+        "--catalog-schema-version", str(baseline["catalog_schema_version"]),
+        "--catalog-sha256", baseline["catalog_sha256"],
+        "--runtime-report", str(output_dir / "hardwarestatus-client-runtime-3.2.json"),
+    ]
+
+
 def main() -> int:
     args = parse_args()
     scripts = Path(__file__).resolve().parent
@@ -465,6 +482,14 @@ def main() -> int:
                 "authenticated-device-v2-3.0.1-client-compatibility-smoke",
                 build_3_1_client_compatibility_smoke(scripts, args, output_dir),
             )
+
+        if args.version == "3.2.1" and not args.local_preview:
+            _run("authenticated-device-v2-3.2-client-compatibility-smoke",
+                 build_3_2_client_compatibility_smoke(scripts, args, output_dir))
+            evidence = {"status": "passed", "server_image": args.server_image,
+                        "server_revision": args.revision, "client": CLIENT_3_2}
+            (output_dir / "client-3.2-compatibility.json").write_text(
+                json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
         apk_reports = {}
         apk_failures = []

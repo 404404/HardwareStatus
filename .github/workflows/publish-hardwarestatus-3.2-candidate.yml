@@ -177,10 +177,10 @@ jobs:
           package-manager-cache: false
       - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0 (node24)
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache-dependency-path: source/server/go.sum
       - name: Verify the selected compiler and target architecture
-        run: test "$(go version)" = "go version go1.27.4 linux/amd64"
+        run: test "$(go version)" = "go version go1.27.5 linux/amd64"
       - name: Bootstrap workflow and state-machine tests
         env:
           HARDWARESTATUS_CANDIDATE_SOURCE_DIR: source
@@ -302,8 +302,8 @@ jobs:
             io.hardwarestatus.component=server
             io.hardwarestatus.runtime.alpine=3.24.4
             io.hardwarestatus.runtime.base=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-            io.hardwarestatus.build.go.version=1.27.4
-            io.hardwarestatus.build.go.base=golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+            io.hardwarestatus.build.go.version=1.27.5
+            io.hardwarestatus.build.go.base=golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
             io.hardwarestatus.build.goamd64=v1
             io.hardwarestatus.unifi.catalog.revision=${{ needs.catalog.outputs.revision }}
             io.hardwarestatus.unifi.catalog.schema_version=2
@@ -316,7 +316,7 @@ jobs:
             CATALOG_REVISION=${{ needs.catalog.outputs.revision }}
             CATALOG_SCHEMA_VERSION=2
             CATALOG_SHA256=${{ needs.catalog.outputs.sha256 }}
-            GO_TOOLCHAIN_VERSION=1.27.4
+            GO_TOOLCHAIN_VERSION=1.27.5
             GOAMD64=v1
           sbom: true
           provenance: mode=max

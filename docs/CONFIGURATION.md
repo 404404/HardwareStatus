@@ -8,6 +8,8 @@ The Go Server reads its startup configuration and Device Registry, validates a d
 
 The Registry is authoritative for device ID, display name, enablement, Physical/Virtual type, execution location, allowed/configured collectors, targets, and sources. A Client cannot self-authorize a Virtual mode or change its display identity. For a Virtual record, the schema requires the Virtual policy fields; do not copy those fields into a Physical record.
 
+For Physical devices, optional `configured_collectors` declares enabled components and should match the effective Client configuration. Its absence does not indicate an old Client version. Check `client_build` for version and revision. Without a declaration the dashboard displays only components with independent evidence. A fresh successful Docker API response with valid counts establishes daemon availability. Stale or failed observations do not. Explicitly disabled Hermes is shown as disabled; an unreported legacy value remains unobserved.
+
 ## Unified Client JSON
 
 Use the strict document validated by [`schemas/client-config.schema.json`](../schemas/client-config.schema.json), selected with `HARDWARESTATUS_CONFIG_FILE` (legacy alias `HERMESSTATUS_CONFIG_FILE`). The schema version is `1`; the document contains `server`, `device`, `collection`, and all eight `collectors` entries (`hardware`, `filesystem`, `smart`, `docker`, `hermes`, `lucky`, `easytier`, `unifi`). State disabled components explicitly with `{"enabled": false}`. Unknown fields, sources, commands, or arbitrary paths are rejected.

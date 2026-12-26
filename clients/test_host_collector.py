@@ -1570,6 +1570,27 @@ class HostCollectorTests(unittest.TestCase):
         self.assertEqual(update["lucky"], not_configured_lucky())
         self.assertNotIn("client_build", update)
 
+    def test_disabled_docker_and_hermes_are_explicit_without_collecting(self):
+        def forbidden(*args):
+            self.fail("disabled Docker collector accessed the daemon")
+
+        collector = HostExtensionCollector(
+            host_os_release_file=str(FIXTURES / "os-release"),
+            smart_device="/dev/example",
+            status_dir="",
+            command_runner=lambda command, timeout: (0, ""),
+            docker_request=forbidden,
+            docker_enabled=False,
+            hermes_enabled=False,
+        )
+        for payload in (collector.extension_payload(), {
+            "docker": collector.collect_docker_once(),
+            "hermes": collector.collect_hermes_once(),
+        }):
+            for name in ("docker", "hermes"):
+                self.assertEqual(payload[name]["error"]["code"], "not_configured")
+                self.assertIsNone(payload[name]["updated_at"])
+
     def test_collector_starts_with_stable_empty_hermes(self):
         collector = HostExtensionCollector(
             host_os_release_file=str(FIXTURES / "os-release"),

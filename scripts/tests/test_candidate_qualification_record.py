@@ -33,7 +33,7 @@ def valid_args(directory):
         source_sha=SOURCE, publisher_workflow_sha=WORKFLOW, ci_sha=SOURCE,
         ci_event="push", ci_branch="3.0", ci_run_id=101, ci_run_attempt=1,
         publisher_run_id=202, publisher_run_attempt=1, pull_request="61",
-        server_digest=REGISTRY_ID["index_digest"], client_digest=REGISTRY_ID["index_digest"],
+        server_digest=REGISTRY_ID["index_digest"], client_digest="sha256:" + "4" * 64,
         catalog_revision=CATALOG, catalog_schema=2, catalog_sha256="d" * 64,
         evidence_dir=pathlib.Path(directory),
     )
@@ -61,7 +61,8 @@ class CandidateQualificationRecordTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             write_evidence(temporary)
             args = valid_args(temporary)
-            with patch.object(MODULE, "resolve_registry_identity", return_value=REGISTRY_ID):
+            with patch.object(MODULE, "resolve_registry_identity",
+                              side_effect=[REGISTRY_ID, dict(REGISTRY_ID, index_digest=args.client_digest)]):
                 record = MODULE.create_record(args)
             self.assertEqual(record["qualification_status"], "passed")
             self.assertEqual(record["source"]["sha"], SOURCE)
@@ -71,6 +72,33 @@ class CandidateQualificationRecordTests(unittest.TestCase):
             self.assertEqual(record["images"]["server"]["config_digest"], REGISTRY_ID["config_digest"])
             self.assertEqual(record["images"]["client"]["platform_manifest_digest"], REGISTRY_ID["platform_manifest_digest"])
             self.assertEqual(record["checks"]["vulnerability_counts"]["server"]["high"], 0)
+
+    def test_3_2_1_requires_bound_compatibility_evidence_and_distinct_images(self):
+        from client_compatibility_contract import CLIENT_3_2
+        with tempfile.TemporaryDirectory() as temporary:
+            write_evidence(temporary)
+            args = valid_args(temporary)
+            args.version = "3.2.1"
+            with self.assertRaises(MODULE.QualificationRecordError):
+                MODULE.create_record(args)
+            root = pathlib.Path(temporary)
+            evidence = {"status": "passed", "server_image": "ghcr.io/404404/hardwarestatus-server@" + args.server_digest,
+                        "server_revision": SOURCE, "client": CLIENT_3_2}
+            (root / "client-3.2-compatibility.json").write_text(json.dumps(evidence))
+            (root / "hardwarestatus-client-runtime-3.2.json").write_text("{}")
+            with patch.object(MODULE, "resolve_registry_identity",
+                              side_effect=[REGISTRY_ID, dict(REGISTRY_ID, index_digest=args.client_digest)]):
+                record = MODULE.create_record(args)
+            self.assertEqual(record["release_version"], "3.2.1")
+            self.assertEqual(record["checks"]["client_3_2_compatibility"], "passed")
+            self.assertIn("3.2.1-candidate.yml", record["publisher"]["workflow"])
+            evidence["client"] = dict(CLIENT_3_2, revision="f" * 40)
+            (root / "client-3.2-compatibility.json").write_text(json.dumps(evidence))
+            with self.assertRaisesRegex(MODULE.QualificationRecordError, "compatibility evidence"):
+                MODULE.create_record(args)
+            args.client_digest = args.server_digest
+            with self.assertRaisesRegex(MODULE.QualificationRecordError, "distinct"):
+                MODULE.create_record(args)
 
     def test_source_ci_and_dispatch_attempt_mismatches_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:

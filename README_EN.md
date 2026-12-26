@@ -1,5 +1,7 @@
 # HardwareStatus
 
+**3.2.1 maintenance** corrects component configuration, Docker runtime and disabled Hermes status display. See the [3.2.1 maintenance notes](docs/RELEASE_NOTES_3.2.1.md).
+
 [中文 README](README.md) · [中文 documentation](docs/zh-CN/README.md) · [English docs](docs/README.md) · [GitHub](https://github.com/404404/HardwareStatus)
 
 HardwareStatus is a self-hosted, multi-device status and hardware observability system. Python Clients collect only explicitly authorized local or remote observations; the Go Server validates Device v2 reports, persists JSON state, and serves a read-only dashboard. The Server Registry and strict configuration define identity, collection sources, and data ownership.

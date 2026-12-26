@@ -449,6 +449,20 @@ class ImageProvenanceTests(unittest.TestCase):
         self.assertTrue(MODULE.PRODUCT_VERSION_PATTERN.fullmatch("3.1"))
         self.assertFalse(MODULE.PRODUCT_VERSION_PATTERN.fullmatch("3.1.2.3"))
 
+    def test_preview_go_patch_pin_and_legacy_release_provenance(self):
+        preview = {"Labels": dict(MODULE.SERVER_PREVIEW_RUNTIME_LABELS)}
+        MODULE.validate_runtime_labels(preview, component="server", version=MODULE.PREVIEW_VERSION)
+        MODULE.validate_runtime_labels(preview, component="server", version="3.2")
+        mixed = {"Labels": dict(MODULE.SERVER_PREVIEW_RUNTIME_LABELS)}
+        mixed["Labels"]["io.hardwarestatus.build.go.base"] = MODULE.SERVER_RUNTIME_LABELS["io.hardwarestatus.build.go.base"]
+        with self.assertRaises(MODULE.ValidationError):
+            MODULE.validate_runtime_labels(mixed, component="server", version="3.2")
+        with self.assertRaises(MODULE.ValidationError):
+            MODULE.validate_runtime_labels(
+                {"Labels": dict(MODULE.SERVER_RUNTIME_LABELS)},
+                component="server", version=MODULE.PREVIEW_VERSION,
+            )
+
     def test_3_0_client_runtime_provenance_requires_pinned_python_and_alpine(self):
         MODULE.validate_runtime_labels(
             {"Labels": dict(MODULE.CLIENT_RUNTIME_LABELS)},

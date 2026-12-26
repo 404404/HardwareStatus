@@ -135,23 +135,19 @@ def assert_three_zero_go_validation_contract(publisher, source_ci, source_root):
         raise AssertionError("Publisher and candidate PR CI must use the same pinned setup-go action")
     publisher_with = publisher_setup.get("with", {})
     ci_with = ci_setup.get("with", {})
+    # This helper checks the historical 3.0 publisher. Its compiler pin
+    # remains fixed when a newer candidate uses a different toolchain.
     if os.environ.get("HARDWARESTATUS_CANDIDATE_SOURCE_DIR"):
-        version_key = "go-version" if "go-version" in ci_with else "go-version-file"
-        if version_key not in publisher_with or publisher_with.get(version_key) != ci_with.get(version_key):
-            raise AssertionError("Publisher Go toolchain selection must match candidate PR CI")
         if ci_go.get("defaults", {}).get("run", {}).get("working-directory") != "server":
             raise AssertionError("candidate PR CI must run Go commands from server/")
-    else:
-        # The ordinary PR #48 test checkout does not contain the separate candidate
-        # checkout. The candidate-specific comparison runs again in Publisher validate.
-        if publisher_with.get("go-version") != "1.27.4":
-            raise AssertionError("Publisher must retain the reviewed Go 1.27.4 toolchain")
-        compiler_check = next(
-            (step for step in steps if step.get("name") == "Verify the selected compiler and target architecture"),
-            None,
-        )
-        if compiler_check is None or "go1.27.4 linux/amd64" not in compiler_check.get("run", ""):
-            raise AssertionError("Publisher must verify Go 1.27.4 linux/amd64")
+    if publisher_with.get("go-version") != "1.27.4":
+        raise AssertionError("Historical 3.0 publisher must retain Go 1.27.4")
+    compiler_check = next(
+        (step for step in steps if step.get("name") == "Verify the selected compiler and target architecture"),
+        None,
+    )
+    if compiler_check is None or "go1.27.4 linux/amd64" not in compiler_check.get("run", ""):
+        raise AssertionError("Historical 3.0 publisher must verify Go 1.27.4 linux/amd64")
     publisher_cache = publisher_with.get("cache-dependency-path")
     ci_cache = ci_with.get("cache-dependency-path")
     if not isinstance(publisher_cache, str) or not publisher_cache.startswith("source/"):
@@ -551,6 +547,36 @@ class CandidatePublishStateTests(unittest.TestCase):
         source_root = pathlib.Path(candidate_source) if candidate_source else ROOT
         source_ci = parse_workflow(source_root / ".github/workflows/ci.yml")
         assert_three_zero_go_validation_contract(publisher, source_ci, source_root)
+
+    def test_three_two_publisher_uses_candidate_ci_go_pin(self):
+        source_root = pathlib.Path(os.environ.get("HARDWARESTATUS_CANDIDATE_SOURCE_DIR", ROOT))
+        ci = parse_workflow(source_root / ".github/workflows/ci.yml")
+        publisher = parse_workflow(ROOT / ".github/workflows/publish-hardwarestatus-3.2-candidate.yml")
+        def setup(steps):
+            return next(step for step in steps if "actions/setup-go@" in step.get("uses", ""))
+        ci_setup = setup(ci["jobs"]["go"]["steps"])
+        steps = publisher["jobs"]["validate"]["steps"]
+        publisher_setup = setup(steps)
+        self.assertEqual(publisher_setup["uses"], ci_setup["uses"])
+        self.assertEqual(publisher_setup["with"]["go-version"], ci_setup["with"]["go-version"])
+        version = ci_setup["with"]["go-version"]
+        check = next(step for step in steps if step.get("name") == "Verify the selected compiler and target architecture")
+        self.assertIn(f"go{version} linux/amd64", check["run"])
+        workflow = (ROOT / ".github/workflows/publish-hardwarestatus-3.2-candidate.yml").read_text()
+        self.assertIn(f"GO_TOOLCHAIN_VERSION={version}", workflow)
+        self.assertIn(f"io.hardwarestatus.build.go.version={version}", workflow)
+
+    def test_three_two_patched_server_runtime_requires_matching_base(self):
+        server = metadata("server", version="3.2")
+        server["labels"].update(MODULE.SERVER_32_PATCHED_RUNTIME_LABELS)
+        valid, reason = MODULE.validate_image_metadata(server, component="server", source_sha=SOURCE_SHA,
+            version="3.2", catalog_revision=CATALOG_REVISION, catalog_schema_version=2, catalog_sha256=CATALOG_SHA)
+        self.assertTrue(valid, reason)
+        server["labels"]["io.hardwarestatus.build.go.base"] = MODULE.RUNTIME_LABELS["server"]["io.hardwarestatus.build.go.base"]
+        valid, reason = MODULE.validate_image_metadata(server, component="server", source_sha=SOURCE_SHA,
+            version="3.2", catalog_revision=CATALOG_REVISION, catalog_schema_version=2, catalog_sha256=CATALOG_SHA)
+        self.assertFalse(valid)
+        self.assertEqual(reason, "runtime_label")
 
     def test_three_zero_validation_rejects_missing_or_wrong_go_module_directory(self):
         publisher_path = ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml"

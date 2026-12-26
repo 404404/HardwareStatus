@@ -110,7 +110,27 @@ async function run(){
   assert.deepEqual(app.deviceConfiguredCollectors({...legacyEmpty, hardware: {updated_at: 'not-a-timestamp'}}), []);
   const legacyObserved = {...legacyEmpty, lucky: {status: 'available', updated_at: '2026-12-07T00:00:00Z'}};
   assert.deepEqual(app.deviceConfiguredCollectors(legacyObserved), ['lucky']);
-  assert.match(app.globalComponentRows(legacyObserved), /旧客户端未报告组件配置/);
+  assert.match(app.globalComponentRows(legacyObserved), /未声明组件配置/);
+  assert.doesNotMatch(app.globalComponentRows(legacyObserved), /旧客户端/);
+  const currentWithoutDeclaration = {...legacyObserved, client_build: {version: '3.2'}};
+  assert.doesNotMatch(app.globalComponentRows(currentWithoutDeclaration), /旧客户端/);
+  const dockerObserved = {
+    client_type: 'physical', configured_collectors: ['docker'], stale: false,
+    docker: {running: 0, total: 0, updated_at: '2026-12-08T00:00:00Z', stale: false, error: null},
+    collection_diagnostics: [{domain: 'docker', component: 'docker', status: 'available'}]
+  };
+  assert.equal(app.collectorRuntimeState(dockerObserved, 'docker'), 'running');
+  for (const changes of [{stale: true}, {error: {code: 'docker_unavailable'}}, {updated_at: null}, {running: 2}]) {
+    assert.equal(app.collectorRuntimeState({...dockerObserved, docker: {...dockerObserved.docker, ...changes}}, 'docker'), 'not_observed');
+  }
+  assert.equal(app.collectorRuntimeState({...dockerObserved, stale: true}, 'docker'), 'not_observed');
+  assert.equal(app.collectorRuntimeState({...dockerObserved, collection_diagnostics: [{domain: 'docker', component: 'docker', status: 'unavailable'}]}, 'docker'), 'not_observed');
+  const disabledHermes = {client_type: 'physical', hermes: {stale: true, error: {code: 'not_configured'}}};
+  assert.equal(app.collectorRuntimeState(disabledHermes, 'hermes'), 'disabled');
+  assert.equal(app.collectorDataState(disabledHermes, 'hermes'), 'disabled');
+  assert.match(app.globalComponentRows(disabledHermes), /Hermes/);
+  assert.doesNotMatch(app.globalComponentRows({...disabledHermes, client_type: 'virtual', configured_collectors: ['unifi']}), /Hermes/);
+  assert.equal(app.collectorDataState({...disabledHermes, hermes: {stale: true, error: {code: 'not_reported'}}}, 'hermes'), 'not_observed');
   assert.match(app.globalComponentRows(legacyObserved), /采集成功/);
   const mixedHardwareDiagnostics = [
     {domain: 'hardware', component: 'hardware', status: 'available'},
@@ -135,12 +155,27 @@ async function run(){
     {domain: 'unifi', component: 'api', status: 'degraded'}
   ], configured_collectors: ['unifi'], unifi: {status: 'available'}};
   assert.equal(app.collectorDataState(mixedSameComponent, 'unifi'), 'partial');
+  const unsupportedEndpoint = {...mixedSameComponent, unifi: {
+    status: 'partial', updated_at: '2026-12-07T00:00:00Z', error: {code: 'api_partial_failure'}
+  }, collection_diagnostics: [
+    {domain: 'unifi', component: 'api', status: 'unsupported'},
+    {domain: 'unifi', component: 'unifi', status: 'degraded'}
+  ]};
+  assert.equal(app.collectorDataState(unsupportedEndpoint, 'unifi'), 'partial');
+  assert.equal(app.collectorDataState({...unsupportedEndpoint, unifi: {}, collection_diagnostics: [
+    {domain: 'unifi', component: 'api', status: 'unsupported'}
+  ]}, 'unifi'), 'not_applicable');
   const failedStaleComponent = {...mixedSameComponent, collection_diagnostics: [
     {domain: 'unifi', component: 'api', status: 'unavailable'}
   ], unifi: {status: 'unavailable', stale: true}};
   assert.match(app.globalComponentRows(failedStaleComponent), /采集失败 · 另有过期数据/);
   assert.equal(app.collectorRuntimeState({...virtualDevice, configured_collectors: ['lucky'], lucky: {service: {state: 'stopped'}}}, 'lucky'), 'failed');
   assert.equal(app.collectorRuntimeState({...virtualDevice, configured_collectors: ['easytier'], easytier: {node: {state: 'running'}}}, 'easytier'), 'running');
+  const partialEasyTier = {...virtualDevice, configured_collectors: ['easytier'], easytier: {
+    node: {state: 'running'}, stale: false, error: {code: 'partial_failure'}
+  }};
+  assert.equal(app.collectorRuntimeState(partialEasyTier, 'easytier'), 'running');
+  assert.equal(app.collectorRuntimeState({...partialEasyTier, easytier: {...partialEasyTier.easytier, stale: true}}, 'easytier'), 'not_observed');
   assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {api: {telemetry: {controller: {state: 'offline'}}}}}, 'unifi'), 'failed');
   assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {api: {telemetry: {controller: {state: 'online'}}}}}, 'unifi'), 'running');
   assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {api: {telemetry: {}}}}, 'unifi'), 'not_observed');

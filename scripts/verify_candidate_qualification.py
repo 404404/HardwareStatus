@@ -25,7 +25,11 @@ from urllib.request import Request, urlopen
 
 REPOSITORY = "404404/HardwareStatus"
 SOURCE_BRANCH = "3.0"
-PUBLISHER_WORKFLOW = ".github/workflows/publish-hardwarestatus-3.2-candidate.yml"
+PUBLISHER_WORKFLOWS = {
+    "3.2": ".github/workflows/publish-hardwarestatus-3.2-candidate.yml",
+    "3.2.1": ".github/workflows/publish-hardwarestatus-3.2.1-candidate.yml",
+}
+PUBLISHER_WORKFLOW = PUBLISHER_WORKFLOWS["3.2"]
 CI_WORKFLOW = ".github/workflows/ci.yml"
 PUBLISHER_JOBS = {"source", "catalog", "validate", "publish", "published-image-validation"}
 CI_JOBS = {"catalog", "contracts", "go", "python", "client-runtime", "frontend", "compose", "images", "security"}
@@ -137,7 +141,7 @@ def _check_workflows(token: str, record: dict) -> None:
     if (run.get("id") != publisher_id or run.get("run_attempt") != publisher_attempt or run.get("status") != "completed"
             or run.get("conclusion") != "success" or run.get("event") != "workflow_dispatch"
             or run.get("head_branch") != SOURCE_BRANCH or run.get("head_sha") != publisher.get("workflow_sha")
-            or _workflow_path(run) != PUBLISHER_WORKFLOW):
+            or _workflow_path(run) != PUBLISHER_WORKFLOWS[record["release_version"]]):
         raise VerificationError("Publisher workflow revision or exact successful attempt does not match the record")
     _check_jobs(token, publisher_id, publisher_attempt, PUBLISHER_JOBS)
 
@@ -185,7 +189,10 @@ def _safe_zip_record(data: bytes, expected_name: str, hashes: dict) -> dict:
         record = json.loads(archive.read(matches[0]))
         if not isinstance(record, dict):
             raise VerificationError("qualification record has an invalid JSON shape")
-        if set(hashes) != {"runtime", "server_sbom", "client_sbom", "server_vulnerabilities", "client_vulnerabilities"}:
+        expected_keys = {"runtime", "server_sbom", "client_sbom", "server_vulnerabilities", "client_vulnerabilities"}
+        if record.get("release_version") == "3.2.1":
+            expected_keys.update({"client_3_2_compatibility", "client_3_2_runtime"})
+        if set(hashes) != expected_keys:
             raise VerificationError("qualification evidence inventory is invalid")
         evidence_names = set()
         for key, expected in hashes.items():
@@ -203,6 +210,12 @@ def _safe_zip_record(data: bytes, expected_name: str, hashes: dict) -> dict:
             payload = archive.read(evidence_name)
             if hashlib.sha256(payload).hexdigest() != item.get("sha256") or len(payload) != item.get("size"):
                 raise VerificationError("qualification evidence hash differs from its record")
+            if key == "client_3_2_compatibility":
+                from client_compatibility_contract import CLIENT_3_2
+                expected = {"status": "passed", "server_revision": record["source"]["sha"],
+                            "server_image": record["images"]["server"]["reference"], "client": CLIENT_3_2}
+                if json.loads(payload) != expected:
+                    raise VerificationError("3.2 compatibility evidence is not bound to the qualified pair")
         actual_files = {name for name in names if not name.endswith("/")}
         if actual_files != {matches[0], *evidence_names}:
             raise VerificationError("qualification Artifact has unrecorded files")
@@ -212,7 +225,7 @@ def _safe_zip_record(data: bytes, expected_name: str, hashes: dict) -> dict:
 def _record_artifact_binding(token: str, artifact_id: int, artifact_zip: pathlib.Path, record: dict) -> None:
     metadata = _download_artifact_metadata(token, artifact_id)
     publisher = record["publisher"]
-    expected_name = f"hardwarestatus-3.2-qualification-{record['source']['sha']}-{publisher['run_id']}-{publisher['run_attempt']}"
+    expected_name = f"hardwarestatus-{record['release_version']}-qualification-{record['source']['sha']}-{publisher['run_id']}-{publisher['run_attempt']}"
     workflow_run = metadata.get("workflow_run")
     digest = metadata.get("digest")
     if (metadata.get("id") != artifact_id or metadata.get("name") != expected_name or not isinstance(workflow_run, dict)
@@ -261,7 +274,7 @@ def _ghcr_json(repository: str, item: str, token: str | None, *, blob: bool = Fa
         raise VerificationError("GHCR image identity is unavailable") from exc
 
 
-def resolve_ghcr_image(component: str, digest: str, tag: str, source_sha: str) -> dict:
+def resolve_ghcr_image(component: str, digest: str, tag: str, source_sha: str, version: str = "3.2") -> dict:
     repository = REPOS[component].removeprefix("ghcr.io/")
     root_bytes, root_headers = _ghcr_json(repository, "manifests/" + digest, None)
     if "sha256:" + hashlib.sha256(root_bytes).hexdigest() != digest:
@@ -324,7 +337,7 @@ def resolve_ghcr_image(component: str, digest: str, tag: str, source_sha: str) -
     if not isinstance(labels, dict):
         raise VerificationError("OCI config labels are malformed")
     if (config_json.get("os") != "linux" or config_json.get("architecture") != "amd64"
-            or labels.get("org.opencontainers.image.version") != "3.2"
+            or labels.get("org.opencontainers.image.version") != version
             or labels.get("org.opencontainers.image.revision") != source_sha
             or labels.get("io.hardwarestatus.component") != component):
         raise VerificationError("OCI config platform, release, source, or component label mismatches")
@@ -334,7 +347,7 @@ def resolve_ghcr_image(component: str, digest: str, tag: str, source_sha: str) -
 def validate_record(record: dict) -> None:
     if (type(record.get("schema_version")) is not int or record.get("schema_version") != 1
             or record.get("qualification_status") != "passed"
-            or record.get("release_version") != "3.2" or record.get("release_line") != "paired-server-client"):
+            or record.get("release_version") not in PUBLISHER_WORKFLOWS or record.get("release_line") != "paired-server-client"):
         raise VerificationError("qualification record is incomplete or not a paired 3.2 pass")
     if record.get("purpose") != "deployment qualification only; not a release tag or production authorization":
         raise VerificationError("qualification record purpose is missing or unsupported")
@@ -350,13 +363,13 @@ def validate_record(record: dict) -> None:
     source, publisher, images = record.get("source"), record.get("publisher"), record.get("images")
     if not isinstance(source, dict) or not isinstance(publisher, dict) or not isinstance(images, dict):
         raise VerificationError("qualification record identity sections are missing")
-    if publisher.get("workflow") != PUBLISHER_WORKFLOW or publisher.get("ref") != "refs/heads/3.0" or publisher.get("event") != "workflow_dispatch":
+    if publisher.get("workflow") != PUBLISHER_WORKFLOWS[record["release_version"]] or publisher.get("ref") != "refs/heads/3.0" or publisher.get("event") != "workflow_dispatch":
         raise VerificationError("qualification record is not from the trusted 3.0 Publisher")
     if source.get("repository") != REPOSITORY or source.get("branch") != SOURCE_BRANCH:
         raise VerificationError("qualification source repository or branch is not trusted")
     if not SHA40.fullmatch(str(source.get("sha", ""))) or not SHA40.fullmatch(str(publisher.get("workflow_sha", ""))):
         raise VerificationError("qualification record contains an invalid full source SHA")
-    if record.get("candidate_tag") != "3.2-" + source["sha"]:
+    if record.get("candidate_tag") != record["release_version"] + "-" + source["sha"]:
         raise VerificationError("candidate tag does not bind the exact source SHA")
     if type(source.get("merged_pull_request")) is not int or source["merged_pull_request"] <= 0:
         raise VerificationError("qualification record merged PR number is invalid")
@@ -386,10 +399,14 @@ def validate_record(record: dict) -> None:
             raise VerificationError("candidate image manifest or config digest is invalid")
         if image.get("reference") != repo + "@" + image["index_digest"]:
             raise VerificationError("candidate image reference is not digest-pinned to its recorded repository")
+    if images["server"]["index_digest"] == images["client"]["index_digest"]:
+        raise VerificationError("Server and Client cannot share a Registry index digest")
     checks = record.get("checks")
     required_checks = {"published_digest_provenance", "device_v2_authenticated_smoke", "client_3_0_1_compatibility",
                        "client_3_0_compatibility", "rc3_compatibility", "server_persistence_restart_recovery",
                        "runtime_and_catalog", "spdx_sbom", "trivy_high_critical"}
+    if record["release_version"] == "3.2.1":
+        required_checks.add("client_3_2_compatibility")
     if not isinstance(checks, dict) or any(checks.get(key) != "passed" for key in required_checks):
         raise VerificationError("qualification record is missing a required post-publication check")
     if checks.get("trivy_version") != "0.76.2" or not isinstance(checks.get("trivy_database"), dict):
@@ -404,17 +421,28 @@ def validate_record(record: dict) -> None:
         raise VerificationError("qualification record does not prove zero HIGH/CRITICAL findings")
     evidence = record.get("evidence")
     expected_evidence = {"runtime", "server_sbom", "client_sbom", "server_vulnerabilities", "client_vulnerabilities"}
+    if record["release_version"] == "3.2.1":
+        expected_evidence.update({"client_3_2_compatibility", "client_3_2_runtime"})
     if not isinstance(evidence, dict) or set(evidence) != expected_evidence:
         raise VerificationError("qualification record evidence inventory is incomplete")
-    for item in evidence.values():
-        if (not isinstance(item, dict) or not isinstance(item.get("file"), str)
+    expected_files = {
+        "runtime": "hardwarestatus-client-runtime.json", "server_sbom": "server.spdx.json",
+        "client_sbom": "client.spdx.json", "server_vulnerabilities": "server-vulnerabilities.json",
+        "client_vulnerabilities": "client-vulnerabilities.json",
+        "client_3_2_compatibility": "client-3.2-compatibility.json",
+        "client_3_2_runtime": "hardwarestatus-client-runtime-3.2.json",
+    }
+    for key, item in evidence.items():
+        if (not isinstance(item, dict) or item.get("file") != expected_files[key] or not isinstance(item.get("file"), str)
                 or not re.fullmatch(r"[0-9a-f]{64}", str(item.get("sha256", "")))
                 or not isinstance(item.get("size"), int) or item["size"] < 0):
             raise VerificationError("qualification evidence metadata is malformed")
 
 
-def verify_record(record: dict, artifact_zip: pathlib.Path, artifact_id: int, token: str) -> dict:
+def verify_record(record: dict, artifact_zip: pathlib.Path, artifact_id: int, token: str, expected_version: str = "3.2") -> dict:
     validate_record(record)
+    if record["release_version"] != expected_version:
+        raise VerificationError("qualification release does not match the requested version")
     if artifact_id <= 0 or not token:
         raise VerificationError("GitHub artifact ID or read token is unavailable")
     _record_artifact_binding(token, artifact_id, artifact_zip, record)
@@ -422,7 +450,7 @@ def verify_record(record: dict, artifact_zip: pathlib.Path, artifact_id: int, to
     _check_workflows(token, record)
     identities = {}
     for component, image in record["images"].items():
-        resolved = resolve_ghcr_image(component, image["index_digest"], image["candidate_tag"], record["source"]["sha"])
+        resolved = resolve_ghcr_image(component, image["index_digest"], image["candidate_tag"], record["source"]["sha"], record["release_version"])
         expected = {key: image[key] for key in ("index_digest", "platform_manifest_digest", "config_digest")}
         if resolved != expected:
             raise VerificationError("live Registry image chain differs from the qualification record")
@@ -435,6 +463,7 @@ def main() -> int:
     parser.add_argument("--artifact-zip", required=True)
     parser.add_argument("--artifact-id", type=int, required=True)
     parser.add_argument("--github-token-env", default="GH_TOKEN")
+    parser.add_argument("--version", choices=tuple(PUBLISHER_WORKFLOWS), default="3.2")
     args = parser.parse_args()
     path = os.path.abspath(args.artifact_zip)
     if os.path.islink(path) or not os.path.isfile(path):
@@ -453,7 +482,7 @@ def main() -> int:
                 raise VerificationError("qualification JSON is missing or duplicated")
             record = json.loads(archive.read(records[0]))
         record = _safe_zip_record(data, "candidate-qualification.json", record.get("evidence") or {})
-        identities = verify_record(record, pathlib.Path(path), args.artifact_id, token)
+        identities = verify_record(record, pathlib.Path(path), args.artifact_id, token, args.version)
     except (VerificationError, OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as exc:
         print("DEPLOYMENT_QUALIFICATION=FAIL: " + str(exc), file=sys.stderr)
         return 1

@@ -27,6 +27,12 @@ EVIDENCE_FILES = {
 }
 
 
+PUBLISHER_WORKFLOWS = {
+    "3.2": ".github/workflows/publish-hardwarestatus-3.2-candidate.yml",
+    "3.2.1": ".github/workflows/publish-hardwarestatus-3.2.1-candidate.yml",
+}
+
+
 class QualificationRecordError(ValueError):
     pass
 
@@ -69,8 +75,8 @@ def _scan_vulnerability_count(report: dict) -> tuple[int, int]:
 
 
 def create_record(args: argparse.Namespace) -> dict:
-    if args.version != "3.2" or args.source_branch != "3.0" or args.publisher_ref != "refs/heads/3.0":
-        raise QualificationRecordError("qualification record is restricted to the paired 3.2 line dispatched from 3.0")
+    if args.version not in PUBLISHER_WORKFLOWS or args.source_branch != "3.0" or args.publisher_ref != "refs/heads/3.0":
+        raise QualificationRecordError("qualification record requires a supported paired release dispatched from 3.0")
     for sha in (args.source_sha, args.publisher_workflow_sha, args.ci_sha):
         if not SHA40.fullmatch(sha):
             raise QualificationRecordError("qualification source identity must use full lowercase Git SHAs")
@@ -82,6 +88,8 @@ def create_record(args: argparse.Namespace) -> dict:
         raise QualificationRecordError("workflow run IDs and attempts must be positive")
     if not re.fullmatch(r"\d+", args.pull_request):
         raise QualificationRecordError("merged pull request number is invalid")
+    if args.server_digest == args.client_digest:
+        raise QualificationRecordError("Server and Client must have distinct Registry identities")
     for digest in (args.server_digest, args.client_digest):
         if not SHA256.fullmatch(digest):
             raise QualificationRecordError("both published components require full immutable SHA-256 digests")
@@ -119,7 +127,25 @@ def create_record(args: argparse.Namespace) -> dict:
         vulnerability_counts[component] = {"high": high, "critical": critical}
         if high or critical:
             raise QualificationRecordError("HIGH/CRITICAL Trivy gate did not pass for both images")
-    candidate_tag = "3.2-" + args.source_sha
+    if args.version == "3.2.1":
+        from client_compatibility_contract import CLIENT_3_2
+        extra = {
+            "client_3_2_compatibility": "client-3.2-compatibility.json",
+            "client_3_2_runtime": "hardwarestatus-client-runtime-3.2.json",
+        }
+        for key, filename in extra.items():
+            path = evidence_dir / filename
+            payload = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+            if payload is None or len(payload) > 128 << 20:
+                raise QualificationRecordError("required 3.2 compatibility evidence is missing or oversized")
+            evidence[key] = {"file": filename, "sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
+        compatibility = load_json(evidence_dir / extra["client_3_2_compatibility"])
+        if compatibility != {
+            "status": "passed", "server_image": "ghcr.io/404404/hardwarestatus-server@" + args.server_digest,
+            "server_revision": args.source_sha, "client": CLIENT_3_2,
+        }:
+            raise QualificationRecordError("3.2 compatibility evidence does not match the candidate and trusted Client")
+    candidate_tag = args.version + "-" + args.source_sha
     image_identities = {}
     for component, repository, digest in (
         ("server", "ghcr.io/404404/hardwarestatus-server", args.server_digest),
@@ -140,10 +166,10 @@ def create_record(args: argparse.Namespace) -> dict:
     if args.catalog_schema != 2:
         raise QualificationRecordError("Catalog schema contract is unsupported")
     created_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    return {
+    record = {
         "schema_version": 1,
         "qualification_status": "passed",
-        "release_version": "3.2",
+        "release_version": args.version,
         "release_line": "paired-server-client",
         "candidate_tag": candidate_tag,
         "source": {
@@ -155,7 +181,7 @@ def create_record(args: argparse.Namespace) -> dict:
                    "required_jobs": sorted(CI_JOBS)},
         },
         "publisher": {
-            "workflow": ".github/workflows/publish-hardwarestatus-3.2-candidate.yml",
+            "workflow": PUBLISHER_WORKFLOWS[args.version],
             "workflow_sha": args.publisher_workflow_sha, "ref": args.publisher_ref,
             "run_id": args.publisher_run_id, "run_attempt": args.publisher_run_attempt,
             "event": "workflow_dispatch", "required_jobs": sorted(PUBLISHER_JOBS),
@@ -182,6 +208,9 @@ def create_record(args: argparse.Namespace) -> dict:
         "generated_at": created_at,
         "purpose": "deployment qualification only; not a release tag or production authorization",
     }
+    if args.version == "3.2.1":
+        record["checks"]["client_3_2_compatibility"] = "passed"
+    return record
 
 
 def main() -> int:

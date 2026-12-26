@@ -252,7 +252,7 @@ func TestCollectionDiagnosticsScopeRPSAvailabilityWithoutDegradingUniFi(t *testi
 	}
 }
 
-func TestCollectionDiagnosticsDescribeDisabledCollectors(t *testing.T) {
+func TestCollectionDiagnosticsDistinguishDisabledAndUnreported(t *testing.T) {
 	diagnostics := make([]CollectionDiagnostic, 0, 3)
 	seen := make(map[string]struct{})
 	addCollectionDomainDiagnostic(&diagnostics, seen, "hardware", "hardware", true, true, &ExtensionError{
@@ -268,8 +268,8 @@ func TestCollectionDiagnosticsDescribeDisabledCollectors(t *testing.T) {
 	if len(diagnostics) != 3 {
 		t.Fatalf("unexpected diagnostic count: %#v", diagnostics)
 	}
-	if diagnostics[0].Status != "not_configured" || diagnostics[0].Reason != collectionNotConfiguredReason {
-		t.Fatalf("not_reported collector was not described as disabled: %#v", diagnostics[0])
+	if diagnostics[0].Status != "not_reported" || diagnostics[0].Reason == collectionNotConfiguredReason {
+		t.Fatalf("unreported collector was incorrectly described as disabled: %#v", diagnostics[0])
 	}
 	if diagnostics[1].Status != "not_configured" || diagnostics[1].Reason != collectionNotConfiguredReason {
 		t.Fatalf("not_configured collector was not described as disabled: %#v", diagnostics[1])

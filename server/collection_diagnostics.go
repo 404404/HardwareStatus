@@ -49,10 +49,7 @@ func collectionStatus(present, stale bool, extensionError *ExtensionError) strin
 		case "not_configured":
 			return "not_configured"
 		case "not_reported":
-			// The current unified client uses this explicit error for a
-			// collector disabled in its configuration. Keep source errors
-			// (source_error, snapshot_unavailable, and similar) distinct.
-			return "not_configured"
+			return "not_reported"
 		case "not_installed":
 			return "not_installed"
 		}
@@ -101,10 +98,7 @@ func addCollectionDomainDiagnostic(
 		diagnostic.Source = safeExtensionDiagnostic(extensionError.Source)
 		diagnostic.Field = safeExtensionDiagnostic(field)
 	}
-	if diagnostic.Status == "not_configured" && diagnostic.Reason == "" {
-		diagnostic.Reason = collectionNotConfiguredReason
-	}
-	if extensionError != nil && extensionError.Code == "not_reported" {
+	if diagnostic.Status == "not_configured" {
 		diagnostic.Reason = collectionNotConfiguredReason
 	}
 	appendCollectionDiagnostic(diagnostics, seen, diagnostic)

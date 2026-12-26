@@ -50,6 +50,11 @@ RUNTIME_LABELS = {
         "io.hardwarestatus.runtime.package-source": "alpine-v3.24-main-community",
     },
 }
+SERVER_32_PATCHED_RUNTIME_LABELS = {
+    **RUNTIME_LABELS["server"],
+    "io.hardwarestatus.build.go.version": "1.27.5",
+    "io.hardwarestatus.build.go.base": "golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868",
+}
 
 
 class CandidateStateError(ValueError):
@@ -212,9 +217,13 @@ def validate_image_metadata(
     for key, expected in expected_labels.items():
         if labels.get(key) != expected:
             return False, "label"
+    runtime_labels = RUNTIME_LABELS[component]
+    if (component == "server" and (version == "3.2.1" or (version == "3.2"
+            and labels.get("io.hardwarestatus.build.go.version") == "1.27.5"))):
+        runtime_labels = SERVER_32_PATCHED_RUNTIME_LABELS
     if version.startswith("3.") and any(
         labels.get(key) != expected
-        for key, expected in RUNTIME_LABELS[component].items()
+        for key, expected in runtime_labels.items()
     ):
         return False, "runtime_label"
     created = metadata.get("created")
