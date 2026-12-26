@@ -1,6 +1,6 @@
 # HardwareStatus 3.2.1 维护说明
 
-状态：开发候选，尚未发布。
+发布及部署资格见[部署说明](DEPLOYMENT.md#321-成对候选资格)。
 
 - 缺少 Physical Registry 组件声明时，不再推断客户端版本落后。
 - Docker daemon 的运行状态依据新鲜、成功且计数有效的 Docker API 观测。

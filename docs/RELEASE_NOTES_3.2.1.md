@@ -1,6 +1,6 @@
 # HardwareStatus 3.2.1 maintenance notes
 
-Status: development candidate, unpublished.
+Release and deployment qualification are described in [Deployment](DEPLOYMENT.md#321-paired-candidate-qualification).
 
 - Do not infer an old Client version from a missing Physical Registry collector declaration.
 - Show Docker daemon runtime availability from fresh, successful Docker observations with valid counts.

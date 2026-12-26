@@ -1,6 +1,6 @@
 # HardwareStatus
 
-**3.2.1 maintenance development** corrects component configuration, Docker runtime and disabled Hermes status display. See the [3.2.1 maintenance notes](docs/RELEASE_NOTES_3.2.1.md). The production baseline remains 3.2. The maintenance release is unpublished.
+**3.2.1 maintenance** corrects component configuration, Docker runtime and disabled Hermes status display. See the [3.2.1 maintenance notes](docs/RELEASE_NOTES_3.2.1.md).
 
 [中文 README](README.md) · [中文 documentation](docs/zh-CN/README.md) · [English docs](docs/README.md) · [GitHub](https://github.com/404404/HardwareStatus)
 

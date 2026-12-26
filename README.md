@@ -1,6 +1,6 @@
 # HardwareStatus
 
-**3.2.1 维护开发**修复组件配置缺失提示、Docker 运行状态及 Hermes 禁用状态的展示。详见 [3.2.1 维护说明](docs/zh-CN/RELEASE_NOTES_3.2.1.md)。正式生产基线为 3.2，维护版本尚未发布。
+**3.2.1 维护版本**修复组件配置缺失提示、Docker 运行状态及 Hermes 禁用状态的展示。详见 [3.2.1 维护说明](docs/zh-CN/RELEASE_NOTES_3.2.1.md)。
 
 [English](README_EN.md) · [中文文档](docs/zh-CN/README.md) · [English documentation](docs/README.md) · [GitHub](https://github.com/404404/HardwareStatus)
 
