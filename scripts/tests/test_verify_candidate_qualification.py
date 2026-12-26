@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
 SCRIPT = ROOT / "scripts/verify_candidate_qualification.py"
 SPEC = importlib.util.spec_from_file_location("verify_candidate_qualification", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
@@ -47,8 +48,10 @@ def qualification_record():
     for component, repository in (("server", SERVER), ("client", CLIENT)):
         images[component] = {
             "repository": repository, "candidate_tag": "3.2-" + SOURCE,
-            "index_digest": INDEX, "platform": "linux/amd64", "platform_manifest_digest": MANIFEST,
-            "config_digest": CONFIG, "revision": SOURCE, "reference": repository + "@" + INDEX,
+            "index_digest": INDEX if component == "server" else "sha256:" + "4" * 64,
+            "platform": "linux/amd64", "platform_manifest_digest": MANIFEST,
+            "config_digest": CONFIG, "revision": SOURCE,
+            "reference": repository + "@" + (INDEX if component == "server" else "sha256:" + "4" * 64),
         }
     return {
         "schema_version": 1, "qualification_status": "passed", "release_version": "3.2",
@@ -110,6 +113,43 @@ class VerifyCandidateQualificationTests(unittest.TestCase):
         for invalid in cases:
             with self.subTest(invalid=invalid), self.assertRaises(MODULE.VerificationError):
                 MODULE.validate_record(invalid)
+
+    def test_3_2_1_requires_its_own_workflow_and_bound_compatibility(self):
+        record, payloads = qualification_record()
+        record["release_version"] = "3.2.1"
+        record["candidate_tag"] = "3.2.1-" + SOURCE
+        record["publisher"]["workflow"] = MODULE.PUBLISHER_WORKFLOWS["3.2.1"]
+        for image in record["images"].values():
+            image["candidate_tag"] = record["candidate_tag"]
+        record["checks"]["client_3_2_compatibility"] = "passed"
+        from client_compatibility_contract import CLIENT_3_2
+        evidence = {
+            "client_3_2_compatibility": ("client-3.2-compatibility.json", json.dumps({
+                "status": "passed", "server_revision": SOURCE, "server_image": SERVER + "@" + INDEX,
+                "client": CLIENT_3_2}).encode()),
+            "client_3_2_runtime": ("hardwarestatus-client-runtime-3.2.json", b"{}"),
+        }
+        for key, (filename, data) in evidence.items():
+            payloads[filename] = data
+            record["evidence"][key] = {"file": filename, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+        MODULE.validate_record(record)
+        archive = make_artifact(record, payloads)
+        MODULE._safe_zip_record(archive, "candidate-qualification.json", record["evidence"])
+        with self.assertRaisesRegex(MODULE.VerificationError, "requested version"):
+            MODULE.verify_record(record, pathlib.Path("unused"), 1, "synthetic", "3.2")
+        bad = json.loads(json.dumps(record))
+        bad["publisher"]["workflow"] = MODULE.PUBLISHER_WORKFLOW
+        with self.assertRaises(MODULE.VerificationError):
+            MODULE.validate_record(bad)
+        bad = json.loads(json.dumps(record))
+        del bad["checks"]["client_3_2_compatibility"]
+        with self.assertRaises(MODULE.VerificationError):
+            MODULE.validate_record(bad)
+        bad = json.loads(json.dumps(record))
+        bad["images"]["client"]["index_digest"] = INDEX
+        bad["images"]["client"]["reference"] = CLIENT + "@" + INDEX
+        with self.assertRaises(MODULE.VerificationError):
+            MODULE.validate_record(bad)
 
     def test_registry_resolves_exact_index_manifest_config_and_candidate_tag(self):
         record, _ = qualification_record()
@@ -174,9 +214,10 @@ class VerifyCandidateQualificationTests(unittest.TestCase):
                 run_attempt(300, 1, workflow=MODULE.CI_WORKFLOW, head_sha=SOURCE, event="push", branch="3.0"),
                 {"jobs": [{"name": job, "conclusion": "success"} for job in MODULE.CI_JOBS]},
             ]
-            registry = {"index_digest": INDEX, "platform_manifest_digest": MANIFEST, "config_digest": CONFIG}
+            def registry(component, digest, *_):
+                return {"index_digest": digest, "platform_manifest_digest": MANIFEST, "config_digest": CONFIG}
             with patch.object(MODULE, "_api_json", side_effect=api_values), patch.object(
-                MODULE, "resolve_ghcr_image", return_value=registry
+                MODULE, "resolve_ghcr_image", side_effect=registry
             ):
                 identities = MODULE.verify_record(record, pathlib.Path(stream.name), 1234, "synthetic-read-token")
             self.assertEqual(set(identities), {"server", "client"})

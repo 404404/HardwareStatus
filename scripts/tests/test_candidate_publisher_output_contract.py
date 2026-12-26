@@ -236,6 +236,18 @@ class CandidatePublisherOutputContractTests(unittest.TestCase):
         raw = PUBLISHER_3_2_PATH.read_text(encoding="utf-8")
         self.assertNotIn("refs/heads/3.2", raw)
 
+    def test_3_2_1_publisher_is_paired_and_tests_production_3_2_client(self):
+        path = ROOT / ".github/workflows/publish-hardwarestatus-3.2.1-candidate.yml"
+        workflow = parse_workflow(path)
+        assert_publisher_output_contract(workflow, version="3.2.1")
+        steps = workflow["jobs"]["published-image-validation"]["steps"]
+        pull = next(s for s in steps if s.get("name") == "Pull exact published digests and pinned RC3 compatibility image")
+        self.assertIn("sha256:c1dc030c7c4418412c51841737690ac5d873cbcc54f6bc377dd636f0ed0d72de", pull["run"])
+        upload = next(s for s in steps if "qualification-${{" in s.get("with", {}).get("name", ""))
+        self.assertIn("client-3.2-compatibility.json", upload["with"]["path"])
+        self.assertIn("hardwarestatus-client-runtime-3.2.json", upload["with"]["path"])
+        self.assertEqual(workflow["jobs"]["publish"]["environment"]["name"], "hardwarestatus-3.0-candidate-publish")
+
     def test_3_2_validate_installs_ci_pinned_jsonschema_before_script_tests(self):
         workflow = parse_workflow(PUBLISHER_3_2_PATH)
         ci = parse_workflow(CI_PATH)

@@ -302,3 +302,37 @@ mixed source pair, tampered record, changed tag, unavailable registry digest,
 or missing CI job fails closed. GHCR is not treated as an atomic two-image
 transaction. The qualification record is neither a formal release nor a
 deployment authorization.
+
+## 3.2.1 paired candidate qualification
+
+Dispatch `Publish HardwareStatus 3.2.1 Candidate` from `3.0` with the full
+merged source SHA. The source must be the exact merge commit of a same-repository
+PR with a successful full push CI. The protected publish environment controls
+package writes. The workflow validates both images, their Registry identities,
+SBOMs, vulnerability results and an authenticated smoke with the pinned
+production 3.2 Physical Client. Retain the successful run and its
+`hardwarestatus-3.2.1-qualification-<sha>-<run>-<attempt>` Artifact.
+
+Download the qualification ZIP from that run and verify it with a GitHub
+read token supplied through the environment, never on the command line.
+
+```sh
+python3 scripts/verify_candidate_qualification.py --version 3.2.1 \
+  --artifact-zip qualification.zip --artifact-id "$ARTIFACT_ID"
+```
+
+The verifier checks the Artifact digest and run attempts, exact source CI,
+merged PR and live Registry chains. Use only the two digest-pinned references
+from the verified record. The default verifier version remains 3.2 for
+historical records. Do not deploy local Preview tags.
+
+On RS820, preserve the production Nginx, endpoint, device identities and
+credentials. First validate a full stopped-writer snapshot and its permission
+model using the existing snapshot tooling. Test migration and restoration on an
+isolated copy before starting the new Server. Keep the 3.2 Physical Client
+running until its natural reports and persistence are verified. Upgrade only
+that Client next, and observe at least five distinct collection times. Keep
+the original image references, Compose, configuration and complete snapshot
+for rollback. Stop the new Server before restoring the full old state and
+starting the old Server. Roll back a failed Client independently. Do not change
+GK50, EasyTier or the isolated Virtual Preview as part of this rollout.

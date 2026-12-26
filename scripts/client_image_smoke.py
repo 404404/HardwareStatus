@@ -18,7 +18,7 @@ import tarfile
 import time
 from pathlib import PurePosixPath
 
-from client_compatibility_contract import CLIENT_3_0_1
+from client_compatibility_contract import CLIENT_3_0_1, CLIENT_3_2
 
 
 class SmokeFailure(RuntimeError):
@@ -82,8 +82,13 @@ def _inspect_image(image):
     return result[0]
 
 
-def _inspect_platform_image(image, platform):
-    result = _docker_json("image", "inspect", "--platform", platform, image)
+def _inspect_platform_image(image, platform, store_type="containerd"):
+    # Classic stores have only one local platform per image. Its OS and
+    # architecture are checked below; older Engines lack --platform.
+    if store_type == "classic":
+        result = _docker_json("image", "inspect", image)
+    else:
+        result = _docker_json("image", "inspect", "--platform", platform, image)
     if not isinstance(result, list) or len(result) != 1:
         raise SmokeFailure("expected exactly one local image for the requested platform")
     return result[0]
@@ -140,9 +145,8 @@ def _check_rc3_client_image(image):
     return item
 
 
-def _verify_fixed_3_0_1_registry_identity(image):
+def _verify_fixed_3_0_1_registry_identity(image, expected=CLIENT_3_0_1):
     """Verify the pinned index -> amd64 manifest -> config digest chain."""
-    expected = CLIENT_3_0_1
     if image != expected["image"]:
         raise SmokeFailure("3.0.1 compatibility smoke must use the trusted immutable Client index")
     result = _run(
@@ -229,12 +233,16 @@ def _docker_image_store():
     return {"engine_version": version, "driver": driver, "driver_type": driver_type, "store_type": store_type}
 
 
-def _saved_image_config_digest(image):
+def _saved_image_config_digest(image, store_type="containerd"):
     """Hash the config JSON in the exact platform image exported by Docker."""
     with tempfile.TemporaryDirectory(prefix="hardwarestatus-fixed-client-") as directory:
         archive_path = Path(directory) / "client-image.tar"
+        command = ["docker", "image", "save"]
+        if store_type != "classic":
+            command.extend(["--platform", "linux/amd64"])
+        command.extend(["--output", str(archive_path), image])
         _run(
-            ["docker", "image", "save", "--platform", "linux/amd64", "--output", str(archive_path), image],
+            command,
             timeout=300,
             operation="export the locally loaded fixed Client platform image",
         )
@@ -267,10 +275,9 @@ def _saved_image_config_digest(image):
 
 
 def _validate_fixed_3_0_1_local_identity(
-    image, default_inspection, platform_inspection, store, registry_identity, saved_config_digest,
+    image, default_inspection, platform_inspection, store, registry_identity, saved_config_digest, expected=CLIENT_3_0_1,
 ):
     """Bind a local platform image to fixed index, manifest, and config identities."""
-    expected = CLIENT_3_0_1
     if image != expected["image"]:
         raise SmokeFailure("3.0.1 local identity check requires the trusted immutable Client index")
     if (not isinstance(default_inspection, dict)
@@ -348,15 +355,15 @@ def _validate_fixed_3_0_1_local_identity(
         raise SmokeFailure("locally exported 3.0.1 Client config blob differs from the trusted contract")
 
 
-def verify_fixed_3_0_1_client_identity(image):
+def verify_fixed_3_0_1_client_identity(image, expected=CLIENT_3_0_1):
     """Verify the exact fixed Client in the active Docker store and Registry."""
     store = _docker_image_store()
-    registry_identity = _verify_fixed_3_0_1_registry_identity(image)
+    registry_identity = _verify_fixed_3_0_1_registry_identity(image, expected)
     default_inspection = _inspect_image(image)
-    platform_inspection = _inspect_platform_image(image, "linux/amd64")
-    saved_config_digest = _saved_image_config_digest(image)
+    platform_inspection = _inspect_platform_image(image, "linux/amd64", store["store_type"])
+    saved_config_digest = _saved_image_config_digest(image, store["store_type"])
     _validate_fixed_3_0_1_local_identity(
-        image, default_inspection, platform_inspection, store, registry_identity, saved_config_digest,
+        image, default_inspection, platform_inspection, store, registry_identity, saved_config_digest, expected,
     )
     return {
         "engine_version": store["engine_version"],
@@ -374,6 +381,29 @@ def verify_fixed_3_0_1_client_identity(image):
         "registry_amd64_manifest_digest": registry_identity["amd64_manifest_digest"],
         "registry_config_digest": registry_identity["config_id"],
     }
+
+
+def _create_smoke_network(name):
+    # Explicit subnets support static addresses on older Docker Engines.
+    probe = name + "-allocation"
+    _run(["docker", "network", "create", "--internal", probe], operation="allocate isolated smoke subnet")
+    try:
+        data = _docker_json("network", "inspect", probe)[0]
+        configs = (data.get("IPAM") or {}).get("Config") or []
+        subnets = [ipaddress.ip_network(item["Subnet"], strict=False) for item in configs if item.get("Subnet")]
+        ipv4 = [subnet for subnet in subnets if subnet.version == 4]
+        if len(ipv4) != 1 or ipv4[0].num_addresses < 8:
+            raise SmokeFailure("Docker did not allocate one usable isolated IPv4 subnet")
+        subnet = str(ipv4[0])
+        gateways = [item.get("Gateway") for item in configs if item.get("Subnet") == subnet]
+        if len(gateways) != 1 or not gateways[0] or ipaddress.ip_address(gateways[0]) not in ipv4[0]:
+            raise SmokeFailure("Docker did not allocate a valid isolated gateway")
+        gateway = gateways[0]
+    finally:
+        _run(["docker", "network", "rm", probe], operation="release isolated smoke subnet allocation")
+    # A concurrent allocation is rejected by Docker. Never reuse another network.
+    _run(["docker", "network", "create", "--internal", "--subnet", subnet, "--gateway", gateway, name],
+         operation="create isolated smoke network with explicit subnet")
 
 
 def _network_addresses(network):
@@ -1267,8 +1297,8 @@ def _preflight_client_runtime(image, secret_volume_name, client_env):
 
 def run_smoke(arguments):
     server_image = _check_image(arguments.server_image, "server", arguments)
-    if arguments.client_baseline_3_0 and arguments.client_baseline_3_0_1:
-        raise SmokeFailure("only one fixed server-only Client baseline may be selected")
+    if sum(bool(x) for x in (arguments.client_baseline_3_0, arguments.client_baseline_3_0_1, arguments.client_baseline_3_2)) > 1:
+        raise SmokeFailure("only one fixed Client baseline may be selected")
     if arguments.client_baseline_3_0:
         if (arguments.client_image != BASELINE_3_0_CLIENT
                 or arguments.client_version != "3.0"
@@ -1276,16 +1306,16 @@ def run_smoke(arguments):
                 or arguments.catalog_revision != BASELINE_3_0_CATALOG_REVISION
                 or arguments.catalog_sha256 != BASELINE_3_0_CATALOG_SHA256):
             raise SmokeFailure("server-only compatibility smoke must use the pinned production 3.0 Client and Catalog")
-    if arguments.client_baseline_3_0_1:
-        if (arguments.client_image != CLIENT_3_0_1["image"]
-                or arguments.client_version != CLIENT_3_0_1["version"]
-                or arguments.client_source_sha != CLIENT_3_0_1["revision"]
-                or arguments.catalog_revision != CLIENT_3_0_1["catalog_revision"]
-                or arguments.catalog_schema_version != CLIENT_3_0_1["catalog_schema_version"]
-                or arguments.catalog_sha256 != CLIENT_3_0_1["catalog_sha256"]):
-            raise SmokeFailure("3.0.1 compatibility smoke must use the trusted production Client and Catalog")
-    if arguments.client_baseline_3_0_1:
-        identity = verify_fixed_3_0_1_client_identity(arguments.client_image)
+    fixed = CLIENT_3_0_1 if arguments.client_baseline_3_0_1 else CLIENT_3_2 if arguments.client_baseline_3_2 else None
+    if fixed and (arguments.client_image != fixed["image"]
+            or arguments.client_version != fixed["version"]
+            or arguments.client_source_sha != fixed["revision"]
+            or arguments.catalog_revision != fixed["catalog_revision"]
+            or arguments.catalog_schema_version != fixed["catalog_schema_version"]
+            or arguments.catalog_sha256 != fixed["catalog_sha256"]):
+        raise SmokeFailure("compatibility smoke must use the trusted production Client and Catalog")
+    if fixed:
+        identity = verify_fixed_3_0_1_client_identity(arguments.client_image, fixed)
         client_image = _check_image(
             arguments.client_image, "client", arguments,
             inspected_image=identity["inspected_image"],
@@ -1362,10 +1392,7 @@ def run_smoke(arguments):
             _populate_client_secret_volume(
                 arguments.client_image, client_secrets, secret_volume_name
             )
-            _run(
-                ["docker", "network", "create", "--internal", network_name],
-                operation="create isolated internal smoke network",
-            )
+            _create_smoke_network(network_name)
             network_created = True
             server_ip, proxy_ip = _network_addresses(network_name)
 
@@ -1532,6 +1559,7 @@ def parse_args(argv):
     baseline_group = parser.add_mutually_exclusive_group()
     baseline_group.add_argument("--client-baseline-3-0", action="store_true")
     baseline_group.add_argument("--client-baseline-3-0-1", action="store_true")
+    baseline_group.add_argument("--client-baseline-3-2", action="store_true")
     parser.add_argument("--catalog-revision", required=True)
     parser.add_argument("--catalog-schema-version", required=True, type=int)
     parser.add_argument("--catalog-sha256", required=True)

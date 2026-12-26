@@ -166,3 +166,29 @@ GH_TOKEN="$(gh auth token)" python3 scripts/verify_candidate_qualification.py \
 ```
 
 必须使用 Artifact 接口下载的原始 ZIP，不能替换为复制出的 JSON 或重新打包文件。缺失/失败/取消的 attempt、部分发布、源码混配、记录篡改、候选 tag 改指、Registry digest 不可用或缺少 CI Job 均 fail closed。GHCR 不被假设为双镜像原子事务。资格记录不是正式版本或部署授权。
+
+## 3.2.1 成对候选资格
+
+从 `3.0` 分支以完整合并源码 SHA 触发
+`Publish HardwareStatus 3.2.1 Candidate`。源码必须是同仓库 PR 的精确合并提交，
+且该提交的完整 push CI 已通过。镜像写入由受保护的发布环境审批。工作流验证两张
+镜像、Registry 身份、SBOM、漏洞门禁及固定 3.2 Physical Client 的认证上报。
+保留成功运行及其 `hardwarestatus-3.2.1-qualification-<sha>-<run>-<attempt>` Artifact。
+
+从该运行下载资格 ZIP，通过环境变量提供 GitHub 只读 Token，勿将其放入命令行。
+
+```sh
+python3 scripts/verify_candidate_qualification.py --version 3.2.1 \
+  --artifact-zip qualification.zip --artifact-id "$ARTIFACT_ID"
+```
+
+验证工具检查 Artifact 摘要、运行次数、精确源码 CI、已合并 PR 及在线 Registry
+身份链。仅使用已验证记录中的两个完整 digest。验证历史记录时默认版本仍为 3.2。
+禁止将本地 Preview 标签用于生产。
+
+RS820 保留生产 Nginx、入口、设备身份及凭据。使用现有快照工具，在 Server 停写后
+验证完整快照和权限模型，先在隔离副本演练迁移及恢复。先升级 Server，保留 3.2
+Physical Client 并验证自然上报及持久化，再单独升级该 Client，观察至少五个不同采集
+时间。保留原镜像、Compose、配置及完整快照。回滚时先停止新版 Server，再恢复完整
+旧状态并启动旧 Server。单个 Client 失败时独立回滚。本次不修改 GK50、EasyTier 或
+隔离 Virtual Preview。
