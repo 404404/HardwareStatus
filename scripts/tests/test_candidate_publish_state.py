@@ -566,6 +566,18 @@ class CandidatePublishStateTests(unittest.TestCase):
         self.assertIn(f"GO_TOOLCHAIN_VERSION={version}", workflow)
         self.assertIn(f"io.hardwarestatus.build.go.version={version}", workflow)
 
+    def test_three_two_patched_server_runtime_requires_matching_base(self):
+        server = metadata("server", version="3.2")
+        server["labels"].update(MODULE.SERVER_32_PATCHED_RUNTIME_LABELS)
+        valid, reason = MODULE.validate_image_metadata(server, component="server", source_sha=SOURCE_SHA,
+            version="3.2", catalog_revision=CATALOG_REVISION, catalog_schema_version=2, catalog_sha256=CATALOG_SHA)
+        self.assertTrue(valid, reason)
+        server["labels"]["io.hardwarestatus.build.go.base"] = MODULE.RUNTIME_LABELS["server"]["io.hardwarestatus.build.go.base"]
+        valid, reason = MODULE.validate_image_metadata(server, component="server", source_sha=SOURCE_SHA,
+            version="3.2", catalog_revision=CATALOG_REVISION, catalog_schema_version=2, catalog_sha256=CATALOG_SHA)
+        self.assertFalse(valid)
+        self.assertEqual(reason, "runtime_label")
+
     def test_three_zero_validation_rejects_missing_or_wrong_go_module_directory(self):
         publisher_path = ROOT / ".github/workflows/publish-hardwarestatus-3.0-candidate.yml"
         publisher = parse_workflow(publisher_path)
