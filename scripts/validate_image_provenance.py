@@ -237,6 +237,10 @@ def validate_runtime_labels(config: dict, *, component: str, version: str) -> No
     if component == "server" and version == PREVIEW_VERSION:
         expected = SERVER_PREVIEW_RUNTIME_LABELS
     labels = config.get("Labels") or {}
+    # Published 3.2 images retain the original pin. New 3.2 candidates use
+    # the patched compiler, and must declare its matching immutable base.
+    if component == "server" and version == "3.2" and labels.get("io.hardwarestatus.build.go.version") == "1.27.5":
+        expected = SERVER_PREVIEW_RUNTIME_LABELS
     mismatches = [key for key, value in expected.items() if labels.get(key) != value]
     if mismatches:
         raise ValidationError(
