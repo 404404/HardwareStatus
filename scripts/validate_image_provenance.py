@@ -38,6 +38,11 @@ SERVER_RUNTIME_LABELS = {
     "io.hardwarestatus.build.go.base": "golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280",
     "io.hardwarestatus.build.goamd64": "v1",
 }
+SERVER_PREVIEW_RUNTIME_LABELS = {
+    **SERVER_RUNTIME_LABELS,
+    "io.hardwarestatus.build.go.version": "1.27.5",
+    "io.hardwarestatus.build.go.base": "golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868",
+}
 CLIENT_RUNTIME_LABELS = {
     "io.hardwarestatus.runtime.alpine": "3.24.4",
     "io.hardwarestatus.runtime.base": "alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
@@ -229,6 +234,8 @@ def validate_runtime_labels(config: dict, *, component: str, version: str) -> No
     if not version.startswith("3."):
         return
     expected = SERVER_RUNTIME_LABELS if component == "server" else CLIENT_RUNTIME_LABELS
+    if component == "server" and version == PREVIEW_VERSION:
+        expected = SERVER_PREVIEW_RUNTIME_LABELS
     labels = config.get("Labels") or {}
     mismatches = [key for key, value in expected.items() if labels.get(key) != value]
     if mismatches:
