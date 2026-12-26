@@ -1232,8 +1232,9 @@ function collectorRuntimeState(device, name){
   if(configuration === 'not_applicable') return 'not_applicable';
   const domain = componentEvidenceObject(device, name);
   if(domain.error?.code === 'not_configured') return 'disabled';
-  if(device?.stale === true || domain.stale === true || domain.error) return 'not_observed';
+  if(device?.stale === true || domain.stale === true) return 'not_observed';
   if(name === 'docker'){
+    if(domain.error) return 'not_observed';
     // A successful, fresh Docker API response proves the daemon answered.
     // Zero running containers is valid and does not mean the daemon stopped.
     const validCounts = Number.isSafeInteger(domain.running) && Number.isSafeInteger(domain.total)
@@ -1278,7 +1279,7 @@ function collectorDataEvidence(device, name){
   const stale = domain.stale === true || statuses.includes('stale');
   if(domain.error?.code === 'not_configured' || domain.status === 'not_configured' || statuses.includes('not_configured'))
     return {state: 'disabled', stale: false};
-  if(domain.error?.code === 'not_installed' || statuses.includes('not_installed') || statuses.includes('unsupported'))
+  if(domain.error?.code === 'not_installed' || statuses.includes('not_installed'))
     return {state: 'not_applicable', stale: false};
   const notReported = domain.error?.code === 'not_reported' || statuses.includes('not_reported');
   const hasCollectionDiagnostic = statuses.some(value => !['not_reported', 'not_observed'].includes(value));

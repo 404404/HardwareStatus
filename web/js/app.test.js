@@ -155,12 +155,27 @@ async function run(){
     {domain: 'unifi', component: 'api', status: 'degraded'}
   ], configured_collectors: ['unifi'], unifi: {status: 'available'}};
   assert.equal(app.collectorDataState(mixedSameComponent, 'unifi'), 'partial');
+  const unsupportedEndpoint = {...mixedSameComponent, unifi: {
+    status: 'partial', updated_at: '2026-12-07T00:00:00Z', error: {code: 'api_partial_failure'}
+  }, collection_diagnostics: [
+    {domain: 'unifi', component: 'api', status: 'unsupported'},
+    {domain: 'unifi', component: 'unifi', status: 'degraded'}
+  ]};
+  assert.equal(app.collectorDataState(unsupportedEndpoint, 'unifi'), 'partial');
+  assert.equal(app.collectorDataState({...unsupportedEndpoint, unifi: {}, collection_diagnostics: [
+    {domain: 'unifi', component: 'api', status: 'unsupported'}
+  ]}, 'unifi'), 'not_applicable');
   const failedStaleComponent = {...mixedSameComponent, collection_diagnostics: [
     {domain: 'unifi', component: 'api', status: 'unavailable'}
   ], unifi: {status: 'unavailable', stale: true}};
   assert.match(app.globalComponentRows(failedStaleComponent), /采集失败 · 另有过期数据/);
   assert.equal(app.collectorRuntimeState({...virtualDevice, configured_collectors: ['lucky'], lucky: {service: {state: 'stopped'}}}, 'lucky'), 'failed');
   assert.equal(app.collectorRuntimeState({...virtualDevice, configured_collectors: ['easytier'], easytier: {node: {state: 'running'}}}, 'easytier'), 'running');
+  const partialEasyTier = {...virtualDevice, configured_collectors: ['easytier'], easytier: {
+    node: {state: 'running'}, stale: false, error: {code: 'partial_failure'}
+  }};
+  assert.equal(app.collectorRuntimeState(partialEasyTier, 'easytier'), 'running');
+  assert.equal(app.collectorRuntimeState({...partialEasyTier, easytier: {...partialEasyTier.easytier, stale: true}}, 'easytier'), 'not_observed');
   assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {api: {telemetry: {controller: {state: 'offline'}}}}}, 'unifi'), 'failed');
   assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {api: {telemetry: {controller: {state: 'online'}}}}}, 'unifi'), 'running');
   assert.equal(app.collectorRuntimeState({...virtualDevice, unifi: {api: {telemetry: {}}}}, 'unifi'), 'not_observed');
