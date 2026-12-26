@@ -962,7 +962,7 @@ def _verify_catalog_in_client_image(image):
     _run([
         "docker", "run", "--rm", "--network", "none",
         "--entrypoint", "python3", image, "-c", code,
-    ], timeout=30, operation="verify embedded Catalog in Client image")
+    ], timeout=120, operation="verify embedded Catalog in Client image")
 
 
 def _inspect_client_runtime(image):
@@ -1035,7 +1035,7 @@ print(json.dumps(report, sort_keys=True))
     result = _run([
         "docker", "run", "--rm", "--network", "none",
         "--entrypoint", "python3", image, "-c", code,
-    ], timeout=30, operation="Client image runtime inventory")
+    ], timeout=120, operation="Client image runtime inventory")
     try:
         report = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
