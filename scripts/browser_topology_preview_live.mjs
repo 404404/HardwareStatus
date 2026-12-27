@@ -24,7 +24,7 @@ try {
   for(const [width,height,name] of [[1280,720,'1280'],[1440,900,'1440'],[1920,1080,'1920'],
     [2560,1440,'2560'],[3440,1440,'3440'],[5120,2160,'5120'],[820,850,'tablet'],[390,844,'mobile']]){
     await page.setViewportSize({width,height});
-    const response=await page.goto(origin+'/#devices',{waitUntil:'networkidle'});
+    const response=await page.goto(origin+'/?review='+name+'#devices',{waitUntil:'networkidle'});
     assert.equal(response.status(),200);
     await page.locator('#topologyView:not([hidden]) .topology-card').first().waitFor();
     await page.locator('#topologyPreviewNotice:not([hidden])').waitFor();
@@ -67,6 +67,7 @@ try {
   }
   await page.setViewportSize({width:1440,height:900});
   await page.goto(origin+'/#devices',{waitUntil:'networkidle'});
+  await page.locator('#globalTokensSummary:not([hidden])').waitFor();
   await page.locator('[data-lang-toggle]').click();
   await page.getByRole('heading',{name:'Infrastructure topology'}).waitFor();
   await page.locator('#themeButton').click();

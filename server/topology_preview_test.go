@@ -167,9 +167,26 @@ func TestTopologyPreviewServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.opts.KeystoneStatusPath = filepath.Join(t.TempDir(), "keystone.json")
+	// The preview never starts background workers. Enable only the cached
+	// synthetic Tokens view so navigation can be reviewed without an upstream.
+	app.tokens.mu.Lock()
+	app.tokens.config.Enabled, app.tokens.config.Username = true, "preview-demo"
+	app.tokens.mu.Unlock()
 	seed := func() {
 		now := time.Now().UTC()
 		stamp := now.Format(time.RFC3339)
+		total, daily, rank, cost := int64(1200000), int64(42000), int64(42), 1.25
+		day := now.Format("2006-01-02")
+		app.tokens.mu.Lock()
+		app.tokens.state = TokensStateDocument{SchemaVersion: tokensStateSchemaVersion,
+			Collector: TokensCollectorState{Status: "available", LastSuccessAt: &now, MissingFields: []string{}},
+			LastGoodSnapshot: &TokensSnapshot{Source: "synthetic-preview", CollectedAt: now,
+				Account:           TokensAccount{Username: "preview-demo", Visibility: "public", Rank: &rank},
+				Totals:            TokensUsage{TotalTokens: &total, EstimatedCost: &cost},
+				UpstreamRanges:    TokensRanges{ChartRange: TokensDateRange{Start: &day, End: &day}},
+				HistoryWindowDays: 90, DailyRecords: []TokensDailyRecord{{Date: day, Usage: TokensUsage{TotalTokens: &daily}}},
+			}}
+		app.tokens.mu.Unlock()
 		app.nodeMu.Lock()
 		for id, node := range app.nodes {
 			if id == "host-unseen" || id == "host-disabled" {
