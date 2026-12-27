@@ -23,12 +23,18 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from client_compatibility_contract import compatibility_evidence_names, release_client_baseline
+
 
 REPOSITORY = "404404/HardwareStatus"
 SOURCE_BRANCH = "3.0"
 PUBLISHER_WORKFLOWS = {
     "3.2": ".github/workflows/publish-hardwarestatus-3.2-candidate.yml",
     "3.2.1": ".github/workflows/publish-hardwarestatus-3.2.1-candidate.yml",
+    "3.2.2": ".github/workflows/publish-hardwarestatus-3.2.2-candidate.yml",
 }
 PUBLISHER_WORKFLOW = PUBLISHER_WORKFLOWS["3.2"]
 CI_WORKFLOW = ".github/workflows/ci.yml"
@@ -191,8 +197,9 @@ def _safe_zip_record(data: bytes, expected_name: str, hashes: dict) -> dict:
         if not isinstance(record, dict):
             raise VerificationError("qualification record has an invalid JSON shape")
         expected_keys = {"runtime", "server_sbom", "client_sbom", "server_vulnerabilities", "client_vulnerabilities"}
-        if record.get("release_version") == "3.2.1":
-            expected_keys.update({"client_3_2_compatibility", "client_3_2_runtime"})
+        baseline = release_client_baseline(record.get("release_version"))
+        if baseline:
+            expected_keys.update(compatibility_evidence_names(baseline)[:2])
         if set(hashes) != expected_keys:
             raise VerificationError("qualification evidence inventory is invalid")
         evidence_names = set()
@@ -211,10 +218,9 @@ def _safe_zip_record(data: bytes, expected_name: str, hashes: dict) -> dict:
             payload = archive.read(evidence_name)
             if hashlib.sha256(payload).hexdigest() != item.get("sha256") or len(payload) != item.get("size"):
                 raise VerificationError("qualification evidence hash differs from its record")
-            if key == "client_3_2_compatibility":
-                from client_compatibility_contract import CLIENT_3_2
+            if baseline and key == compatibility_evidence_names(baseline)[0]:
                 expected = {"status": "passed", "server_revision": record["source"]["sha"],
-                            "server_image": record["images"]["server"]["reference"], "client": CLIENT_3_2}
+                            "server_image": record["images"]["server"]["reference"], "client": baseline}
                 if json.loads(payload) != expected:
                     raise VerificationError("3.2 compatibility evidence is not bound to the qualified pair")
         actual_files = {name for name in names if not name.endswith("/")}
@@ -406,8 +412,9 @@ def validate_record(record: dict) -> None:
     required_checks = {"published_digest_provenance", "device_v2_authenticated_smoke", "client_3_0_1_compatibility",
                        "client_3_0_compatibility", "rc3_compatibility", "server_persistence_restart_recovery",
                        "runtime_and_catalog", "spdx_sbom", "trivy_high_critical"}
-    if record["release_version"] == "3.2.1":
-        required_checks.add("client_3_2_compatibility")
+    baseline = release_client_baseline(record["release_version"])
+    if baseline:
+        required_checks.add(compatibility_evidence_names(baseline)[0])
     if not isinstance(checks, dict) or any(checks.get(key) != "passed" for key in required_checks):
         raise VerificationError("qualification record is missing a required post-publication check")
     if checks.get("trivy_version") != "0.76.2" or not isinstance(checks.get("trivy_database"), dict):
@@ -422,8 +429,8 @@ def validate_record(record: dict) -> None:
         raise VerificationError("qualification record does not prove zero HIGH/CRITICAL findings")
     evidence = record.get("evidence")
     expected_evidence = {"runtime", "server_sbom", "client_sbom", "server_vulnerabilities", "client_vulnerabilities"}
-    if record["release_version"] == "3.2.1":
-        expected_evidence.update({"client_3_2_compatibility", "client_3_2_runtime"})
+    if baseline:
+        expected_evidence.update(compatibility_evidence_names(baseline)[:2])
     if not isinstance(evidence, dict) or set(evidence) != expected_evidence:
         raise VerificationError("qualification record evidence inventory is incomplete")
     expected_files = {
@@ -433,6 +440,9 @@ def validate_record(record: dict) -> None:
         "client_3_2_compatibility": "client-3.2-compatibility.json",
         "client_3_2_runtime": "hardwarestatus-client-runtime-3.2.json",
     }
+    if baseline:
+        compatibility_key, runtime_key, compatibility_file, runtime_file = compatibility_evidence_names(baseline)
+        expected_files.update({compatibility_key: compatibility_file, runtime_key: runtime_file})
     for key, item in evidence.items():
         if (not isinstance(item, dict) or item.get("file") != expected_files[key] or not isinstance(item.get("file"), str)
                 or not re.fullmatch(r"[0-9a-f]{64}", str(item.get("sha256", "")))

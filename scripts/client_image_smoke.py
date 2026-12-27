@@ -18,7 +18,7 @@ import tarfile
 import time
 from pathlib import PurePosixPath
 
-from client_compatibility_contract import CLIENT_3_0_1, CLIENT_3_2
+from client_compatibility_contract import CLIENT_3_0_1, CLIENT_3_2, CLIENT_3_2_1
 
 
 class SmokeFailure(RuntimeError):
@@ -1297,7 +1297,7 @@ def _preflight_client_runtime(image, secret_volume_name, client_env):
 
 def run_smoke(arguments):
     server_image = _check_image(arguments.server_image, "server", arguments)
-    if sum(bool(x) for x in (arguments.client_baseline_3_0, arguments.client_baseline_3_0_1, arguments.client_baseline_3_2)) > 1:
+    if sum(bool(x) for x in (arguments.client_baseline_3_0, arguments.client_baseline_3_0_1, arguments.client_baseline_3_2, arguments.client_baseline_3_2_1)) > 1:
         raise SmokeFailure("only one fixed Client baseline may be selected")
     if arguments.client_baseline_3_0:
         if (arguments.client_image != BASELINE_3_0_CLIENT
@@ -1306,7 +1306,9 @@ def run_smoke(arguments):
                 or arguments.catalog_revision != BASELINE_3_0_CATALOG_REVISION
                 or arguments.catalog_sha256 != BASELINE_3_0_CATALOG_SHA256):
             raise SmokeFailure("server-only compatibility smoke must use the pinned production 3.0 Client and Catalog")
-    fixed = CLIENT_3_0_1 if arguments.client_baseline_3_0_1 else CLIENT_3_2 if arguments.client_baseline_3_2 else None
+    fixed = (CLIENT_3_0_1 if arguments.client_baseline_3_0_1 else
+             CLIENT_3_2 if arguments.client_baseline_3_2 else
+             CLIENT_3_2_1 if arguments.client_baseline_3_2_1 else None)
     if fixed and (arguments.client_image != fixed["image"]
             or arguments.client_version != fixed["version"]
             or arguments.client_source_sha != fixed["revision"]
@@ -1560,6 +1562,7 @@ def parse_args(argv):
     baseline_group.add_argument("--client-baseline-3-0", action="store_true")
     baseline_group.add_argument("--client-baseline-3-0-1", action="store_true")
     baseline_group.add_argument("--client-baseline-3-2", action="store_true")
+    baseline_group.add_argument("--client-baseline-3-2-1", action="store_true")
     parser.add_argument("--catalog-revision", required=True)
     parser.add_argument("--catalog-schema-version", required=True, type=int)
     parser.add_argument("--catalog-sha256", required=True)

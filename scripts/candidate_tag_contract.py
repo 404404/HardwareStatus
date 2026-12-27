@@ -24,6 +24,7 @@ RELEASE_COMPONENTS = {
     "3.1": ("server",),
     "3.2": ("server", "client"),
     "3.2.1": ("server", "client"),
+    "3.2.2": ("server", "client"),
 }
 
 
