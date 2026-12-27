@@ -98,6 +98,7 @@ func DecodeTopology(data []byte, registry *contracts.DeviceRegistry) (*Topology,
 	roots := 0
 	targets := make(map[string]bool)
 	physicalBindings := make(map[string]bool)
+	collectorBindings := make(map[string]string)
 	for i := range topology.Nodes {
 		node := &topology.Nodes[i]
 		fail := func(reason string) (*Topology, error) { return nil, fmt.Errorf("node %d: %s", i, reason) }
@@ -216,6 +217,15 @@ func DecodeTopology(data []byte, registry *contracts.DeviceRegistry) (*Topology,
 				if !found {
 					return fail("target is not registered for virtual client")
 				}
+			}
+			// A device projection has one domain per collector. It cannot prove
+			// two different targets for the same collector at the same time.
+			if node.Type != "device" {
+				key := binding.DeviceID + "/" + node.Collector
+				if previous, exists := collectorBindings[key]; exists && previous != node.TargetID {
+					return fail("collector binding used for multiple targets")
+				}
+				collectorBindings[key] = node.TargetID
 			}
 		}
 	}

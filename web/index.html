@@ -6,7 +6,7 @@
     <meta name="description" content="HardwareStatus 多设备云监控面板" />
     <title>HardwareStatus</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-    <link rel="stylesheet" href="css/app.css?v=20261207-2" />
+    <link rel="stylesheet" href="css/app.css?v=20261227-3" />
 </head>
 <body>
     <header class="topbar">
@@ -31,6 +31,7 @@
         </nav>
         <div class="actions">
             <span id="lastUpdate" class="last-update">上次刷新 -</span>
+            <button id="themeButton" type="button" class="tool-button" aria-label="切换深浅主题">浅色</button>
             <button id="refreshButton" type="button" class="tool-button refresh-button" title="刷新数据" aria-label="刷新数据">
                 <span class="refresh-icon" aria-hidden="true">&#8635;</span>
                 <span class="sr-only">刷新数据</span>
@@ -49,9 +50,9 @@
                 </div>
             </div>
             <div id="deviceGroups" class="device-groups" aria-labelledby="deviceSelectorLabel">
-                <h2 id="deviceSelectorLabel">物理客户端</h2>
+                <h2 id="deviceSelectorLabel">完整客户端</h2>
                 <div id="physicalDeviceButtons" class="device-buttons" role="group" aria-label="物理客户端"></div>
-                <h2 id="virtualDeviceHeading">虚拟客户端</h2>
+                <h2 id="virtualDeviceHeading">采集客户端</h2>
                 <div id="virtualDeviceButtons" class="device-buttons" role="group" aria-label="虚拟客户端"></div>
             </div>
             <div id="deviceButtons" class="sr-only" aria-hidden="true"></div>
@@ -78,13 +79,24 @@
                 <button id="deviceDiagnosticsButton" type="button" class="tool-button device-diagnostics-button" aria-haspopup="dialog">设备信息</button>
             </section>
             <section id="devicesPage" class="page-panel global-devices-page" role="tabpanel" aria-labelledby="devicesTab" data-page="devices">
+                <div id="topologyControls" class="topology-controls" hidden>
+                    <button type="button" class="tool-button" data-view-toggle>设备列表</button>
+                    <button type="button" class="tool-button" data-lang-toggle>English</button>
+                </div>
+                <p id="topologyWarning" class="topology-muted" role="status" hidden></p>
+                <section id="topologyView" class="topology-view" aria-labelledby="topologyTitle" hidden>
+                    <h1 id="topologyTitle">基础设施拓扑</h1>
+                    <div class="topology-canvas"></div>
+                </section>
+                <div id="legacyDeviceOverview">
                 <div id="globalPhysicalDevices" class="global-device-section" hidden>
-                    <h1>物理客户端</h1>
+                    <h1>完整客户端</h1>
                     <div id="globalPhysicalCards" class="global-device-grid"></div>
                 </div>
                 <div id="globalVirtualDevices" class="global-device-section" hidden>
-                    <h1>虚拟客户端</h1>
+                    <h1>采集客户端</h1>
                     <div id="globalVirtualCards" class="global-device-grid"></div>
+                </div>
                 </div>
                 <p id="globalModuleStatus" class="global-module-status" role="status" aria-live="polite" hidden></p>
                 <section id="globalTokensSummary" class="tokens-summary-card" role="button" tabindex="0" aria-label="打开 Tokens.ci 详情" hidden></section>
@@ -329,6 +341,7 @@
         <span id="serverBuildFooter">HardwareStatus · 服务端版本未观测</span>
     </footer>
 
-    <script src="js/app.js?v=20261207-2" defer></script>
+    <script src="js/topology.js?v=20261227-3" defer></script>
+    <script src="js/app.js?v=20261227-3" defer></script>
 </body>
 </html>

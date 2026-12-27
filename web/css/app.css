@@ -492,3 +492,48 @@ table.modal-data-table th,table.modal-data-table td{padding:.6rem .7rem;font-siz
     .device-header strong{font-size:15px}
     .device-header .device-diagnostics-button{padding:0 .45rem;font-size:11px}
 }
+
+/* Topology uses the existing panel colors and resource rings. */
+.dashboard-layout.has-topology{grid-template-columns:minmax(0,1fr)}
+.has-topology .dashboard-main{max-width:1800px}
+.topology-controls{display:flex;justify-content:flex-end;gap:.5rem;flex-wrap:wrap;margin-bottom:.75rem}
+.topology-view{min-width:0}
+.topology-view h1{font-size:1.2rem;margin:0 0 1rem}
+.topology-canvas{position:relative;display:grid;grid-template-columns:minmax(110px,.55fr) minmax(185px,1fr) minmax(240px,1.25fr) minmax(185px,1fr);column-gap:36px;row-gap:12px;grid-auto-rows:minmax(64px,auto);align-items:center;isolation:isolate;min-width:0}
+.topology-canvas.has-skip-lines{padding-bottom:calc(18px + var(--lanes,1)*7px)}
+.topology-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1;overflow:visible}
+.topology-lines path{fill:none;stroke:var(--neutral);stroke-width:1.5;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.topology-card{min-width:0;align-self:center;border:1px solid var(--border);border-radius:var(--radius);background:var(--panel);padding:.8rem;display:flex;flex-direction:column;gap:.65rem;overflow-wrap:anywhere}
+.topology-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:.45rem;min-width:0;flex-wrap:wrap}
+.topology-card-head>div{min-width:0;display:flex;flex-direction:column;gap:.15rem}
+.topology-card-head small,.topology-meta>span,.topology-muted,.topology-source{color:var(--text-dim);font-size:12px}
+.topology-card-head strong{font-size:15px}
+.topology-badge{display:inline-flex;align-items:center;gap:.3rem;font-size:11px;white-space:normal}
+.topology-meta{display:flex;flex-direction:column;gap:.2rem;min-width:0}
+.topology-meta code{font-size:12px;white-space:normal;overflow-wrap:anywhere}
+.topology-rings{gap:.2rem;padding:.2rem 0 1rem}
+.topology-rings .resource-ring{width:60px;height:60px}
+.topology-rings .resource-ring::before{inset:6px}
+.topology-rates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem;border-top:1px solid var(--border);padding-top:.6rem;font-size:12px;color:var(--text-dim)}
+.topology-rates span{display:flex;flex-direction:column}
+.topology-rates b{color:var(--text);font-variant-numeric:tabular-nums}
+.topology-wans{display:flex;flex-direction:column;gap:.45rem}
+.topology-wan{display:grid;grid-template-columns:minmax(0,.7fr) minmax(0,1fr);gap:.2rem .45rem;padding:.4rem 0;border-top:1px solid var(--border);font-size:12px}
+.topology-wan small{grid-column:1/-1;color:var(--text-dim)}
+.topology-card p{margin:0}
+.topology-components{font-size:12px;min-width:0}
+.topology-components summary{cursor:pointer;color:var(--text-dim)}
+.topology-components .global-component-list{margin-top:.5rem;grid-template-columns:repeat(3,minmax(0,1fr))}
+.topology-detail{align-self:flex-start;border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--accent-glow);background:var(--bg-alt);padding:.25rem .55rem;cursor:pointer;font-size:12px}
+.topology-detail:focus-visible,.topology-controls button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:1099px){
+  .topology-canvas,.topology-canvas.has-skip-lines{display:flex;flex-direction:column;align-items:stretch;gap:.65rem;padding:0}
+  .topology-lines{display:none}
+  .topology-card{align-self:stretch;margin-inline-start:calc(var(--depth,0)*.6rem)}
+}
+@media(max-width:480px){
+  .topology-card{padding:.65rem}
+  .topology-rings .resource-ring{width:54px;height:54px}
+}
+.global-client-kind{color:var(--text-dim);font-size:12px}
+.topology-internet{align-self:start}

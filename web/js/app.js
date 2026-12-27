@@ -1332,12 +1332,27 @@ function globalComponentRows(device){
   }).join('')}</div>`;
 }
 
+function topologyComponentEvidence(device){
+  const names = deviceConfiguredCollectors(device);
+  if(device?.client_type !== 'virtual' && Array.isArray(device?.configured_collectors) &&
+    !device.configured_collectors.includes('hermes') && !names.includes('hermes')) names.push('hermes');
+  return names.map(name => ({name, runtime:collectorRuntimeState(device, name),
+    collection:collectorDataEvidence(device, name).state}));
+}
+
 function resourceRing(value, label){
   const numeric = finiteNumber(value);
   const known = numeric !== null && numeric >= 0;
   const percent = known ? clamp(numeric, 0, 100) : null;
   const tone = usageBand(percent);
   return `<div class="resource-ring" style="--ring-value:${known ? percent : 0}%;--ring-color:var(--${tone === 'unknown' ? 'neutral' : tone === 'low' ? 'ok' : tone === 'medium' ? 'warn' : 'danger'})" aria-label="${escapeHtml(label)} ${known ? `${Math.round(percent)}%` : '未知'}"><strong>${known ? `${Math.round(percent)}%` : '—'}</strong><span>${escapeHtml(label)}</span></div>`;
+}
+
+function clientFunctionName(device){
+  if(device?.client_type !== 'virtual') return '完整客户端';
+  const names = {unifi:'UniFi', easytier:'EasyTier', lucky:'Lucky'};
+  const collectors = Array.isArray(device.configured_collectors) ? device.configured_collectors : [];
+  return collectors.map(name => names[name]).filter(Boolean).join(' / ') + (collectors.some(name => names[name]) ? ' 采集客户端' : '采集客户端');
 }
 
 function globalDeviceCardMarkup(device){
@@ -1351,6 +1366,7 @@ function globalDeviceCardMarkup(device){
   const icon = type === 'virtual' ? '◉' : '▣';
   return `<article class="global-device-card" role="button" tabindex="0" data-device-id="${escapeHtml(device.device_id)}" aria-label="打开 ${escapeHtml(label)}">
     <div class="global-device-card-head"><span class="global-device-icon" aria-hidden="true">${icon}</span><strong title="${escapeHtml(label)}">${escapeHtml(label)}</strong><span class="device-status ${statusTone(status)}"><i class="status-light ${statusTone(status)}" aria-hidden="true"></i>${escapeHtml(statusText(status))}</span></div>
+    <span class="global-client-kind">${escapeHtml(clientFunctionName(device))}</span>
     ${rings}${globalComponentRows(device)}
   </article>`;
 }
@@ -2611,6 +2627,7 @@ function renderDashboard(view){
     view.document, dashboardState.activePage, dashboardState.globalModulesStatus
   );
   renderDeviceSelector(view);
+  if(dashboardState.activePage !== 'devices') window.HardwareTopology?.suspend();
   const globalScope = ['devices', 'tokens'].includes(dashboardState.activePage);
   byId('deviceHeader').hidden = globalScope || !view.host;
   if(view.host){
@@ -2627,6 +2644,7 @@ function renderDashboard(view){
     byId('dashboard').hidden = false;
     byId('pageState').hidden = true;
     renderGlobalOverview(view.devices || []);
+    window.HardwareTopology?.render(view.document, {buildViewModel, resourceRing, topologyComponentEvidence});
     applyPageVisibility();
     return;
   }
@@ -2734,7 +2752,9 @@ function applyPageVisibility(){
 	if(pageChanged) replaceDashboardHash();
 	const globalScope = ['devices', 'tokens'].includes(activePage);
 	const selector = byId('deviceSelector');
-	if(selector) selector.hidden = activePage === 'tokens' || !dashboardState.view?.devices?.length;
+	if(selector) selector.hidden = activePage === 'tokens' || !dashboardState.view?.devices?.length ||
+    (activePage === 'devices' && Boolean(window.HardwareTopology?.isActive()));
+  document.querySelector('.dashboard-layout')?.classList.toggle('has-topology', activePage === 'devices' && Boolean(window.HardwareTopology?.isActive()));
 	for(const tab of document.querySelectorAll('[data-page-target]')){
 		const page = tab.dataset.pageTarget;
 		tab.hidden = globalScope ? !['devices', 'tokens'].includes(page) : ['devices', 'tokens'].includes(page);
@@ -3217,6 +3237,24 @@ function applyRefreshError(error){
 }
 
 function bindInteractions(){
+  const themeButton = byId('themeButton');
+  const applyTheme = light => {
+    document.body.classList.toggle('light', light);
+    themeButton.textContent = light ? '深色' : '浅色';
+    themeButton.setAttribute('aria-pressed', String(light));
+  };
+  let light = false;
+  try { light = window.localStorage.getItem('hardwarestatus.theme') === 'light'; } catch(_error){}
+  applyTheme(light);
+  themeButton.addEventListener('click', () => {
+    light = !light;
+    applyTheme(light);
+    try { window.localStorage.setItem('hardwarestatus.theme', light ? 'light' : 'dark'); } catch(_error){}
+  });
+  window.HardwareTopology?.bind({
+    refresh: () => { if(dashboardState.view) renderDashboard(dashboardState.view); },
+    open: (id, page) => { if(selectDevice(id) && page !== 'home') setActivePage(page); }
+  });
   byId('refreshButton').addEventListener('click', () => {
     dashboardState.controller?.refresh('manual');
     if(dashboardState.activePage === 'tokens') void fetchGlobalTokens();

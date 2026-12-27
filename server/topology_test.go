@@ -76,3 +76,14 @@ func TestNetworkRatePresence(t *testing.T) {
 		}
 	}
 }
+
+func TestTopologyRejectsAmbiguousCollectorBinding(t *testing.T) {
+	doc := `{"version":1,"nodes":[
+	 {"id":"internet","type":"internet","display_name":"Internet"},
+	 {"id":"a","type":"gateway","display_name":"A","parent":"internet","collector":"unifi","target_id":"a","bindings":[{"device_id":"host-a"}]},
+	 {"id":"b","type":"gateway","display_name":"B","parent":"internet","collector":"unifi","target_id":"b","bindings":[{"device_id":"host-a"}]}
+	]}`
+	if _, err := DecodeTopology([]byte(doc), topologyTestRegistry()); err == nil {
+		t.Fatal("one collector projection cannot identify two targets")
+	}
+}

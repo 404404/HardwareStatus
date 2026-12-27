@@ -29,6 +29,7 @@ type Options struct {
 	TokensStatePath         string
 	RegistryPath            string
 	TopologyPath            string
+	KeystoneStatusPath      string
 	LegacyMappingPath       string
 	DeviceCredentialsDir    string
 	DeviceEndpointEnabled   bool
@@ -106,6 +107,7 @@ type App struct {
 	registry              *contracts.DeviceRegistry
 	topology              *Topology
 	topologyError         string
+	keystone              keystoneCache
 	legacyMap             map[string]string
 	deviceUsers           map[string]string
 	orphans               []contracts.OrphanedDevice
@@ -567,6 +569,9 @@ func (a *App) snapshotStatsAt(consumeReload bool, now time.Time) map[string]any 
 		result["schema_version"] = 2
 		result["generated_at"] = now.UTC().Format(time.RFC3339)
 		result["default_device_id"] = a.registry.Defaults.DefaultDeviceID
+	}
+	if keystone := a.keystoneSnapshot(now); keystone != nil {
+		result["keystone"] = keystone
 	}
 	if a.topology != nil {
 		result["topology"] = a.topology
