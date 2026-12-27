@@ -34,6 +34,11 @@ func TestTopologyPreviewServer(t *testing.T) {
 	if err := json.Unmarshal([]byte(topologyTestDocument), &topology); err != nil {
 		t.Fatal(err)
 	}
+	for i := range topology.Nodes {
+		if topology.Nodes[i].ID == "gateway" {
+			topology.Nodes[i].Bindings = []TopologyBinding{{DeviceID: "remote"}}
+		}
+	}
 	topology.Nodes = append(topology.Nodes,
 		TopologyNode{ID: "site-b", Type: "site", DisplayName: "Preview site B", Parent: "internet", Subnets: []string{"198.51.100.0/24"}, Order: 10},
 		TopologyNode{ID: "gateway-b", Type: "gateway", DisplayName: "Preview gateway B", Parent: "site-b", Collector: "unifi", TargetID: "gateway-b", Bindings: []TopologyBinding{{DeviceID: "host-a"}}, Order: 11},
@@ -70,7 +75,10 @@ func TestTopologyPreviewServer(t *testing.T) {
 		_ = json.Unmarshal([]byte(`{"configured":true,"api":{"telemetry":{"identity":{"status":"online"},"wans":[{"name":"WAN 1","isp":"Example carrier","role":"active","link_state":"up","online":true},{"name":"WAN 2","role":"backup","link_state":"up","online":false}]}}}`), &unifi)
 		unifi.UpdatedAt = &stamp
 		virtual.Extension.UniFi = &unifi
-		physical.Extension.UniFi = &unifi
+		var localUniFi UniFiStats
+		_ = json.Unmarshal([]byte(`{"configured":true,"api":{"telemetry":{"identity":{"status":"online"},"wans":[{"name":"WAN","isp":"Example secondary carrier","link_state":"up","online":true}]}}}`), &localUniFi)
+		localUniFi.UpdatedAt = &stamp
+		physical.Extension.UniFi = &localUniFi
 		var mesh EasyTierStats
 		_ = json.Unmarshal([]byte(`{"status":"healthy","source":"easytier_reporter","node":{"state":"running","instance_name":"Preview mesh","overlay_ipv4":"198.51.100.12"}}`), &mesh)
 		mesh.UpdatedAt = &stamp
