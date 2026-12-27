@@ -28,6 +28,7 @@ type Options struct {
 	TokensConfigPath        string
 	TokensStatePath         string
 	RegistryPath            string
+	TopologyPath            string
 	LegacyMappingPath       string
 	DeviceCredentialsDir    string
 	DeviceEndpointEnabled   bool
@@ -103,6 +104,8 @@ type App struct {
 	deviceIngestLocks     sync.Map
 	nodes                 map[string]*NodeState
 	registry              *contracts.DeviceRegistry
+	topology              *Topology
+	topologyError         string
 	legacyMap             map[string]string
 	deviceUsers           map[string]string
 	orphans               []contracts.OrphanedDevice
@@ -170,6 +173,7 @@ func NewApp(opts Options) (*App, error) {
 		cancel()
 		return nil, err
 	}
+	app.loadTopology()
 	if app.registry != nil {
 		paths, pathErr := openPersistencePaths(
 			app.opts.PersistencePath,
@@ -561,6 +565,11 @@ func (a *App) snapshotStatsAt(consumeReload bool, now time.Time) map[string]any 
 		result["schema_version"] = 2
 		result["generated_at"] = now.UTC().Format(time.RFC3339)
 		result["default_device_id"] = a.registry.Defaults.DefaultDeviceID
+	}
+	if a.topology != nil {
+		result["topology"] = a.topology
+	} else if a.topologyError != "" {
+		result["topology_error"] = a.topologyError
 	}
 	if a.reloadWrites.Load() > 0 {
 		result["reload"] = true
