@@ -179,7 +179,9 @@
     if(n.type === 'service'){
       if(n.collector === 'keystone'){
         if(!source.domain && state === 'unknown') body += '<p class="topology-muted">'+escape(t.keystone)+'</p>';
-        if(domain.cameras && state !== 'stale') body += '<p>'+escape(domain.cameras.online)+' / '+escape(domain.cameras.total)+' '+escape(lang === 'en' ? 'cameras online' : '摄像头在线')+'</p>';
+        if(Number.isInteger(domain.cameras?.online) && Number.isInteger(domain.cameras?.total) && state !== 'stale') body += '<p>'+escape(domain.cameras.online)+' / '+escape(domain.cameras.total)+' '+escape(lang === 'en' ? 'cameras online' : '摄像头在线')+'</p>';
+        if(Number.isInteger(domain.cameras?.paired) && state !== 'stale') body += '<p>'+escape(domain.cameras.paired)+' '+escape(lang === 'en' ? 'paired cameras' : '已配对摄像头')+
+          (Number.isInteger(domain.cameras.relay_running) ? ' · '+escape(domain.cameras.relay_running)+' '+escape(lang === 'en' ? 'relays running' : '转发运行中') : '')+'</p>';
         if(domain.components && state !== 'stale') body += '<p class="topology-muted">'+Object.entries(domain.components).map(([key,value])=>escape(key)+': '+escape(stateLabel(value,t))).join(' · ')+'</p>';
       }
       else if(n.collector === 'easytier'){
@@ -207,7 +209,7 @@
       (state ? badge(state,t) : '')+'</div>'+body+action+'</article>';
   }
 
-  let observer = null, frame = 0, lastMarkup = '', currentMode = null, availableNow = false;
+  let observer = null, frame = 0, lastMarkup = '', lastEdges = '', observing = false, currentMode = null, availableNow = false;
   function drawLines(canvas, layout){
     const svg = canvas.querySelector('.topology-lines');
     if(!svg || !canvas.isConnected) return;
@@ -253,7 +255,7 @@
     toggle.hidden = !available;
     warning.hidden = !documentValue?.topology_error;
     warning.textContent = (labels[currentMode?.lang] || labels.zh).invalid;
-    if(!available){ section.hidden=true; legacy.hidden=false; lastMarkup=''; if(observer) observer.disconnect(); return; }
+    if(!available){ section.hidden=true; legacy.hidden=false; lastMarkup=''; if(observer) observer.disconnect(); observing=false; return; }
     if(!currentMode){
       let saved = {};
       try { saved = JSON.parse(window.localStorage.getItem('hardwarestatus.topologyView') || '{}'); } catch(_e){}
@@ -266,16 +268,30 @@
     toggle.querySelector('[data-lang-toggle]').textContent = currentMode.lang === 'zh' ? 'English' : '中文';
     toggle.querySelector('[data-lang-toggle]').setAttribute('aria-label',t.language);
     document.getElementById('topologyTitle').textContent = t.title;
-    if(section.hidden){ if(observer) observer.disconnect(); return; }
+    if(section.hidden){ if(observer) observer.disconnect(); observing=false; return; }
     const layout = layoutNodes(topology);
     const markup = layout.map(item=>cardMarkup(item,documentValue.servers,currentMode.lang,helpers,documentValue.keystone)).join('');
     const canvas = section.querySelector('.topology-canvas');
+    const edges = JSON.stringify(layout.map(item=>[item.node.id,item.parent]));
+    if(markup === lastMarkup && edges === lastEdges && observing) return;
     if(markup !== lastMarkup){
+      const open = new Set([...canvas.querySelectorAll('[data-node] details[open]')].map(el=>el.closest('[data-node]').dataset.node));
+      const focused = canvas.contains(document.activeElement) ? document.activeElement.closest('[data-node]')?.dataset.node : null;
+      const focusTag = document.activeElement?.tagName;
       canvas.innerHTML = '<svg class="topology-lines" aria-hidden="true"></svg>'+markup;
+      for(const card of canvas.querySelectorAll('[data-node]')){
+        if(open.has(card.dataset.node)) card.querySelector('details')?.setAttribute('open','');
+        if(card.dataset.node === focused){
+          const target = focusTag === 'SUMMARY' ? card.querySelector('summary') : card.querySelector('button');
+          target?.focus({preventScroll:true});
+        }
+      }
       lastMarkup = markup;
     }
+    lastEdges = edges;
+    const byID = new Map(layout.map(item=>[item.node.id,item]));
     const skips = layout.filter(item => {
-      const p = layout.find(x=>x.node.id === item.parent);
+      const p = byID.get(item.parent);
       return p && item.column-p.column > 1;
     }).length;
     canvas.classList.toggle('has-skip-lines',skips > 0);
@@ -286,6 +302,7 @@
       observer.observe(canvas);
       for(const card of canvas.querySelectorAll('[data-node]')) observer.observe(card);
     }
+    observing = true;
     schedule(canvas,layout);
   }
   function bind(helpers){
@@ -305,7 +322,7 @@
       if(button) helpers.open(button.dataset.topologyDevice,button.dataset.topologyPage);
     });
   }
-  function suspend(){ if(observer) observer.disconnect(); if(frame) cancelAnimationFrame(frame); frame=0; }
+  function suspend(){ if(observer) observer.disconnect(); if(frame) cancelAnimationFrame(frame); frame=0; observing=false; }
   function isActive(){ return availableNow && currentMode?.view === 'topology'; }
   return {rate,sourceFor,layoutNodes,cardMarkup,render,bind,suspend,isActive,labels};
 });

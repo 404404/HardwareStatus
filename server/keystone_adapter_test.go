@@ -13,6 +13,10 @@ func TestKeystoneSnapshotValidation(t *testing.T) {
 	if err != nil || len(targets) != 1 || *targets[0].Cameras.Online != 2 {
 		t.Fatalf("valid snapshot: %v", err)
 	}
+	paired := strings.Replace(valid, `"online":2,"total":3`, `"paired":3,"relay_running":2`, 1)
+	if targets, err := decodeKeystone([]byte(paired), now); err != nil || *targets[0].Cameras.Paired != 3 || targets[0].Cameras.Online != nil {
+		t.Fatalf("paired counts: %v", err)
+	}
 	for _, raw := range []string{
 		strings.Replace(valid, `"online":2`, `"online":4`, 1),
 		strings.Replace(valid, `"running"`, `"unexpected"`, 1),

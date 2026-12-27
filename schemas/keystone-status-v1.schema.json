@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["version", "targets"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"const": 1},
+    "targets": {
+      "type": "array", "maxItems": 64,
+      "items": {
+        "type": "object", "required": ["target_id", "observed_at", "state"], "additionalProperties": false,
+        "properties": {
+          "target_id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$"},
+          "observed_at": {"type": "string", "format": "date-time"},
+          "state": {"enum": ["running", "stopped", "unknown", "disabled"]},
+          "cameras": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "online": {"type": "integer", "minimum": 0, "maximum": 10000},
+              "total": {"type": "integer", "minimum": 0, "maximum": 10000},
+              "paired": {"type": "integer", "minimum": 0, "maximum": 10000},
+              "relay_running": {"type": "integer", "minimum": 0, "maximum": 10000}
+            },
+            "dependentRequired": {"online": ["total"], "total": ["online"], "relay_running": ["paired"]},
+            "minProperties": 1
+          },
+          "components": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "reader": {"enum": ["running", "stopped", "unknown", "disabled"]},
+              "relay": {"enum": ["running", "stopped", "unknown", "disabled"]},
+              "ai": {"enum": ["running", "stopped", "unknown", "disabled"]}
+            }
+          }
+        }
+      }
+    }
+  }
+}

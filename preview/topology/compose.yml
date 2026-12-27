@@ -7,6 +7,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m,mode=1777
+    volumes:
+      - preview-data:/preview-data
     cap_drop:
       - ALL
     security_opt:
@@ -18,4 +20,8 @@ services:
     restart: "no"
 networks:
   preview:
-    internal: true
+    # A dedicated bridge permits the loopback port binding on Docker hosts
+    # that do not publish ports for internal-only networks.
+    driver: bridge
+volumes:
+  preview-data:

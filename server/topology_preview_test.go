@@ -25,7 +25,23 @@ func TestTopologyPreviewServer(t *testing.T) {
 	remote.AllowedSources = map[string][]string{"unifi": {"remote_api"}, "easytier": {"push"}}
 	remote.AllowedTargets = map[string][]string{"unifi": {"gateway-a"}, "easytier": {"mesh-a"}}
 	doc := ConfigDocument{"servers": []any{}, "monitors": []any{}, "sslcerts": []any{}}
-	app := newMultiDeviceTestApp(t, doc, testRegistry(host, remote), contracts.LegacyMappingDocument{Version: 1})
+	dataDir := os.Getenv("HARDWARESTATUS_PREVIEW_DATA")
+	if dataDir == "" {
+		t.Fatal("preview data directory is required")
+	}
+	configPath := filepath.Join(dataDir, "config.json")
+	registryPath := filepath.Join(dataDir, "registry.json")
+	mappingPath := filepath.Join(dataDir, "mapping.json")
+	writeJSONTestFile(t, configPath, doc)
+	writeJSONTestFile(t, registryPath, testRegistry(host, remote))
+	writeJSONTestFile(t, mappingPath, contracts.LegacyMappingDocument{Version: 1})
+	app, err := NewApp(Options{ConfigPath: configPath, RegistryPath: registryPath, LegacyMappingPath: mappingPath,
+		StatsPath: filepath.Join(dataDir, "stats.json"), PersistencePath: filepath.Join(dataDir, "state-v2.json"),
+		TokensStatePath: filepath.Join(dataDir, "tokens.json"), AdminToken: "test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
 	app.opts.WebDir = os.Getenv("HARDWARESTATUS_PREVIEW_WEB")
 	if app.opts.WebDir == "" {
 		t.Fatal("preview web directory is required")
@@ -59,7 +75,7 @@ func TestTopologyPreviewServer(t *testing.T) {
 		app.nodeMu.Lock()
 		for _, node := range app.nodes {
 			node.HasUpdate, node.LastSeen, node.LastUpdate, node.CollectedAt = true, now, now, now
-			node.ProtocolMode, node.IdentityStatus = "device_v2", "matched"
+			node.ProtocolMode, node.IdentityStatus, node.Restored = "device_v2", "unknown", false
 		}
 		physical := app.nodes["host-a"]
 		physical.Stats = AgentStats{CPU: 23, MemoryTotal: 16000000000, MemoryUsed: 7500000000,
@@ -92,6 +108,9 @@ func TestTopologyPreviewServer(t *testing.T) {
 		}
 	}
 	seed()
+	if err := app.PersistStats(); err != nil {
+		t.Fatal(err)
+	}
 	go func() {
 		for range time.Tick(10 * time.Second) {
 			seed()

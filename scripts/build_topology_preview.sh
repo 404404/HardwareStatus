@@ -13,7 +13,8 @@ fi
 revision="$(git rev-parse HEAD)"
 preview_dir="$(mktemp -d "${TMPDIR:-/tmp}/hardwarestatus33-preview.XXXXXXXX")"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 go -C server test -c -trimpath \
-  -ldflags "-s -w -X main.version=3.3-preview -X main.commit=$revision" -o "$preview_dir/preview.test" .
+  -ldflags "-s -w -X github.com/cppla/serverstatus/server.version=3.3-preview -X github.com/cppla/serverstatus/server.commit=$revision" -o "$preview_dir/preview.test" .
 cp -R web "$preview_dir/web"
+cp -R preview/topology/preview-data "$preview_dir/preview-data"
 cp preview/topology/Dockerfile preview/topology/compose.yml "$preview_dir/"
 printf 'PREVIEW_DIR=%s\nPREVIEW_REVISION=%s\n' "$preview_dir" "$revision"

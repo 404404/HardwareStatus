@@ -12,8 +12,10 @@ const keystoneMaxBytes = 128 << 10
 const keystoneFreshness = 3 * time.Minute
 
 type KeystoneCameras struct {
-	Online *int `json:"online"`
-	Total  *int `json:"total"`
+	Online       *int `json:"online,omitempty"`
+	Total        *int `json:"total,omitempty"`
+	Paired       *int `json:"paired,omitempty"`
+	RelayRunning *int `json:"relay_running,omitempty"`
 }
 
 type KeystoneTarget struct {
@@ -61,8 +63,14 @@ func decodeKeystone(data []byte, now time.Time) ([]KeystoneTarget, error) {
 			return nil, errors.New("invalid keystone target")
 		}
 		seen[target.TargetID] = true
-		if target.Cameras != nil && (target.Cameras.Online == nil || target.Cameras.Total == nil || *target.Cameras.Online < 0 || *target.Cameras.Total < *target.Cameras.Online || *target.Cameras.Total > 10000) {
-			return nil, errors.New("invalid keystone camera counts")
+		if c := target.Cameras; c != nil {
+			validPair := func(a, b *int) bool { return a != nil && b != nil && *a >= 0 && *b >= *a && *b <= 10000 }
+			if (c.Online != nil || c.Total != nil) && !validPair(c.Online, c.Total) ||
+				c.RelayRunning != nil && !validPair(c.RelayRunning, c.Paired) ||
+				c.Paired != nil && (*c.Paired < 0 || *c.Paired > 10000) ||
+				c.Online == nil && c.Total == nil && c.RelayRunning == nil && c.Paired == nil {
+				return nil, errors.New("invalid keystone camera counts")
+			}
 		}
 		for name, state := range target.Components {
 			if (name != "reader" && name != "relay" && name != "ai") || !validState(state) {
