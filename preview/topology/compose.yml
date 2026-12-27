@@ -1,0 +1,21 @@
+services:
+  topology-preview:
+    image: hardwarestatus33-topology-preview:${PREVIEW_REVISION:?set PREVIEW_REVISION}
+    build: .
+    ports:
+      - "127.0.0.1:24133:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 1.0
+    networks:
+      - preview
+    restart: "no"
+networks:
+  preview:
+    internal: true
