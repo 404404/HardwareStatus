@@ -218,7 +218,7 @@ def validate_image_metadata(
         if labels.get(key) != expected:
             return False, "label"
     runtime_labels = RUNTIME_LABELS[component]
-    if (component == "server" and (version == "3.2.1" or (version == "3.2"
+    if (component == "server" and (version in {"3.2.1", "3.2.2"} or (version == "3.2"
             and labels.get("io.hardwarestatus.build.go.version") == "1.27.5"))):
         runtime_labels = SERVER_32_PATCHED_RUNTIME_LABELS
     if version.startswith("3.") and any(

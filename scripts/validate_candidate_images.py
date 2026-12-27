@@ -11,7 +11,9 @@ import sys
 from pathlib import Path
 
 from candidate_tag_contract import CandidateTagError, RELEASE_COMPONENTS, validate_candidate_tag
-from client_compatibility_contract import CLIENT_3_0_1, CLIENT_3_2
+from client_compatibility_contract import (
+    CLIENT_3_0_1, CLIENT_3_2, compatibility_evidence_names, release_client_baseline,
+)
 
 
 SOURCE_URL = "https://github.com/404404/HardwareStatus"
@@ -38,7 +40,7 @@ LOCAL_REPOSITORIES = {"server": "hardwarestatus-server", "client": "hardwarestat
 
 OPENSSL_APK_MIN_VERSION = "3.5.9-r2"
 BUSYBOX_APK_MIN_VERSION = "1.37.0-r32"
-BUSYBOX_GATED_RELEASES = frozenset({"3.0.1", "3.1", "3.2", "3.2.1"})
+BUSYBOX_GATED_RELEASES = frozenset({"3.0.1", "3.1", "3.2", "3.2.1", "3.2.2"})
 TRIVY_VERSION = "0.76.2"
 OPENSSL_APK_PROBE = r"""set -eu
 alpine_release="$(cat /etc/alpine-release)"
@@ -377,19 +379,19 @@ def build_3_1_client_compatibility_smoke(scripts: Path, args: argparse.Namespace
 
 
 def build_3_2_client_compatibility_smoke(scripts: Path, args: argparse.Namespace, output_dir: Path) -> list[str]:
-    if args.version != "3.2.1" or args.components != "server-client" or args.reference_mode != "registry-digest":
-        raise QualificationError("3.2 compatibility requires the paired 3.2.1 Registry candidate")
-    baseline = CLIENT_3_2
+    baseline = release_client_baseline(args.version)
+    if not baseline or args.components != "server-client" or args.reference_mode != "registry-digest":
+        raise QualificationError("Client compatibility requires a supported paired Registry candidate")
     return [
         sys.executable, str(scripts / "client_image_smoke.py"),
         "--server-image", args.server_image, "--client-image", baseline["image"],
         "--rc3-client-image", RC3_CLIENT_IMAGE, "--source-sha", args.revision,
         "--version", args.version, "--client-version", baseline["version"],
-        "--client-source-sha", baseline["revision"], "--client-baseline-3-2",
+        "--client-source-sha", baseline["revision"], "--client-baseline-" + baseline["version"].replace(".", "-"),
         "--catalog-revision", baseline["catalog_revision"],
         "--catalog-schema-version", str(baseline["catalog_schema_version"]),
         "--catalog-sha256", baseline["catalog_sha256"],
-        "--runtime-report", str(output_dir / "hardwarestatus-client-runtime-3.2.json"),
+        "--runtime-report", str(output_dir / compatibility_evidence_names(baseline)[3]),
     ]
 
 
@@ -483,12 +485,13 @@ def main() -> int:
                 build_3_1_client_compatibility_smoke(scripts, args, output_dir),
             )
 
-        if args.version == "3.2.1" and not args.local_preview:
-            _run("authenticated-device-v2-3.2-client-compatibility-smoke",
+        baseline = release_client_baseline(args.version)
+        if baseline and not args.local_preview:
+            _run("authenticated-device-v2-" + baseline["version"] + "-client-compatibility-smoke",
                  build_3_2_client_compatibility_smoke(scripts, args, output_dir))
             evidence = {"status": "passed", "server_image": args.server_image,
-                        "server_revision": args.revision, "client": CLIENT_3_2}
-            (output_dir / "client-3.2-compatibility.json").write_text(
+                        "server_revision": args.revision, "client": baseline}
+            (output_dir / compatibility_evidence_names(baseline)[2]).write_text(
                 json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
         apk_reports = {}

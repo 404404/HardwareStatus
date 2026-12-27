@@ -30,6 +30,7 @@ EVIDENCE_FILES = {
 PUBLISHER_WORKFLOWS = {
     "3.2": ".github/workflows/publish-hardwarestatus-3.2-candidate.yml",
     "3.2.1": ".github/workflows/publish-hardwarestatus-3.2.1-candidate.yml",
+    "3.2.2": ".github/workflows/publish-hardwarestatus-3.2.2-candidate.yml",
 }
 
 
@@ -40,6 +41,7 @@ class QualificationRecordError(ValueError):
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+from client_compatibility_contract import compatibility_evidence_names, release_client_baseline
 from qualify_external_image import resolve_registry_identity, validate_image_inputs
 
 
@@ -127,11 +129,12 @@ def create_record(args: argparse.Namespace) -> dict:
         vulnerability_counts[component] = {"high": high, "critical": critical}
         if high or critical:
             raise QualificationRecordError("HIGH/CRITICAL Trivy gate did not pass for both images")
-    if args.version == "3.2.1":
-        from client_compatibility_contract import CLIENT_3_2
+    baseline = release_client_baseline(args.version)
+    if baseline:
+        compatibility_key, runtime_key, compatibility_file, runtime_file = compatibility_evidence_names(baseline)
         extra = {
-            "client_3_2_compatibility": "client-3.2-compatibility.json",
-            "client_3_2_runtime": "hardwarestatus-client-runtime-3.2.json",
+            compatibility_key: compatibility_file,
+            runtime_key: runtime_file,
         }
         for key, filename in extra.items():
             path = evidence_dir / filename
@@ -139,10 +142,10 @@ def create_record(args: argparse.Namespace) -> dict:
             if payload is None or len(payload) > 128 << 20:
                 raise QualificationRecordError("required 3.2 compatibility evidence is missing or oversized")
             evidence[key] = {"file": filename, "sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
-        compatibility = load_json(evidence_dir / extra["client_3_2_compatibility"])
+        compatibility = load_json(evidence_dir / compatibility_file)
         if compatibility != {
             "status": "passed", "server_image": "ghcr.io/404404/hardwarestatus-server@" + args.server_digest,
-            "server_revision": args.source_sha, "client": CLIENT_3_2,
+            "server_revision": args.source_sha, "client": baseline,
         }:
             raise QualificationRecordError("3.2 compatibility evidence does not match the candidate and trusted Client")
     candidate_tag = args.version + "-" + args.source_sha
@@ -208,8 +211,8 @@ def create_record(args: argparse.Namespace) -> dict:
         "generated_at": created_at,
         "purpose": "deployment qualification only; not a release tag or production authorization",
     }
-    if args.version == "3.2.1":
-        record["checks"]["client_3_2_compatibility"] = "passed"
+    if baseline:
+        record["checks"][compatibility_key] = "passed"
     return record
 
 

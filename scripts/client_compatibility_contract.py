@@ -32,3 +32,32 @@ CLIENT_3_2 = {
     "catalog_schema_version": 2,
     "catalog_sha256": "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6",
 }
+
+# Exact production 3.2.1 Physical Client, from the paired qualification record.
+CLIENT_3_2_1 = {
+    "image": (
+        "ghcr.io/404404/hardwarestatus-client@"
+        "sha256:d25220a3c6d1417070b524471b9e6966d881ed036b12e89a3857c713c2184464"
+    ),
+    "index_digest": "sha256:d25220a3c6d1417070b524471b9e6966d881ed036b12e89a3857c713c2184464",
+    "amd64_manifest_digest": "sha256:a80bd70e6a3dc7b45f98c104911dffaaf6312bdf6824e48b134b4182423b555a",
+    "config_id": "sha256:3bb2f3d9266dab968519835f95cdf6b8e41a443497660e95bdbd47c67bbfd964",
+    "version": "3.2.1",
+    "revision": "b22ea0638ef667fea5632111df05a18e840c915e",
+    "catalog_revision": "1387116c9daa723ef29c7dee6164ee27b696e147",
+    "catalog_schema_version": 2,
+    "catalog_sha256": "dda1aaef0664afbb29101a3a67ad22b9c19ebc1fc34e9b5a58a94cfcd27fcdc6",
+}
+
+
+def release_client_baseline(version):
+    """Return the required previous production Client for a release, if any."""
+    return {"3.2.1": CLIENT_3_2, "3.2.2": CLIENT_3_2_1}.get(version)
+
+
+def compatibility_evidence_names(baseline):
+    version = baseline["version"]
+    key = "client_" + version.replace(".", "_")
+    return key + "_compatibility", key + "_runtime", (
+        "client-" + version + "-compatibility.json"
+    ), "hardwarestatus-client-runtime-" + version + ".json"
