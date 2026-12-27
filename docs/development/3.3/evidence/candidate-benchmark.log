@@ -1,0 +1,34 @@
+goos: linux
+goarch: amd64
+pkg: github.com/cppla/serverstatus/server
+cpu: 12th Gen Intel(R) Core(TM) i5-1235U
+BenchmarkSnapshotStats         	     387	   3226296 ns/op	     71699 response_bytes	  217590 B/op	    1094 allocs/op
+BenchmarkSnapshotStats         	     368	   3281829 ns/op	     71699 response_bytes	  217590 B/op	    1094 allocs/op
+BenchmarkSnapshotStats         	     367	   3289221 ns/op	     71699 response_bytes	  217588 B/op	    1094 allocs/op
+BenchmarkTopologySnapshotStats 	     324	   3298056 ns/op	     75936 response_bytes	  226434 B/op	    1100 allocs/op
+BenchmarkTopologySnapshotStats 	     325	   3310116 ns/op	     75936 response_bytes	  226434 B/op	    1100 allocs/op
+BenchmarkTopologySnapshotStats 	     372	   3261751 ns/op	     75936 response_bytes	  226434 B/op	    1100 allocs/op
+PASS
+	Command being timed: "<temporary> -test.run ^$ -test.bench ^Benchmark(SnapshotStats|TopologySnapshotStats)$ -test.benchtime=1s -test.count=3 -test.cpu=1"
+	User time (seconds): 9.24
+	System time (seconds): 0.06
+	Percent of CPU this job got: 100%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:09.28
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 19572
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 15260
+	Voluntary context switches: 992
+	Involuntary context switches: 120
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 0
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

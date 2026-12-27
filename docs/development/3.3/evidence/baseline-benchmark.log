@@ -1,0 +1,31 @@
+goos: linux
+goarch: amd64
+pkg: github.com/cppla/serverstatus/server
+cpu: 12th Gen Intel(R) Core(TM) i5-1235U
+BenchmarkSnapshotStats 	     373	   3250170 ns/op	     71999 response_bytes	  266731 B/op	    1134 allocs/op
+BenchmarkSnapshotStats 	     356	   3337201 ns/op	     71989 response_bytes	  266729 B/op	    1134 allocs/op
+BenchmarkSnapshotStats 	     322	   4105325 ns/op	     71999 response_bytes	  266729 B/op	    1134 allocs/op
+PASS
+	Command being timed: "<temporary> -test.run ^$ -test.bench ^BenchmarkSnapshotStats$ -test.benchtime=1s -test.count=3 -test.cpu=1"
+	User time (seconds): 4.84
+	System time (seconds): 0.05
+	Percent of CPU this job got: 100%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:04.88
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 19344
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 11230
+	Voluntary context switches: 619
+	Involuntary context switches: 58
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 0
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

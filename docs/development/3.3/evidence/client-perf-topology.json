@@ -1,0 +1,9 @@
+{
+  "mode": "topology",
+  "iterations": 3000,
+  "elapsed_s": 0.7085130350023974,
+  "cpu_s": 0.70594397,
+  "rss_before_kib": 16716,
+  "rss_after_kib": 16716,
+  "max_rss_kib": 16424
+}

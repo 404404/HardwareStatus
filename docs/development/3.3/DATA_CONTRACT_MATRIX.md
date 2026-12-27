@@ -15,7 +15,7 @@ Status: PASS for source audit; field availability varies by collector. Device re
 | EasyTier | easytier.node.instance_name, overlay_ipv4, state | both when configured | missing unknown; stale separate | existing |
 | Lucky | lucky.service.state, web_services, dynamic_dns | both when configured | disabled/failed/stale distinct | existing |
 | Hermes | hermes.profiles[].service_status | Physical only | not configured vs not observed | existing |
-| Keystone | no verified source | planned adapter | not observed | separate optional schema, synthetic tests only |
+| Keystone | optional local export; audited 0.1.11 `/api/status` via independent collector | independent | missing unknown; 3 min stale | paired / relay counts do not imply online counts; live qualification pending |
 | Collector | configured_collectors, collection_context.collectors, collection_diagnostics | Virtual target/source scoped | absent configured list does not imply old client | existing |
 | Topology | separate operator file: stable id, type, site, parent, order, visibility, bindings | both | empty → legacy; invalid → diagnostic fallback | versioned additive projection; no Registry mutation |
 

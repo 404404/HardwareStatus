@@ -1,0 +1,102 @@
+[
+  {
+    "seconds": 0.0,
+    "rss_kib": 1424
+  },
+  {
+    "seconds": 1.0,
+    "rss_kib": 18408
+  },
+  {
+    "seconds": 2.0,
+    "rss_kib": 18404
+  },
+  {
+    "seconds": 3.0,
+    "rss_kib": 18172
+  },
+  {
+    "seconds": 4.0,
+    "rss_kib": 18156
+  },
+  {
+    "seconds": 5.0,
+    "rss_kib": 18292
+  },
+  {
+    "seconds": 6.0,
+    "rss_kib": 18608
+  },
+  {
+    "seconds": 7.0,
+    "rss_kib": 18116
+  },
+  {
+    "seconds": 8.0,
+    "rss_kib": 18240
+  },
+  {
+    "seconds": 9.0,
+    "rss_kib": 18408
+  },
+  {
+    "seconds": 10.0,
+    "rss_kib": 18640
+  },
+  {
+    "seconds": 11.0,
+    "rss_kib": 17940
+  },
+  {
+    "seconds": 12.01,
+    "rss_kib": 17956
+  },
+  {
+    "seconds": 13.01,
+    "rss_kib": 18268
+  },
+  {
+    "seconds": 14.01,
+    "rss_kib": 18248
+  },
+  {
+    "seconds": 15.01,
+    "rss_kib": 18432
+  },
+  {
+    "seconds": 16.01,
+    "rss_kib": 18248
+  },
+  {
+    "seconds": 17.01,
+    "rss_kib": 18424
+  },
+  {
+    "seconds": 18.01,
+    "rss_kib": 18308
+  },
+  {
+    "seconds": 19.01,
+    "rss_kib": 18444
+  },
+  {
+    "seconds": 20.01,
+    "rss_kib": 18384
+  },
+  {
+    "seconds": 21.01,
+    "rss_kib": 18404
+  },
+  {
+    "seconds": 22.01,
+    "rss_kib": 18752
+  },
+  {
+    "seconds": 23.01,
+    "rss_kib": 18448
+  },
+  {
+    "seconds": 24.01,
+    "rss_kib": 18364
+  }
+]
