@@ -2,7 +2,9 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -96,6 +98,43 @@ def run_attempt(run_id, attempt, *, workflow, head_sha, event, branch):
 
 
 class VerifyCandidateQualificationTests(unittest.TestCase):
+    def test_real_cli_valid_paired_records_fail_cleanly_without_token(self):
+        for version in ("3.2", "3.2.1"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as directory:
+                record, payloads = qualification_record()
+                if version == "3.2.1":
+                    from client_compatibility_contract import CLIENT_3_2
+                    record["release_version"] = version
+                    record["candidate_tag"] = version + "-" + SOURCE
+                    record["publisher"]["workflow"] = MODULE.PUBLISHER_WORKFLOWS[version]
+                    for image in record["images"].values():
+                        image["candidate_tag"] = record["candidate_tag"]
+                    record["checks"]["client_3_2_compatibility"] = "passed"
+                    for key, filename, payload in (
+                        ("client_3_2_compatibility", "client-3.2-compatibility.json", json.dumps({
+                            "status": "passed", "server_revision": SOURCE,
+                            "server_image": SERVER + "@" + INDEX, "client": CLIENT_3_2,
+                        }).encode()),
+                        ("client_3_2_runtime", "hardwarestatus-client-runtime-3.2.json", b"{}"),
+                    ):
+                        payloads[filename] = payload
+                        record["evidence"][key] = {
+                            "file": filename, "sha256": hashlib.sha256(payload).hexdigest(),
+                            "size": len(payload),
+                        }
+                archive = pathlib.Path(directory) / "qualification.zip"
+                archive.write_bytes(make_artifact(record, payloads))
+                environment = os.environ.copy()
+                environment.pop("HARDWARESTATUS_TEST_MISSING_TOKEN", None)
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), "--version", version, "--artifact-zip", str(archive),
+                     "--artifact-id", "1", "--github-token-env", "HARDWARESTATUS_TEST_MISSING_TOKEN"],
+                    cwd=ROOT, env=environment, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("DEPLOYMENT_QUALIFICATION=FAIL: GitHub artifact ID or read token is unavailable", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
     def test_record_rejects_missing_client_mixed_sources_tags_and_failed_gates(self):
         record, _ = qualification_record()
         MODULE.validate_record(record)
