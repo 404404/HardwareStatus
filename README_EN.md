@@ -1,12 +1,12 @@
 # HardwareStatus
 
-**3.2.1 maintenance** corrects component configuration, Docker runtime and disabled Hermes status display. See the [3.2.1 maintenance notes](docs/RELEASE_NOTES_3.2.1.md).
+**3.2.2 is released**. It corrects SMART logical-sector parsing while retaining native-status limitations. See the [3.2.2 notes](docs/RELEASE_NOTES_3.2.2.md) and [GitHub Release](https://github.com/404404/HardwareStatus/releases/tag/v3.2.2).
 
 [中文 README](README.md) · [中文 documentation](docs/zh-CN/README.md) · [English docs](docs/README.md) · [GitHub](https://github.com/404404/HardwareStatus)
 
 HardwareStatus is a self-hosted, multi-device status and hardware observability system. Python Clients collect only explicitly authorized local or remote observations; the Go Server validates Device v2 reports, persists JSON state, and serves a read-only dashboard. The Server Registry and strict configuration define identity, collection sources, and data ownership.
 
-> **3.2 documentation-freeze candidate (not released):** this branch contains Physical and Virtual Client modes, component-status overview, EasyTier Reporter Push, Lucky Remote API, and the Tokens.ci Global page. No 3.2 candidate image has been published as of this documentation-freeze baseline. Deployment still requires protected qualification of the exact source and paired images plus applicable field acceptance. Screenshots below use isolated synthetic data; they are not production or field evidence.
+> **Versions and qualification:** the 3.2 series is released. Deploy the qualified paired images for the selected release; the 3.2.2 notes identify the official pair. Screenshots use isolated synthetic data and do not establish field qualification.
 
 ## What it does
 

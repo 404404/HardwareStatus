@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased — HardwareStatus 3.2 documentation-freeze draft
+## 3.2.2 — SMART compatibility maintenance
 
-The proposed 3.2 notes are maintained in [English](docs/RELEASE_NOTES_3.2.md)
-and [Chinese](docs/zh-CN/RELEASE_NOTES_3.2.md). Version 3.2 is not formally
-released; no release date, production digest, tag, or Publisher run is asserted.
+- Accept both `Sector Size` and `Sector Sizes` logical-sector text formats, reject conflicting sizes and preserve failed health verdicts. No implicit 512-byte assumption.
+- Preserve attribute-based partial health when native SMART status is unavailable. My Book Duo dual-LUN counter independence remains unverified.
+- The released paired images use source `bbed7567d97c584c4b204b91c76ac05db1e43252`. See the [release](https://github.com/404404/HardwareStatus/releases/tag/v3.2.2) and [maintenance notes](docs/RELEASE_NOTES_3.2.2.md).
+- Separate post-release snapshot-tool fix in PR #67 handles vanished atomic temporary files with bounded full rescans. The original errno was not captured; field reproduction returned ENOENT. This change does not alter the released images or tag.
+
+## Historical — HardwareStatus 3.2 documentation-freeze draft
+
+The proposed 3.2 notes at the time of the freeze were maintained in [English](docs/RELEASE_NOTES_3.2.md)
+and [Chinese](docs/zh-CN/RELEASE_NOTES_3.2.md). At that time version 3.2 was not formally released; no release date, production digest, tag, or Publisher run was asserted.
 
 The 3.0 candidate notes below are historical records from their original
 pre-release review period, not the current status of the 3.0/3.1 production

@@ -1,12 +1,12 @@
 # HardwareStatus
 
-**3.2.1 维护版本**修复组件配置缺失提示、Docker 运行状态及 Hermes 禁用状态的展示。详见 [3.2.1 维护说明](docs/zh-CN/RELEASE_NOTES_3.2.1.md)。
+**3.2.2 已正式发布**，修复 SMART 逻辑扇区解析并保留原生状态不可用提示。详见 [3.2.2 维护说明](docs/zh-CN/RELEASE_NOTES_3.2.2.md)及 [GitHub Release](https://github.com/404404/HardwareStatus/releases/tag/v3.2.2)。
 
 [English](README_EN.md) · [中文文档](docs/zh-CN/README.md) · [English documentation](docs/README.md) · [GitHub](https://github.com/404404/HardwareStatus)
 
 HardwareStatus 是自托管的多设备状态与硬件观测系统。Python Client 只读取明确授权的本地主机或远端目标；Go Server 校验 Device v2 上报、保存 JSON 状态并提供只读 Web Dashboard。设备凭据、采集来源和数据归属由 Server Registry 与严格配置共同约束。
 
-> **3.2 文档冻结候选（未正式发布）**：本分支包含 Physical / Virtual Client、组件状态总览、EasyTier Reporter Push、Lucky Remote API 与 Tokens.ci Global 页面等实现。截至本次文档冻结基线，尚无 3.2 候选镜像已发布。部署前仍须通过受保护的精确源码候选、成对镜像资格和所需现场验收。本文截图使用隔离合成数据，不是生产设备或现场资格证据。
+> **版本与资格**：3.2 系列已正式发布。部署须使用对应版本经过资格验证的成对镜像；3.2.2 的正式身份见维护说明。截图使用隔离合成数据，不代表现场资格。
 
 ## 功能概览
 

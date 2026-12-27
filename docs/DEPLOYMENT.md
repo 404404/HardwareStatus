@@ -13,6 +13,18 @@ Before any change, verify each image OCI revision equals the approved source
 SHA. For a Client with UniFi support, also verify the recorded Catalog revision
 and bundle hash.
 
+## 3.2.2 snapshot tool boundary
+
+The released 3.2.2 images remain pinned to source
+`bbed7567d97c584c4b204b91c76ac05db1e43252`. For stopped-writer snapshots use
+the separately reviewed post-release snapshot tool from merge
+`38dddab4a4b02362db8225297d734b72f5b8a7c3` or a reviewed descendant.
+PR #67 fixes a temporary-file scan race. The original errno was not captured;
+a live reproduction returned ENOENT. Only recognized vanished temporary files
+trigger a bounded full rescan. Unknown paths, permission errors, changed
+identities and real aliases remain fail-closed. Verify the tool source
+independently of the product image digest.
+
 ## Prepare a rollback set
 
 Record the current Server/Client image digests, Compose/configuration revision,

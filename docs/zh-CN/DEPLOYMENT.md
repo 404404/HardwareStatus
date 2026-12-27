@@ -12,6 +12,15 @@ image: ghcr.io/404404/hardwarestatus-client@sha256:<已批准的-client-digest>
 等于已批准源码 SHA；含 UniFi 的 Client 还须核对 candidate 记录中的 Catalog revision 与 bundle
 hash。
 
+## 3.2.2 快照工具边界
+
+正式 3.2.2 镜像固定于源码
+`bbed7567d97c584c4b204b91c76ac05db1e43252`。停写快照使用独立复核的发布后工具，
+其合并版本为 `38dddab4a4b02362db8225297d734b72f5b8a7c3` 或经过复核的后续版本。
+PR #67 修复临时文件扫描竞争。原始异常未捕获 errno，现场重现为 ENOENT。
+仅对已识别且消失的临时文件进行有界全量重扫。未知路径、权限错误、身份变化和真实别名
+继续拒绝操作。请独立核验工具源码和产品镜像 digest。
+
 ## 准备回滚集合
 
 记录当前 Server/Client digest、Compose/配置 revision、mount、network/PID/security option 和
