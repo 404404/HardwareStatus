@@ -24,6 +24,7 @@ import stat
 import sys
 import tarfile
 import tempfile
+import time
 from datetime import datetime, timezone
 from typing import NamedTuple
 
@@ -496,30 +497,61 @@ def _collect_target_objects(roots: list[pathlib.Path]) -> set[tuple[int, int]]:
 
 
 def _directory_tree_intersects(root: pathlib.Path, target_objects: set[tuple[int, int]]) -> bool:
-    """Detect a target subtree hidden behind a different bind-mount path."""
-    inspected = 0
+    """Detect hidden aliases, retrying only a complete scan after a vanished writer temp file."""
+    temp_name = re.compile(r"(?:\.hermesstatus-(?:state|preflight)-[0-9a-f]{32}|\.(?:serverstatus|hardwarestatus-stats-preflight)-[0-9]+)\.tmp\Z")
     try:
-        for current, dirs, files in os.walk(root, topdown=True, onerror=_walk_error, followlinks=False):
-            base = pathlib.Path(current)
-            info = os.stat(base)
-            if (info.st_dev, info.st_ino) in target_objects:
-                return True
-            inspected += 1
-            for name in dirs + files:
-                path = base / name
-                child = os.lstat(path)
-                if stat.S_ISLNK(child.st_mode):
-                    raise SnapshotError("Server persistence tree contains an unresolved symbolic-link alias")
-                if (child.st_dev, child.st_ino) in target_objects:
+        root_info = os.stat(root)
+        root_identity = (root_info.st_dev, root_info.st_ino)
+        if not stat.S_ISDIR(root_info.st_mode):
+            raise SnapshotError("Server persistence root is not a directory")
+        for attempt in range(4):
+            inspected = 0
+            retry = False
+            for current, dirs, files in os.walk(root, topdown=True, onerror=_walk_error, followlinks=False):
+                base = pathlib.Path(current)
+                info = os.stat(base)
+                if (info.st_dev, info.st_ino) in target_objects:
                     return True
                 inspected += 1
-                if inspected > MAX_MEMBERS + 1:
-                    raise SnapshotError("Server persistence tree exceeds the path-overlap inspection limit")
+                for name in dirs + files:
+                    path = base / name
+                    try:
+                        child = os.lstat(path)
+                    except FileNotFoundError as exc:
+                        # Only a known atomic-write temporary *file* may trigger a
+                        # retry. Never skip the entry or accept a partial walk.
+                        if name not in files or not temp_name.fullmatch(name) or attempt == 3:
+                            raise SnapshotError(
+                                "cannot completely resolve Server persistence-tree aliases "
+                                f"(operation=lstat, errno={exc.errno}, entry=unresolved)"
+                            ) from exc
+                        retry = True
+                        break
+                    if stat.S_ISLNK(child.st_mode):
+                        raise SnapshotError("Server persistence tree contains an unresolved symbolic-link alias")
+                    if (child.st_dev, child.st_ino) in target_objects:
+                        return True
+                    inspected += 1
+                    if inspected > MAX_MEMBERS + 1:
+                        raise SnapshotError("Server persistence tree exceeds the path-overlap inspection limit")
+                if retry:
+                    break
+            current_info = os.stat(root)
+            if (current_info.st_dev, current_info.st_ino) != root_identity:
+                raise SnapshotError("Server persistence directory identity changed during alias scan")
+            if not retry:
+                return False
+            # The entire tree is walked again. Process start time, root and
+            # mount namespace are rechecked by active_server_processes.
+            time.sleep(0.01)
     except SnapshotError:
         raise
     except OSError as exc:
-        raise SnapshotError("cannot completely resolve Server persistence-tree aliases") from exc
-    return False
+        raise SnapshotError(
+            "cannot completely resolve Server persistence-tree aliases "
+            f"(operation=tree-scan, errno={exc.errno})"
+        ) from exc
+    raise SnapshotError("cannot completely resolve Server persistence-tree aliases")
 
 
 def _process_is_server(argv: list[str], comm: str, exe: str) -> bool:
@@ -596,7 +628,14 @@ def active_server_processes(
                         for root in roots
                     )
                     if process_identity not in checked_server_directories:
-                        overlaps = overlaps or _directory_tree_intersects(process_directory, target_objects)
+                        try:
+                            overlaps = overlaps or _directory_tree_intersects(process_directory, target_objects)
+                        except SnapshotError as exc:
+                            device, inode = process_identity
+                            raise SnapshotError(
+                                f"{exc} (pid={pid}, starttime={process_start.decode('ascii')}, "
+                                f"namespace={mount_namespace}, directory={os.major(device)}:{os.minor(device)}:{inode})"
+                            ) from exc
                         checked_server_directories.add(process_identity)
                     if overlaps:
                         conflicts.append(pid)
