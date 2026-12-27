@@ -1,0 +1,166 @@
+{
+  "smartctl": {
+    "exit_status": 4,
+    "messages": [
+      {
+        "severity": "warning",
+        "string": "SMART Status not supported: Incomplete response"
+      }
+    ]
+  },
+  "logical_block_size": 512,
+  "physical_block_size": 4096,
+  "smart_status": {
+    "passed": true
+  },
+  "ata_device_statistics": {
+    "pages": [
+      {
+        "number": 1,
+        "table": [
+          {
+            "offset": 16,
+            "name": "Power-on Hours",
+            "value": 31968
+          },
+          {
+            "offset": 24,
+            "name": "Logical Sectors Written",
+            "value": 85899433510
+          },
+          {
+            "offset": 40,
+            "name": "Logical Sectors Read",
+            "value": 111597591524
+          }
+        ]
+      },
+      {
+        "number": 5,
+        "table": [
+          {
+            "offset": 8,
+            "name": "Current Temperature",
+            "value": 56
+          },
+          {
+            "offset": 32,
+            "name": "Highest Temperature",
+            "value": 62
+          },
+          {
+            "offset": 40,
+            "name": "Lowest Temperature",
+            "value": 16
+          }
+        ]
+      }
+    ]
+  },
+  "ata_smart_attributes": {
+    "table": [
+      {
+        "id": 1,
+        "value": 100,
+        "worst": 100,
+        "thresh": 16
+      },
+      {
+        "id": 2,
+        "value": 132,
+        "worst": 132,
+        "thresh": 54
+      },
+      {
+        "id": 3,
+        "value": 166,
+        "worst": 166,
+        "thresh": 24
+      },
+      {
+        "id": 4,
+        "value": 100,
+        "worst": 100,
+        "thresh": 0
+      },
+      {
+        "id": 5,
+        "value": 100,
+        "worst": 100,
+        "thresh": 5
+      },
+      {
+        "id": 7,
+        "value": 100,
+        "worst": 100,
+        "thresh": 67
+      },
+      {
+        "id": 8,
+        "value": 128,
+        "worst": 128,
+        "thresh": 20
+      },
+      {
+        "id": 9,
+        "value": 96,
+        "worst": 96,
+        "thresh": 0
+      },
+      {
+        "id": 10,
+        "value": 100,
+        "worst": 100,
+        "thresh": 60
+      },
+      {
+        "id": 12,
+        "value": 100,
+        "worst": 100,
+        "thresh": 0
+      },
+      {
+        "id": 192,
+        "value": 98,
+        "worst": 98,
+        "thresh": 0
+      },
+      {
+        "id": 193,
+        "value": 98,
+        "worst": 98,
+        "thresh": 0
+      },
+      {
+        "id": 194,
+        "value": 107,
+        "worst": 107,
+        "thresh": 0
+      },
+      {
+        "id": 196,
+        "value": 100,
+        "worst": 100,
+        "thresh": 0
+      },
+      {
+        "id": 197,
+        "value": 100,
+        "worst": 100,
+        "thresh": 0
+      },
+      {
+        "id": 198,
+        "value": 100,
+        "worst": 100,
+        "thresh": 0
+      },
+      {
+        "id": 199,
+        "value": 200,
+        "worst": 200,
+        "thresh": 0
+      }
+    ]
+  }
+}

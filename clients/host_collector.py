@@ -936,6 +936,8 @@ def _device_stat_text_value(text, page, offset, description):
 
 
 def _smart_health(data, text):
+    status = data.get("smart_status") if isinstance(data, dict) else None
+    native = status.get("passed") if isinstance(status, dict) else None
     match = re.search(
         r"SMART overall-health self-assessment test result:\s*([A-Z]+)",
         text or "",
@@ -943,10 +945,13 @@ def _smart_health(data, text):
     )
     if match:
         result = match.group(1).lower()
+        # The JSON and text are separate queries. Never hide a reported
+        # failure if the two observations disagree.
+        if native is False:
+            return "failed"
         return "passed" if result == "passed" else "failed"
-    status = data.get("smart_status") if isinstance(data, dict) else None
-    if isinstance(status, dict) and isinstance(status.get("passed"), bool):
-        return "passed" if status["passed"] else "failed"
+    if isinstance(native, bool):
+        return "passed" if native else "failed"
     return "unknown"
 
 
@@ -1020,20 +1025,21 @@ def _json_nested_value(data, keys):
 
 
 def _logical_sector_size(data, text):
-    size = _json_nested_value(data, {"logical_block_size", "logical_sector_size"})
-    if size is None:
-        patterns = (
-            r"Sector Size:\s*(\d+)\s+bytes logical",
-            r"Logical (?:block|sector) size:\s*(\d+)\s+bytes",
-        )
-        for pattern in patterns:
-            match = re.search(pattern, text or "", re.I)
-            if match:
-                size = int(match.group(1))
-                break
-    if size is None or size < 128 or size > 1048576:
+    # smartctl prints both "Sector Size" and "Sector Sizes". Only the
+    # logical value is a candidate for ATA logical-sector counters.
+    sizes = [
+        size for key in ("logical_block_size", "logical_sector_size")
+        if (size := _json_nested_value(data, {key})) is not None
+    ]
+    for pattern in (
+        r"Sector Sizes?:\s*(\d+)\s+bytes logical\b",
+        r"Logical (?:block|sector) size:\s*(\d+)\s+bytes\b",
+    ):
+        sizes.extend(int(match.group(1)) for match in re.finditer(pattern, text or "", re.I))
+    # Conflicting sources cannot establish a safe conversion unit.
+    if not sizes or len(set(sizes)) != 1 or not 128 <= sizes[0] <= 1048576:
         return None
-    return size
+    return sizes[0]
 
 
 def _smart_values(data, text):
