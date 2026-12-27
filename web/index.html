@@ -6,7 +6,7 @@
     <meta name="description" content="HardwareStatus 多设备云监控面板" />
     <title>HardwareStatus</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-    <link rel="stylesheet" href="css/app.css?v=20261227-3" />
+    <link rel="stylesheet" href="css/app.css?v=20261228-1" />
 </head>
 <body>
     <header class="topbar">
@@ -83,9 +83,11 @@
                     <button type="button" class="tool-button" data-view-toggle>设备列表</button>
                     <button type="button" class="tool-button" data-lang-toggle>English</button>
                 </div>
+                <section id="globalTokensSummary" class="tokens-summary-card" role="button" tabindex="0" aria-label="打开 Tokens.ci 详情" hidden></section>
                 <p id="topologyWarning" class="topology-muted" role="status" hidden></p>
                 <section id="topologyView" class="topology-view" aria-labelledby="topologyTitle" hidden>
                     <h1 id="topologyTitle">基础设施拓扑</h1>
+                    <p id="topologyPreviewNotice" class="topology-preview-notice" role="status" hidden></p>
                     <div class="topology-canvas"></div>
                 </section>
                 <div id="legacyDeviceOverview">
@@ -99,7 +101,6 @@
                 </div>
                 </div>
                 <p id="globalModuleStatus" class="global-module-status" role="status" aria-live="polite" hidden></p>
-                <section id="globalTokensSummary" class="tokens-summary-card" role="button" tabindex="0" aria-label="打开 Tokens.ci 详情" hidden></section>
                 <p id="globalDevicesEmpty" class="global-empty-state" hidden>暂无已登记设备</p>
             </section>
             <div id="homePage" class="page-panel" role="tabpanel" aria-labelledby="homeTab" data-page="home">
@@ -341,7 +342,7 @@
         <span id="serverBuildFooter">HardwareStatus · 服务端版本未观测</span>
     </footer>
 
-    <script src="js/topology.js?v=20261227-3" defer></script>
-    <script src="js/app.js?v=20261227-3" defer></script>
+    <script src="js/topology.js?v=20261228-1" defer></script>
+    <script src="js/app.js?v=20261228-1" defer></script>
 </body>
 </html>

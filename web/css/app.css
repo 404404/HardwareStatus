@@ -537,3 +537,5 @@ table.modal-data-table th,table.modal-data-table td{padding:.6rem .7rem;font-siz
 }
 .global-client-kind{color:var(--text-dim);font-size:12px}
 .topology-internet{align-self:start}
+
+.topology-preview-notice{margin:0 0 1rem;color:var(--text-dim);font-size:13px}

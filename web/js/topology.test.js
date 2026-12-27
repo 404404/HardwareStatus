@@ -53,3 +53,27 @@ test('Keystone uses only matching exports and suppresses stale counts', () => {
   snapshot.status = 'collection_failed';
   assert.match(topology.cardMarkup(item,[],'en',{},snapshot),/Collection failed/);
 });
+
+test('unassigned physical devices remain visible without a site assignment', () => {
+  const graph = {version:1,nodes:[{id:'internet',type:'internet'},
+    {id:'host',type:'device',visible:false,bindings:[{device_id:'a'}]}]};
+  const servers = [{device_id:'a',client_type:'physical'}, {device_id:'b',client_type:'physical',display_name:'B'},
+    {device_id:'c',client_type:'virtual'}];
+  const expanded = topology.withUnassigned(graph,servers,'en');
+  assert.equal(graph.nodes.length,2);
+  assert.equal(expanded.nodes.length,4);
+  assert.equal(expanded.nodes[2].display_name,'Unassigned');
+  assert.equal(expanded.nodes[3].bindings[0].device_id,'b');
+  assert.equal(expanded.nodes[2].parent,undefined);
+  assert.equal(topology.withUnassigned(graph,[servers[0],servers[2]],'en'),graph);
+});
+
+test('Hermes distinguishes disabled, unreported and failed collection', () => {
+  const node = {type:'service',collector:'hermes',bindings:[{device_id:'a'}]};
+  const device = {device_id:'a',status:'online',hermes:{profiles:[{service_status:'disabled'}]}};
+  assert.equal(topology.sourceFor(node,[device]).state,'disabled');
+  device.hermes = {error:{code:'not_reported'}};
+  assert.equal(topology.sourceFor(node,[device]).state,'unknown');
+  device.hermes = {error:{code:'timeout'}};
+  assert.equal(topology.sourceFor(node,[device]).state,'failed');
+});

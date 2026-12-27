@@ -10,22 +10,22 @@
       internet:'互联网', site:'站点', gateway:'UniFi 网关', device:'完整客户端', service:'服务',
       unknown:'未观测', stale:'数据过期', disabled:'未开启', failed:'采集失败', unsupported:'不适用',
       degraded:'部分异常', never_seen:'从未上线', identity_error:'身份异常', online:'在线', offline:'离线', running:'运行中', stopped:'已停止', standby:'备用', active:'主用',
-      link:'链路', reach:'网络可达', isp:'运营商', role:'角色', source:'采集来源', configured:'配置地址',
+      interface:'接口', link:'链路', reach:'网络可达', isp:'运营商', role:'角色', source:'采集来源', configured:'配置地址',
       subnet:'网段', rx:'下载', tx:'上传', components:'组件与诊断', details:'查看详情',
       collector:'采集状态', yes:'是', no:'否', unassigned:'未归属', invalid:'拓扑配置无效，已显示设备列表。',
       runtime:'运行状态', available:'采集成功', partial:'部分可用', not_observed:'未观测', not_applicable:'不适用',
       hardware:'硬件', filesystem:'文件系统', smart:'SMART / RAID', docker:'Docker', hermes:'Hermes', unifi:'UniFi', lucky:'Lucky', easytier:'EasyTier',
-      empty:'未绑定采集来源', notConfigured:'未配置', keystone:'Keystone 尚无已验证的数据源'},
+      preview:'合成预览数据，仅用于界面验收', empty:'未绑定采集来源', notConfigured:'未配置', keystone:'Keystone 尚无已验证的数据源'},
     en: {title:'Infrastructure topology', topology:'Topology', legacy:'Device list', language:'Topology language',
       internet:'Internet', site:'Site', gateway:'UniFi gateway', device:'Full client', service:'Service',
       unknown:'Not observed', stale:'Stale', disabled:'Disabled', failed:'Collection failed', unsupported:'Not applicable',
       degraded:'Degraded', never_seen:'Never seen', identity_error:'Identity error', online:'Online', offline:'Offline', running:'Running', stopped:'Stopped', standby:'Standby', active:'Active',
-      link:'Link', reach:'Reachability', isp:'ISP', role:'Role', source:'Source', configured:'Configured address',
+      interface:'Interface', link:'Link', reach:'Reachability', isp:'ISP', role:'Role', source:'Source', configured:'Configured address',
       subnet:'Subnet', rx:'Download', tx:'Upload', components:'Components and diagnostics', details:'View details',
       collector:'Collection', yes:'Yes', no:'No', unassigned:'Unassigned', invalid:'Invalid topology; showing device list.',
       runtime:'Runtime', available:'Collected', partial:'Partial', not_observed:'Not observed', not_applicable:'Not applicable',
       hardware:'Hardware', filesystem:'Filesystem', smart:'SMART / RAID', docker:'Docker', hermes:'Hermes', unifi:'UniFi', lucky:'Lucky', easytier:'EasyTier',
-      empty:'No source bound', notConfigured:'Not configured', keystone:'No verified Keystone source'}
+      preview:'Synthetic preview data · UI review only', empty:'No source bound', notConfigured:'Not configured', keystone:'No verified Keystone source'}
   };
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c =>
     ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -71,7 +71,8 @@
       let state = 'unknown';
       const error = obj(domain.error).code;
       const status = String(domain.status || '').toLowerCase();
-      if(error === 'not_configured' || status === 'not_configured' || domain.configured === false) state = 'disabled';
+      if(error === 'not_reported' || status === 'not_reported' || status === 'not_observed') state = 'unknown';
+      else if(error === 'not_configured' || status === 'not_configured' || domain.configured === false) state = 'disabled';
       else if(error === 'not_installed' || status === 'unsupported' || status === 'unsupported_version') state = 'unsupported';
       else if(error || ['error','unavailable','invalid_data'].includes(status)) state = 'failed';
       else {
@@ -80,7 +81,7 @@
           node.collector === 'lucky' ? obj(domain.service).state :
           node.collector === 'hermes' ? array(domain.profiles).map(p => p.service_status).find(Boolean) : null;
         runtime = String(runtime || '').toLowerCase();
-        if(['running','stopped','online','offline','active'].includes(runtime)) state = runtime;
+        if(['running','stopped','online','offline','active','disabled'].includes(runtime)) state = runtime;
         else if(runtime === 'connected' || runtime === 'adopted') state = 'online';
       }
       const old = device.stale === true || ['stale','offline','never_seen','disabled','identity_error'].includes(device.status) ||
@@ -90,6 +91,22 @@
       if(!stale) stale = candidate;
     }
     return stale || {state:'unknown'};
+  }
+
+  // Registry devices without an explicit physical node remain visible without
+  // assigning them to a site. Colons cannot occur in configured topology IDs.
+  function withUnassigned(topology, servers, lang){
+    const nodes = array(obj(topology).nodes);
+    const bound = new Set(nodes.filter(n=>n.type === 'device').flatMap(n=>array(n.bindings).map(b=>b.device_id)));
+    const unassigned = array(servers).filter(d=>d && d.client_type !== 'virtual' &&
+      typeof d.device_id === 'string' && d.device_id && !bound.has(d.device_id));
+    if(!unassigned.length) return topology;
+    const group = {id:'unassigned:',type:'site',display_name:(labels[lang] || labels.zh).unassigned,
+      unassignedGroup:true,order:Number.MAX_SAFE_INTEGER};
+    return {...topology,nodes:[...nodes,group,...unassigned.map((d,i)=>({
+      id:'unassigned:'+d.device_id,type:'device',display_name:d.display_name || d.device_id,
+      parent:group.id,bindings:[{device_id:d.device_id}],order:i
+    }))]};
   }
 
   // Place each subtree in a CSS grid. A site and its gateway share column two.
@@ -142,7 +159,7 @@
       const link = stale ? t.stale : (wan.link_state || t.unknown);
       const reach = stale ? t.stale : wan.online === true ? t.online : wan.online === false ? t.offline : t.unknown;
       return '<div class="topology-wan"><strong>'+escape(wan.name || wan.interface || wan.id || 'WAN')+'</strong>'+
-        '<span>'+escape(wan.isp || t.unknown)+'</span><small>'+escape(t.link)+': '+escape(link)+' · '+escape(t.reach)+': '+escape(reach)+' · '+escape(role)+'</small>'+
+        '<span>'+escape(wan.isp || t.unknown)+'</span>'+(wan.interface && wan.interface !== wan.name ? '<small>'+escape(t.interface)+': '+escape(wan.interface)+'</small>' : '')+'<small>'+escape(t.link)+': '+escape(link)+' · '+escape(t.reach)+': '+escape(reach)+' · '+escape(role)+'</small>'+
         (wan.sla_status ? '<small>SLA: '+escape(stale ? t.stale : wan.sla_status)+'</small>' : '')+'</div>';
     }).join('')+'</div>';
   }
@@ -159,7 +176,7 @@
     const device = source.device, domain = obj(source.domain);
     let state = source.state, body = '', action = '';
     if(n.type === 'internet' || n.type === 'site') state = '';
-    if(n.type === 'site') body += addressList(n.subnets, t.subnet);
+    if(n.type === 'site' && !n.unassignedGroup) body += addressList(n.subnets, t.subnet);
     if(n.type === 'gateway'){
       body += addressList(n.addresses, t.configured);
       body += wanMarkup(domain, state === 'stale', t);
@@ -255,7 +272,7 @@
     toggle.hidden = !available;
     warning.hidden = !documentValue?.topology_error;
     warning.textContent = (labels[currentMode?.lang] || labels.zh).invalid;
-    if(!available){ section.hidden=true; legacy.hidden=false; lastMarkup=''; if(observer) observer.disconnect(); observing=false; return; }
+    if(!available){ const notice = document.getElementById('topologyPreviewNotice'); if(notice) notice.hidden=true; section.hidden=true; legacy.hidden=false; lastMarkup=''; if(observer) observer.disconnect(); observing=false; return; }
     if(!currentMode){
       let saved = {};
       try { saved = JSON.parse(window.localStorage.getItem('hardwarestatus.topologyView') || '{}'); } catch(_e){}
@@ -268,8 +285,10 @@
     toggle.querySelector('[data-lang-toggle]').textContent = currentMode.lang === 'zh' ? 'English' : '中文';
     toggle.querySelector('[data-lang-toggle]').setAttribute('aria-label',t.language);
     document.getElementById('topologyTitle').textContent = t.title;
-    if(section.hidden){ if(observer) observer.disconnect(); observing=false; return; }
-    const layout = layoutNodes(topology);
+    if(section.hidden){ const notice = document.getElementById('topologyPreviewNotice'); if(notice) notice.hidden=true; if(observer) observer.disconnect(); observing=false; return; }
+    const notice = document.getElementById('topologyPreviewNotice');
+    if(notice){ notice.hidden = documentValue?.build?.version !== '3.3-preview'; notice.textContent = t.preview; }
+    const layout = layoutNodes(withUnassigned(topology,documentValue.servers,currentMode.lang));
     const markup = layout.map(item=>cardMarkup(item,documentValue.servers,currentMode.lang,helpers,documentValue.keystone)).join('');
     const canvas = section.querySelector('.topology-canvas');
     const edges = JSON.stringify(layout.map(item=>[item.node.id,item.parent]));
@@ -324,5 +343,5 @@
   }
   function suspend(){ if(observer) observer.disconnect(); if(frame) cancelAnimationFrame(frame); frame=0; observing=false; }
   function isActive(){ return availableNow && currentMode?.view === 'topology'; }
-  return {rate,sourceFor,layoutNodes,cardMarkup,render,bind,suspend,isActive,labels};
+  return {rate,sourceFor,withUnassigned,layoutNodes,cardMarkup,render,bind,suspend,isActive,labels};
 });

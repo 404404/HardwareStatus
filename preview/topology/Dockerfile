@@ -1,4 +1,6 @@
 FROM scratch
+ARG PREVIEW_REVISION
+LABEL org.opencontainers.image.revision=$PREVIEW_REVISION
 COPY preview.test /preview.test
 COPY web /app/web
 COPY --chown=65532:65532 preview-data /preview-data

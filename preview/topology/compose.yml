@@ -1,14 +1,17 @@
 services:
   topology-preview:
     image: hardwarestatus33-topology-preview:${PREVIEW_REVISION:?set PREVIEW_REVISION}
-    build: .
+    build:
+      context: .
+      args:
+        PREVIEW_REVISION: ${PREVIEW_REVISION:?set PREVIEW_REVISION}
     ports:
       - "127.0.0.1:24133:8080"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m,mode=1777
     volumes:
-      - preview-data:/preview-data
+      - preview-review-data:/preview-data
     cap_drop:
       - ALL
     security_opt:
@@ -24,4 +27,4 @@ networks:
     # that do not publish ports for internal-only networks.
     driver: bridge
 volumes:
-  preview-data:
+  preview-review-data:

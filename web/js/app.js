@@ -1350,7 +1350,7 @@ function resourceRing(value, label){
 
 function clientFunctionName(device){
   if(device?.client_type !== 'virtual') return '完整客户端';
-  const names = {unifi:'UniFi', easytier:'EasyTier', lucky:'Lucky'};
+  const names = {unifi:'UniFi', easytier:'EasyTier', lucky:'Lucky', keystone:'Keystone'};
   const collectors = Array.isArray(device.configured_collectors) ? device.configured_collectors : [];
   return collectors.map(name => names[name]).filter(Boolean).join(' / ') + (collectors.some(name => names[name]) ? ' 采集客户端' : '采集客户端');
 }

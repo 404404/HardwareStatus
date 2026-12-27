@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -58,19 +59,83 @@ func TestTopologyPreviewFixtures(t *testing.T) {
 	}
 }
 
+// previewScenario uses only synthetic observations. The subnet relationships
+// follow the review request and are never loaded as application defaults.
+func previewScenario() (contracts.DeviceRegistry, Topology) {
+	devices := []contracts.RegistryDevice{
+		testRegistryDevice("host-a", "Preview client A", 1, true, "device_v2", nil),
+		testRegistryDevice("host-b", "Preview client B", 2, true, "device_v2", nil),
+		testRegistryDevice("host-c", "Preview client C", 3, true, "device_v2", nil),
+		testRegistryDevice("host-stale", "Preview stale client", 4, true, "device_v2", nil),
+		testRegistryDevice("host-offline", "Preview offline client", 5, true, "device_v2", nil),
+		testRegistryDevice("host-disabled", "Preview disabled client", 6, false, "device_v2", nil),
+		testRegistryDevice("host-unseen", "Preview unobserved client", 7, true, "device_v2", nil),
+	}
+	remote := testRegistryDevice("remote", "Preview collection client", 8, true, "device_v2", nil)
+	remote.ClientType, remote.ExecutionLocation = "virtual", "preview-host"
+	remote.AllowedCollectors = []string{"unifi", "easytier"}
+	remote.ConfiguredCollectors = []string{"unifi", "easytier"}
+	remote.AllowedSources = map[string][]string{"unifi": {"remote_api"}, "easytier": {"push"}}
+	remote.AllowedTargets = map[string][]string{"unifi": {"gateway-a"}, "easytier": {"mesh-a"}}
+	devices[0].ConfiguredCollectors = []string{"unifi", "easytier"}
+	devices[1].ConfiguredCollectors = []string{"unifi", "easytier"}
+	devices[2].ConfiguredCollectors = []string{"unifi", "lucky"}
+	devices = append(devices, remote)
+	registry := testRegistry(devices...)
+	var topology Topology
+	err := json.Unmarshal([]byte(`{"version":1,"nodes":[
+      {"id":"internet","type":"internet","display_name":"Internet","order":0},
+      {"id":"site-a","type":"site","display_name":"Preview site A","parent":"internet","subnets":["192.168.88.0/24","192.168.22.0/24"],"order":1},
+      {"id":"gateway-a","type":"gateway","display_name":"UDM SE · Preview","parent":"site-a","collector":"unifi","target_id":"gateway-a","bindings":[{"device_id":"remote"},{"device_id":"host-a"}],"addresses":["192.168.88.1"],"order":2},
+      {"id":"host-a","type":"device","display_name":"Preview client A","parent":"gateway-a","bindings":[{"device_id":"host-a"}],"addresses":["192.168.88.20","2001:db8::20"],"order":3},
+      {"id":"mesh-a","type":"service","display_name":"Preview EasyTier A","parent":"gateway-a","collector":"easytier","target_id":"mesh-a","bindings":[{"device_id":"remote"},{"device_id":"host-a"}],"order":4},
+      {"id":"keystone","type":"service","display_name":"Preview Keystone","parent":"host-a","collector":"keystone","target_id":"preview-keystone","order":5},
+      {"id":"site-b","type":"site","display_name":"Preview site B","parent":"internet","subnets":["192.168.68.0/24","192.168.110.0/24"],"order":10},
+      {"id":"gateway-b","type":"gateway","display_name":"UCG Max · Preview","parent":"site-b","collector":"unifi","target_id":"gateway-b","bindings":[{"device_id":"host-b"}],"addresses":["192.168.68.1"],"order":11},
+      {"id":"host-b","type":"device","display_name":"Preview client B","parent":"gateway-b","bindings":[{"device_id":"host-b"}],"addresses":["192.168.68.20"],"order":12},
+      {"id":"mesh-b","type":"service","display_name":"Preview EasyTier B","parent":"host-b","collector":"easytier","target_id":"mesh-b","bindings":[{"device_id":"host-b"}],"order":13},
+      {"id":"site-c","type":"site","display_name":"Preview site C","parent":"internet","subnets":["192.168.8.0/24"],"order":20},
+      {"id":"gateway-c","type":"gateway","display_name":"UDM · Preview","parent":"site-c","collector":"unifi","target_id":"gateway-c","bindings":[{"device_id":"host-c"}],"addresses":["192.168.8.1"],"order":21},
+      {"id":"host-c","type":"device","display_name":"Preview client C","parent":"gateway-c","bindings":[{"device_id":"host-c"}],"addresses":["192.168.8.20"],"order":22},
+      {"id":"hermes","type":"service","display_name":"Preview Hermes","parent":"host-c","collector":"hermes","target_id":"hermes-c","bindings":[{"device_id":"host-c"}],"order":23},
+      {"id":"site-d","type":"site","display_name":"Preview site without UniFi","parent":"internet","subnets":["198.51.100.0/24"],"order":30},
+      {"id":"lucky","type":"service","display_name":"Preview Lucky","parent":"site-d","collector":"lucky","target_id":"lucky-d","bindings":[{"device_id":"host-c"}],"order":31},
+      {"id":"mesh-unobserved","type":"service","display_name":"Preview EasyTier unobserved","parent":"site-d","collector":"easytier","target_id":"mesh-unobserved","order":32}
+    ]}`), &topology)
+	if err != nil {
+		panic(err)
+	}
+	return registry, topology
+}
+
+func TestTopologyPreviewScenario(t *testing.T) {
+	registry, topology := previewScenario()
+	if err := contracts.ValidateRegistry(&registry, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(topology)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = DecodeTopology(raw, &registry); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, node := range topology.Nodes {
+		counts[node.Type]++
+	}
+	if counts["gateway"] != 3 || counts["device"] != 3 || counts["site"] != 4 {
+		t.Fatalf("incomplete review scenario: %v", counts)
+	}
+}
+
 // This test binary is the isolated preview harness. It never starts collectors,
 // the agent listener, persistence workers, or production network probes.
 func TestTopologyPreviewServer(t *testing.T) {
 	if os.Getenv("HARDWARESTATUS_TOPOLOGY_PREVIEW") != "1" {
 		t.Skip("isolated preview only")
 	}
-	host := testRegistryDevice("host-a", "Preview full client", 1, true, "device_v2", nil)
-	remote := testRegistryDevice("remote", "Preview collection client", 2, true, "device_v2", nil)
-	remote.ClientType, remote.ExecutionLocation = "virtual", "preview-host"
-	remote.AllowedCollectors = []string{"unifi", "easytier"}
-	remote.ConfiguredCollectors = []string{"unifi", "easytier"}
-	remote.AllowedSources = map[string][]string{"unifi": {"remote_api"}, "easytier": {"push"}}
-	remote.AllowedTargets = map[string][]string{"unifi": {"gateway-a"}, "easytier": {"mesh-a"}}
+	registry, topology := previewScenario()
 	doc := ConfigDocument{"servers": []any{}, "monitors": []any{}, "sslcerts": []any{}}
 	dataDir := os.Getenv("HARDWARESTATUS_PREVIEW_DATA")
 	if dataDir == "" {
@@ -80,11 +145,11 @@ func TestTopologyPreviewServer(t *testing.T) {
 	registryPath := filepath.Join(dataDir, "registry.json")
 	mappingPath := filepath.Join(dataDir, "mapping.json")
 	writeJSONTestFile(t, configPath, doc)
-	writeJSONTestFile(t, registryPath, testRegistry(host, remote))
+	writeJSONTestFile(t, registryPath, registry)
 	writeJSONTestFile(t, mappingPath, contracts.LegacyMappingDocument{Version: 1})
 	app, err := NewApp(Options{ConfigPath: configPath, RegistryPath: registryPath, LegacyMappingPath: mappingPath,
 		StatsPath: filepath.Join(dataDir, "stats.json"), PersistencePath: filepath.Join(dataDir, "state-v2.json"),
-		TokensStatePath: filepath.Join(dataDir, "tokens.json"), AdminToken: "test-token"})
+		TokensStatePath: filepath.Join(dataDir, "tokens.json"), AdminToken: rand.Text()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,19 +158,6 @@ func TestTopologyPreviewServer(t *testing.T) {
 	if app.opts.WebDir == "" {
 		t.Fatal("preview web directory is required")
 	}
-	var topology Topology
-	if err := json.Unmarshal([]byte(topologyTestDocument), &topology); err != nil {
-		t.Fatal(err)
-	}
-	for i := range topology.Nodes {
-		if topology.Nodes[i].ID == "gateway" {
-			topology.Nodes[i].Bindings = []TopologyBinding{{DeviceID: "remote"}}
-		}
-	}
-	topology.Nodes = append(topology.Nodes,
-		TopologyNode{ID: "site-b", Type: "site", DisplayName: "Preview site B", Parent: "internet", Subnets: []string{"198.51.100.0/24"}, Order: 10},
-		TopologyNode{ID: "gateway-b", Type: "gateway", DisplayName: "Preview gateway B", Parent: "site-b", Collector: "unifi", TargetID: "gateway-b", Bindings: []TopologyBinding{{DeviceID: "host-a"}}, Order: 11},
-		TopologyNode{ID: "keystone", Type: "service", DisplayName: "Preview Keystone", Parent: "host", Collector: "keystone", TargetID: "preview-keystone", Order: 12})
 	raw, err := json.Marshal(topology)
 	if err != nil {
 		t.Fatal(err)
@@ -114,38 +166,58 @@ func TestTopologyPreviewServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A separate local export exercises the optional adapter without contacting Keystone.
 	app.opts.KeystoneStatusPath = filepath.Join(t.TempDir(), "keystone.json")
 	seed := func() {
 		now := time.Now().UTC()
 		stamp := now.Format(time.RFC3339)
 		app.nodeMu.Lock()
-		for _, node := range app.nodes {
+		for id, node := range app.nodes {
+			if id == "host-unseen" || id == "host-disabled" {
+				continue
+			}
 			node.HasUpdate, node.LastSeen, node.LastUpdate, node.CollectedAt = true, now, now, now
 			node.ProtocolMode, node.IdentityStatus, node.Restored = "device_v2", "unknown", false
+			if id == "host-stale" {
+				node.LastSeen = now.Add(-45 * time.Second)
+			}
+			if id == "host-offline" {
+				node.LastSeen = now.Add(-90 * time.Second)
+			}
+			if id != "remote" {
+				node.Stats = AgentStats{CPU: 23, MemoryTotal: 16000000000, MemoryUsed: 7500000000,
+					HDDTotal: 1000000000000, HDDUsed: 370000000000, NetworkRatesObserved: true,
+					NetworkRX: 18000000, NetworkTX: 2200000}
+			}
 		}
-		physical := app.nodes["host-a"]
-		physical.Stats = AgentStats{CPU: 23, MemoryTotal: 16000000000, MemoryUsed: 7500000000,
-			HDDTotal: 1000000000000, HDDUsed: 370000000000, NetworkRatesObserved: true,
-			NetworkRX: 18000000, NetworkTX: 2200000}
 		virtual := app.nodes["remote"]
 		virtual.CollectionContext = &contracts.CollectionContext{ClientType: "virtual", ExecutionLocation: "preview-host",
 			Collectors: map[string]contracts.CollectionSourceContext{
 				"unifi":    {TargetID: "gateway-a", Sources: []string{"remote_api"}},
 				"easytier": {TargetID: "mesh-a", Sources: []string{"push"}},
 			}}
-		unifi := previewUniFi(stamp, []UniFiAPIWAN{
-			{Name: stringPointer("WAN 1"), ISP: stringPointer("Example carrier"), Role: stringPointer("active"), LinkState: stringPointer("up"), Online: previewBool(true)},
-			{Name: stringPointer("WAN 2"), Role: stringPointer("backup"), LinkState: stringPointer("up"), Online: previewBool(false)},
-		})
+		wans := []UniFiAPIWAN{
+			{Name: stringPointer("WAN 1"), Interface: stringPointer("eth8"), ISP: stringPointer("Example carrier with a long synthetic name"), Role: stringPointer("active"), LinkState: stringPointer("up"), Online: previewBool(true)},
+			{Name: stringPointer("WAN 2"), Interface: stringPointer("eth9"), Role: stringPointer("backup"), LinkState: stringPointer("up"), Online: previewBool(false)},
+		}
+		unifi := previewUniFi(stamp, wans)
 		virtual.Extension.UniFi = &unifi
-		localUniFi := previewUniFi(stamp, []UniFiAPIWAN{{Name: stringPointer("WAN"), ISP: stringPointer("Example secondary carrier"), LinkState: stringPointer("up"), Online: previewBool(true)}})
-		physical.Extension.UniFi = &localUniFi
+		for _, id := range []string{"host-a", "host-b", "host-c"} {
+			local := previewUniFi(stamp, wans)
+			app.nodes[id].Extension.UniFi = &local
+		}
 		mesh := previewEasyTier(stamp)
 		virtual.Extension.EasyTier = &mesh
+		localMesh := previewEasyTier(stamp)
+		localMesh.Node.InstanceName = stringPointer("Preview mesh B")
+		localMesh.Node.OverlayIPv4 = stringPointer("10.254.0.13")
+		app.nodes["host-b"].Extension.EasyTier = &localMesh
+		app.nodes["host-c"].Extension.Lucky = &LuckyStats{Status: LuckyStatusOK, Source: LuckySourceLocalAPI,
+			Service: LuckyServiceStats{State: "running", ProcessRunning: previewBool(true)}, UpdatedAt: &stamp,
+			WebServices: LuckyWebServicesStats{Total: 3, Status: LuckyStatusOK}}
 		app.nodeMu.Unlock()
 		data, _ := json.Marshal(map[string]any{"version": 1, "targets": []any{map[string]any{
-			"target_id": "preview-keystone", "observed_at": stamp, "state": "running", "cameras": map[string]int{"online": 2, "total": 3},
+			"target_id": "preview-keystone", "observed_at": stamp, "state": "running",
+			"cameras": map[string]int{"online": 2, "total": 3}, "components": map[string]string{"reader": "running", "ai": "unknown"},
 		}}})
 		if err := os.WriteFile(app.opts.KeystoneStatusPath, data, 0600); err != nil {
 			t.Errorf("write preview export: %v", err)
