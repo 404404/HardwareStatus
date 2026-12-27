@@ -35,7 +35,7 @@ func benchmarkSnapshot(b *testing.B, configure func(*App)) {
 	mapping := write("mapping.json", contracts.LegacyMappingDocument{Version: 1})
 	app, err := NewApp(Options{ConfigPath: config, RegistryPath: registry, LegacyMappingPath: mapping,
 		StatsPath: filepath.Join(dir, "stats.json"), PersistencePath: filepath.Join(dir, "state.json"),
-		TokensStatePath: filepath.Join(dir, "tokens.json"), WebDir: dir, AdminToken: "benchmark-only"})
+		TokensStatePath: filepath.Join(dir, "tokens.json"), WebDir: dir, AdminToken: "test-benchmark"})
 	if err != nil {
 		b.Fatal(err)
 	}
