@@ -14,10 +14,7 @@ import (
 func previewBool(value bool) *bool { return &value }
 
 func previewUniFi(stamp string, wans []UniFiAPIWAN) UniFiStats {
-	stats := NewNotReportedUniFiStats()
-	stats.Configured = true
-	stats.Profile = stringPointer("unknown")
-	stats.Transport.Status = UniFiTransportAvailable
+	stats := validUniFiFixture("unknown")
 	stats.UpdatedAt = &stamp
 	stats.Transport.LastAttempt, stats.Transport.LastSuccess = &stamp, &stamp
 	stats.API = &UniFiAPIStats{
