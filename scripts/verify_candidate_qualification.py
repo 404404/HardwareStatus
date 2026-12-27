@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import os
+import pathlib
 import re
 import sys
 import zipfile
