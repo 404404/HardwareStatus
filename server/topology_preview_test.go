@@ -147,9 +147,10 @@ func TestTopologyPreviewServer(t *testing.T) {
 	writeJSONTestFile(t, configPath, doc)
 	writeJSONTestFile(t, registryPath, registry)
 	writeJSONTestFile(t, mappingPath, contracts.LegacyMappingDocument{Version: 1})
+	test_token := rand.Text()
 	app, err := NewApp(Options{ConfigPath: configPath, RegistryPath: registryPath, LegacyMappingPath: mappingPath,
 		StatsPath: filepath.Join(dataDir, "stats.json"), PersistencePath: filepath.Join(dataDir, "state-v2.json"),
-		TokensStatePath: filepath.Join(dataDir, "tokens.json"), AdminToken: rand.Text()})
+		TokensStatePath: filepath.Join(dataDir, "tokens.json"), AdminToken: test_token})
 	if err != nil {
 		t.Fatal(err)
 	}
