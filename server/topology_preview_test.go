@@ -11,6 +11,56 @@ import (
 	"github.com/cppla/serverstatus/server/contracts"
 )
 
+func previewBool(value bool) *bool { return &value }
+
+func previewUniFi(stamp string, wans []UniFiAPIWAN) UniFiStats {
+	stats := NewNotReportedUniFiStats()
+	stats.Configured = true
+	stats.Profile = stringPointer("unknown")
+	stats.Transport.Status = UniFiTransportAvailable
+	stats.UpdatedAt = &stamp
+	stats.Transport.LastAttempt, stats.Transport.LastSuccess = &stamp, &stamp
+	stats.API = &UniFiAPIStats{
+		Enabled: true, Status: "available", LastAttempt: &stamp, LastSuccess: &stamp,
+		Endpoints: []UniFiAPIEndpoint{},
+		Telemetry: &UniFiAPITelemetry{
+			Identity: &UniFiAPIIdentity{Status: stringPointer("online")}, WANs: wans,
+			Uplinks: []UniFiAPIUplink{}, Temperatures: []UniFiAPITemperature{},
+			Ports: []UniFiAPIPort{}, LAGs: []UniFiAPILAG{},
+		},
+	}
+	return stats
+}
+
+func previewEasyTier(stamp string) EasyTierStats {
+	stats := validEasyTierFixture()
+	stats.Source = EasyTierSourceReporter
+	stats.UpdatedAt = &stamp
+	stats.Node.InstanceName = stringPointer("Preview mesh")
+	stats.Node.OverlayIPv4 = stringPointer("10.254.0.12")
+	return stats
+}
+
+func TestTopologyPreviewFixtures(t *testing.T) {
+	stamp := "2026-08-10T12:00:00Z"
+	unifi := previewUniFi(stamp, []UniFiAPIWAN{{Name: stringPointer("WAN 1"), ISP: stringPointer("Example carrier"), Online: previewBool(true)}})
+	raw, err := json.Marshal(unifi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeUniFiStatsJSON(raw); err != nil {
+		t.Fatalf("invalid preview UniFi fixture: %v", err)
+	}
+	mesh := previewEasyTier(stamp)
+	raw, err = json.Marshal(mesh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeEasyTierStatsJSON(raw); err != nil {
+		t.Fatalf("invalid preview EasyTier fixture: %v", err)
+	}
+}
+
 // This test binary is the isolated preview harness. It never starts collectors,
 // the agent listener, persistence workers, or production network probes.
 func TestTopologyPreviewServer(t *testing.T) {
@@ -87,17 +137,14 @@ func TestTopologyPreviewServer(t *testing.T) {
 				"unifi":    {TargetID: "gateway-a", Sources: []string{"remote_api"}},
 				"easytier": {TargetID: "mesh-a", Sources: []string{"push"}},
 			}}
-		var unifi UniFiStats
-		_ = json.Unmarshal([]byte(`{"configured":true,"api":{"telemetry":{"identity":{"status":"online"},"wans":[{"name":"WAN 1","isp":"Example carrier","role":"active","link_state":"up","online":true},{"name":"WAN 2","role":"backup","link_state":"up","online":false}]}}}`), &unifi)
-		unifi.UpdatedAt = &stamp
+		unifi := previewUniFi(stamp, []UniFiAPIWAN{
+			{Name: stringPointer("WAN 1"), ISP: stringPointer("Example carrier"), Role: stringPointer("active"), LinkState: stringPointer("up"), Online: previewBool(true)},
+			{Name: stringPointer("WAN 2"), Role: stringPointer("backup"), LinkState: stringPointer("up"), Online: previewBool(false)},
+		})
 		virtual.Extension.UniFi = &unifi
-		var localUniFi UniFiStats
-		_ = json.Unmarshal([]byte(`{"configured":true,"api":{"telemetry":{"identity":{"status":"online"},"wans":[{"name":"WAN","isp":"Example secondary carrier","link_state":"up","online":true}]}}}`), &localUniFi)
-		localUniFi.UpdatedAt = &stamp
+		localUniFi := previewUniFi(stamp, []UniFiAPIWAN{{Name: stringPointer("WAN"), ISP: stringPointer("Example secondary carrier"), LinkState: stringPointer("up"), Online: previewBool(true)}})
 		physical.Extension.UniFi = &localUniFi
-		var mesh EasyTierStats
-		_ = json.Unmarshal([]byte(`{"status":"healthy","source":"easytier_reporter","node":{"state":"running","instance_name":"Preview mesh","overlay_ipv4":"198.51.100.12"}}`), &mesh)
-		mesh.UpdatedAt = &stamp
+		mesh := previewEasyTier(stamp)
 		virtual.Extension.EasyTier = &mesh
 		app.nodeMu.Unlock()
 		data, _ := json.Marshal(map[string]any{"version": 1, "targets": []any{map[string]any{
@@ -116,5 +163,9 @@ func TestTopologyPreviewServer(t *testing.T) {
 			seed()
 		}
 	}()
-	t.Fatal(http.ListenAndServe("0.0.0.0:8080", app.router()))
+	listen := os.Getenv("HARDWARESTATUS_PREVIEW_LISTEN")
+	if listen == "" {
+		listen = "0.0.0.0:8080"
+	}
+	t.Fatal(http.ListenAndServe(listen, app.router()))
 }
