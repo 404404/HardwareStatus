@@ -963,3 +963,23 @@ func orphanBoundarySnapshot(
 	}
 	return snapshot
 }
+
+func TestNeverSeenDeviceRemainsUnobservedAfterRestart(t *testing.T) {
+	registry := testRegistry(testRegistryDevice("unseen", "Unseen", 1, true, "device_v2", nil))
+	app := newMultiDeviceTestApp(t, ConfigDocument{"servers": []any{}, "monitors": []any{}, "sslcerts": []any{}},
+		registry, contracts.LegacyMappingDocument{Version: 1})
+	if status := app.deviceStatusAt(app.nodes["unseen"], time.Now()); status != "never_seen" {
+		t.Fatalf("initial status = %s", status)
+	}
+	if err := app.PersistStats(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := NewApp(app.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	if status := restarted.deviceStatusAt(restarted.nodes["unseen"], time.Now()); status != "never_seen" {
+		t.Fatalf("restored unobserved device status = %s", status)
+	}
+}
