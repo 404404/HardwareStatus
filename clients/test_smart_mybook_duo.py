@@ -1,8 +1,9 @@
 """My Book Duo 25F6 SAT regression.
 
-The JSON is a field-filtered LUN 1 capture. The text fixture reconstructs
-selected lines and observed values from the two LUNs; identifiers and serials
-are excluded. The bridge returned identical counters for the sampled LUNs.
+The JSON and text are field-filtered captures from both LUNs. The text
+attribute header and example row are normalized to avoid retaining raw
+attribute strings. Identifiers and serials are excluded. The bridge returned
+identical counters for the sampled LUNs.
 """
 import json
 import unittest
@@ -15,7 +16,7 @@ DATA = Path(__file__).parent / "testdata"
 
 class MyBookDuoTests(unittest.TestCase):
     def setUp(self):
-        self.text = (DATA / "smart-mybook-duo-sat.txt").read_text()
+        self.text = (DATA / "smart-mybook-duo-lun0.txt").read_text()
         self.data = json.loads((DATA / "smart-mybook-duo-lun1.json").read_text())
 
     def test_logical_size_formats_and_conflicts(self):
@@ -36,17 +37,20 @@ class MyBookDuoTests(unittest.TestCase):
                                                   "Sector Sizes: 4096 bytes logical, 4096 bytes physical"))
 
     def test_json_bit_two_and_text_fallback_keep_attribute_verdict(self):
-        for json_status, json_text in [(4, json.dumps(self.data)), (2, "not-json")]:
-            def runner(command, timeout):
-                return (json_status, json_text) if "-j" in command else (4, self.text)
-            with self.subTest(json_status=json_status):
-                smart, error = hc._collect_smart_candidate("/dev/sdu", "sat", runner)
-                self.assertEqual(error["code"], "smart_return_status_unavailable")
-                self.assertEqual((smart["health"], smart["health_source"],
-                                  smart["native_status"], smart["completeness"]),
-                                 ("passed", "attribute_check", "unavailable", "partial"))
-                self.assertEqual(smart["written_bytes"], 85899433510 * 512)
-                self.assertEqual(smart["read_bytes"], 111597591524 * 512)
+        for lun in (0, 1):
+            data = (DATA / ("smart-mybook-duo-lun%d.json" % lun)).read_text()
+            text = (DATA / ("smart-mybook-duo-lun%d.txt" % lun)).read_text()
+            for json_status, json_text in [(4, data), (2, "not-json")]:
+                def runner(command, timeout):
+                    return (json_status, json_text) if "-j" in command else (4, text)
+                with self.subTest(lun=lun, json_status=json_status):
+                    smart, error = hc._collect_smart_candidate("/dev/example", "sat", runner)
+                    self.assertEqual(error["code"], "smart_return_status_unavailable")
+                    self.assertEqual((smart["health"], smart["health_source"],
+                                      smart["native_status"], smart["completeness"]),
+                                     ("passed", "attribute_check", "unavailable", "partial"))
+                    self.assertEqual(smart["written_bytes"], 85899433510 * 512)
+                    self.assertEqual(smart["read_bytes"], 111597591524 * 512)
 
     def test_independent_disks_and_storage_projection(self):
         def runner(command, timeout):

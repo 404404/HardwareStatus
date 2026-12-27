@@ -1,0 +1,12 @@
+Sector Sizes:     512 bytes logical, 4096 bytes physical
+SMART overall-health self-assessment test result: PASSED
+0x01  0x010  4           31969  ---  Power-on Hours
+0x01  0x018  6     85899433510  ---  Logical Sectors Written
+0x01  0x028  6    111597591524  ---  Logical Sectors Read
+0x05  0x008  1              56  ---  Current Temperature
+0x05  0x020  1              62  ---  Highest Temperature
+0x05  0x028  1              16  ---  Lowest Temperature
+SMART Status not supported: Incomplete response
+This result is based on an Attribute check.
+ID# ATTRIBUTE_NAME FLAG VALUE WORST THRESH TYPE UPDATED WHEN_FAILED RAW_VALUE
+  5 Reallocated_Sector_Ct 0x0033 100 100 036 Pre-fail Always - 0
