@@ -39,6 +39,9 @@ from easytier_collector import collector_from_unified_config
 from multi_device_contracts import UniFiConfig, UniFiAPIConfig
 from runtime_sampling import (
     DiskIOSampler,
+    NetworkRateSampler,
+    read_linux_network_snapshot,
+    run_network_rate_sampler,
     add_disk_io_metrics,
     add_optional_metrics,
     count_socket_records,
@@ -253,45 +256,23 @@ def get_network(ip_version):
     except:
         return False
 
-netSpeed = {
-    'netrx': 0.0,
-    'nettx': 0.0,
-    'clock': 0.0,
-    'diff': 0.0,
-    'avgrx': 0,
-    'avgtx': 0
-}
-diskIO = {
-    'read': None,
-    'write': None
-}
+netSpeed = {"rates": None}
+diskIO = {"read": None, "write": None}
 monitorServer = {}
 monitorServerLock = threading.RLock()
 
+
 def _net_speed():
-    while True:
-        with open("/proc/net/dev", "r") as f:
-            net_dev = f.readlines()
-            avgrx = 0
-            avgtx = 0
-            for dev in net_dev[2:]:
-                dev = dev.split(':')
-                if "lo" in dev[0] or "tun" in dev[0] \
-                        or "docker" in dev[0] or "veth" in dev[0] \
-                        or "br-" in dev[0] or "vmbr" in dev[0] \
-                        or "vnet" in dev[0] or "kube" in dev[0]:
-                    continue
-                dev = dev[1].split()
-                avgrx += int(dev[0])
-                avgtx += int(dev[8])
-            now_clock = time.time()
-            netSpeed["diff"] = now_clock - netSpeed["clock"]
-            netSpeed["clock"] = now_clock
-            netSpeed["netrx"] = int((avgrx - netSpeed["avgrx"]) / netSpeed["diff"])
-            netSpeed["nettx"] = int((avgtx - netSpeed["avgtx"]) / netSpeed["diff"])
-            netSpeed["avgrx"] = avgrx
-            netSpeed["avgtx"] = avgtx
-        time.sleep(INTERVAL)
+    # Physical Linux interfaces only; other platforms remain unobserved.
+    reader = read_linux_network_snapshot if sys.platform.startswith("linux") else lambda: None
+    run_network_rate_sampler(NetworkRateSampler(reader), netSpeed, INTERVAL)
+
+
+def add_network_rates(stats):
+    rates = netSpeed.get("rates")
+    if rates is not None:
+        stats["network_rx"], stats["network_tx"] = rates
+
 
 def _disk_io():
     """Sample aggregate Linux block-device byte deltas without PID file reads."""
@@ -430,12 +411,11 @@ def _device_v2_stats_collector(extension_collector, mode="physical"):
             'cpu': cpu,
             'cpu_cores': cpu_cores,
             'cpu_model': extension_collector.cpu_model or "",
-            'network_rx': netSpeed.get("netrx"),
-            'network_tx': netSpeed.get("nettx"),
             'network_in': net_in,
             'network_out': net_out,
             'os': extension_collector.host_os,
         }
+        add_network_rates(stats)
         add_disk_io_metrics(stats, diskIO)
         add_optional_metrics(
             stats, zip(("tcp", "udp", "process", "thread"), tupd())
@@ -695,13 +675,12 @@ if __name__ == '__main__':
                 array['cpu'] = CPU
                 array['cpu_cores'] = CPUCores
                 array['cpu_model'] = CPUModel
-                array['network_rx'] = netSpeed.get("netrx")
-                array['network_tx'] = netSpeed.get("nettx")
                 array['network_in'] = NET_IN
                 array['network_out'] = NET_OUT
                 add_optional_metrics(
                     array, zip(("tcp", "udp", "process", "thread"), tupd())
                 )
+                add_network_rates(array)
                 add_disk_io_metrics(array, diskIO)
                 array['os'] = extension_collector.host_os
                 items = []

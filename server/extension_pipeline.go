@@ -43,6 +43,12 @@ func decodeAgentUpdate(data []byte) (AgentStats, ExtensionStats, []extensionDeco
 		return native, ExtensionStats{}, nil, fmt.Errorf("update payload must be a JSON object")
 	}
 
+	rx, rxOK := fields["network_rx"]
+	tx, txOK := fields["network_tx"]
+	native.NetworkRatesObserved = rxOK && txOK && !bytes.Equal(bytes.TrimSpace(rx), []byte("null")) &&
+		!bytes.Equal(bytes.TrimSpace(tx), []byte("null")) && native.NetworkRX >= 0 && native.NetworkTX >= 0 &&
+		native.NetworkRX <= MaxSafeInteger && native.NetworkTX <= MaxSafeInteger
+
 	extension := newNotReportedExtensionStats()
 	issues := make([]extensionDecodeIssue, 0, 3)
 	hasStructured := hasAnyField(fields, "hardware", "docker", "hermes", "lucky", "easytier", "unifi", "client_build")

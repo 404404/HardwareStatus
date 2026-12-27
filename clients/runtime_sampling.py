@@ -201,3 +201,99 @@ def read_linux_process_counts(proc_root="/proc", loadavg_path="/proc/loadavg"):
     except (IndexError, OSError, ValueError):
         pass
     return process_count, thread_count
+
+
+def read_linux_network_snapshot(sys_net="/sys/class/net"):
+    """Read physical NICs and bonds once; exclude virtual layers and bond slaves.
+
+    A bridge's physical ports are counted, not the bridge. VLANs, tunnels,
+    containers and loopback lack a hardware device and are excluded. An empty
+    inventory or a partial read is unknown rather than a zero observation.
+    """
+    try:
+        names = sorted(os.listdir(sys_net))
+        bonds = {}
+        for name in names:
+            bond = os.path.join(sys_net, name, "bonding", "slaves")
+            if os.path.isfile(bond):
+                with open(bond, encoding="ascii") as handle:
+                    slaves = handle.read().split()
+                if slaves:
+                    bonds[name] = slaves
+        slaves = {slave for members in bonds.values() for slave in members}
+        result = {}
+        for name in names:
+            path = os.path.join(sys_net, name)
+            if name in slaves:
+                continue
+            physical = os.path.exists(os.path.join(path, "device"))
+            if not physical and name not in bonds:
+                continue
+            if name == "lo":
+                continue
+            values = []
+            for field in ("ifindex", "statistics/rx_bytes", "statistics/tx_bytes"):
+                with open(os.path.join(path, field), encoding="ascii") as handle:
+                    values.append(int(handle.read().strip()))
+            if min(values) < 0 or values[0] == 0:
+                return None
+            result[(name, values[0])] = (values[1], values[2])
+        return result or None
+    except (OSError, ValueError):
+        return None
+
+
+class NetworkRateSampler:
+    """Return byte/s only for comparable consecutive interface inventories."""
+    def __init__(self, reader, clock=time.monotonic):
+        self.reader = reader
+        self.clock = clock
+        self.previous = None
+
+    @staticmethod
+    def counter_delta(old, new):
+        if new >= old:
+            return new - old
+        # Linux counters are 64 bit. Only accept a wrap near the boundary.
+        limit = 1 << 64
+        if limit - (1 << 32) <= old < limit and 0 <= new < (1 << 32):
+            return limit - old + new
+        return None
+
+    def sample_once(self):
+        try:
+            current, now = self.reader(), self.clock()
+        except (OSError, ValueError, TypeError):
+            current, now = None, None
+        if not isinstance(current, dict) or not current:
+            self.previous = None
+            return None
+        if any(not isinstance(v, (tuple, list)) or len(v) != 2 or
+               any(isinstance(n, bool) or not isinstance(n, int) or n < 0 or n >= 1 << 64
+                   for n in v) for v in current.values()):
+            self.previous = None
+            return None
+        previous, self.previous = self.previous, (now, dict(current))
+        if previous is None:
+            return None
+        then, old = previous
+        elapsed = now - then
+        if not 0.05 <= elapsed <= 300 or old.keys() != current.keys():
+            return None
+        rx = tx = 0
+        for key, (new_rx, new_tx) in current.items():
+            old_rx, old_tx = old[key]
+            drx = self.counter_delta(old_rx, new_rx)
+            dtx = self.counter_delta(old_tx, new_tx)
+            if drx is None or dtx is None:
+                return None
+            rx += drx
+            tx += dtx
+        return int(rx / elapsed), int(tx / elapsed)
+
+
+def run_network_rate_sampler(sampler, output, interval_seconds):
+    while True:
+        sample = sampler.sample_once()
+        output["rates"] = sample
+        time.sleep(max(1, interval_seconds))

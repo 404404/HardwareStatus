@@ -535,7 +535,9 @@ func (a *App) snapshotStatsAt(consumeReload bool, now time.Time) map[string]any 
 			base["load_1"], base["load_5"], base["load_15"] = round2(s.Load1), round2(s.Load5), round2(s.Load15)
 			base["tcp_count"], base["udp_count"] = s.TCPCount, s.UDPCount
 			base["process_count"], base["thread_count"] = s.ProcessCount, s.ThreadCount
-			base["network_rx"], base["network_tx"] = s.NetworkRX, s.NetworkTX
+			if s.NetworkRatesObserved {
+				base["network_rx"], base["network_tx"] = s.NetworkRX, s.NetworkTX
+			}
 			base["network_in"], base["network_out"] = s.NetworkIn, s.NetworkOut
 			base["cpu"], base["cpu_cores"], base["cpu_model"] = int(s.CPU), s.CPUCores, s.CPUModel
 			base["memory_total"], base["memory_used"] = s.MemoryTotal, s.MemoryUsed
