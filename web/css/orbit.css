@@ -194,7 +194,11 @@ body.orbit-ui.light, html.light body.orbit-ui {
   .or-branch { grid-template-columns:minmax(0,1fr) minmax(0,.85fr); gap:10px; }
 }
 @media (max-width:600px) {
-  .orbit-ui .topbar { gap:8px; padding:0 12px; min-height:52px; flex-wrap:nowrap; }
+  .orbit-ui .topbar { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 8px;
+    padding:6px 12px 3px; min-height:0; }
+  .orbit-ui .topbar .brand { grid-column:1; grid-row:1; }
+  .orbit-ui .topbar .nav { grid-column:1 / -1; grid-row:2; }
+  .orbit-ui .topbar .actions { grid-column:2; grid-row:1; }
   .orbit-ui .brand { font-size:14px; } .orbit-ui .last-update { display:none; }
   .orbit-ui .actions { width:auto; order:0; justify-content:flex-end; }
   .orbit-ui .nav button { padding:0 7px; }
