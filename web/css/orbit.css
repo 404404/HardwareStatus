@@ -1,5 +1,5 @@
 /* Web styles for the independent Orbit inspired review. */
-body.orbit-ui {
+body.orbit-ui, .orbit-embedded body {
   --or-bg:#101720; --or-surface:#192330; --or-raised:#202d3c; --or-border:#2b3949;
   --or-text:#e8eef6; --or-muted:#9baabd; --or-faint:#718299; --or-accent:#87b5ff;
   --or-good:#54d5a4; --or-bad:#ff858b; --or-warn:#efb85f; --or-line:#52667e;
@@ -9,7 +9,7 @@ body.orbit-ui {
   background:var(--or-bg); color:var(--or-text);
   font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI","Noto Sans SC",sans-serif;
 }
-body.orbit-ui.light, html.light body.orbit-ui {
+body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
   --or-bg:#f3f6fa; --or-surface:#fff; --or-raised:#eaf0f7; --or-border:#d6e0eb;
   --or-text:#203044; --or-muted:#53667d; --or-faint:#65788e; --or-accent:#225eb7;
   --or-good:#087b56; --or-bad:#bd3544; --or-warn:#95610b; --or-line:#9bacc0;
@@ -87,20 +87,20 @@ body.orbit-ui.light, html.light body.orbit-ui {
 .or-content[data-view="topology"] .or-network::after { content:""; position:absolute; left:13px; top:100%; height:15px; border-left:1px solid var(--or-line); }
 .or-content[data-view="topology"] .or-site-section { position:relative; margin-left:22px; }
 .or-content[data-view="topology"] .or-site-section::before { content:""; position:absolute; left:-9px; top:-15px; bottom:-15px; border-left:1px solid var(--or-line); }
-.or-content[data-view="topology"] .or-site-section:last-child::before { bottom:auto; height:39px; }
-.or-content[data-view="topology"] .or-site-section::after { content:""; position:absolute; left:-9px; top:24px; width:9px; border-top:1px solid var(--or-line); }
+.or-content[data-view="topology"] .or-site-section:last-child::before { bottom:auto; height:calc(var(--or-hub-mid,24px) + 15px); }
+.or-content[data-view="topology"] .or-site-section::after { content:""; position:absolute; left:-9px; top:var(--or-hub-mid,24px); width:9px; border-top:1px solid var(--or-line); }
 .or-network span { display:inline-flex; align-items:center; gap:7px; padding:6px 10px; border:1px solid var(--or-border);
   border-radius:9px; background:var(--or-surface); color:var(--or-text); font-size:13px; font-weight:630; }
 .or-network .or-icon { color:var(--or-accent); width:17px; height:17px; }
 .or-site-section { min-width:0; }
 .or-graph { position:relative; isolation:isolate; display:grid; grid-template-columns:minmax(230px,.85fr) minmax(0,3fr);
-  gap:28px; align-items:start; padding:0; }
+  gap:28px; align-items:center; padding:0; }
 .or-graph + .or-graph { margin-top:14px; }
 .or-lines { position:absolute; inset:0; width:100%; height:100%; z-index:-1; overflow:visible; pointer-events:none; }
 .or-lines path { fill:none; stroke:var(--or-line); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
 .or-hub,.or-branch-main,.or-branch-children { min-width:0; }
 .or-branches,.or-branch-children { display:flex; flex-direction:column; gap:10px; min-width:0; }
-.or-branch { display:grid; grid-template-columns:minmax(235px,1.12fr) minmax(0,.88fr); gap:26px; align-items:start; min-width:0; }
+.or-branch { display:grid; grid-template-columns:minmax(235px,1.12fr) minmax(0,.88fr); gap:26px; align-items:center; min-width:0; }
 .or-branch-children .or-branch { grid-template-columns:minmax(0,1fr); gap:8px; }
 .or-card {
   min-width:0; display:flex; flex-direction:column; gap:10px; padding:13px 14px;
@@ -147,7 +147,10 @@ body.orbit-ui.light, html.light body.orbit-ui {
 .or-wan { display:flex; flex-direction:column; gap:2px; padding-top:7px; border-top:1px solid var(--or-border); }
 .or-wan > div { display:flex; align-items:center; gap:7px; }
 .or-wan b { font-size:12px; }
-.or-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(285px,100%),1fr)); gap:10px; align-items:start; }
+.or-card-layout { display:grid; grid-template-columns:clamp(210px,22%,340px) minmax(0,1fr); gap:12px; align-items:start; }
+.or-card-upstream,.or-card-rows { display:flex; flex-direction:column; gap:12px; min-width:0; }
+.or-card-row { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr)); grid-auto-rows:1fr; gap:10px; }
+.or-card-row > .or-card { height:100%; }
 .or-group-heading { display:flex; align-items:center; gap:8px; border:0; padding:5px 0 10px; background:transparent; color:var(--or-text); }
 .or-group-heading .or-icon { color:var(--or-muted); width:16px; height:16px; }
 .or-group-heading[aria-expanded="false"] .or-icon { transform:rotate(-90deg); }
@@ -163,11 +166,25 @@ body.orbit-ui.light, html.light body.orbit-ui {
 .or-list-row:hover { background:var(--or-raised); }
 .or-empty { display:flex; flex-direction:column; align-items:center; gap:10px; color:var(--or-muted); padding:24px; }
 .or-empty button,.or-full { border:1px solid var(--or-border); background:var(--or-raised); color:var(--or-accent); border-radius:9px; padding:8px 12px; }
-.or-drawer { position:fixed; inset:0 0 0 auto; margin:0; width:min(430px,100vw); height:100dvh; max-height:none; max-width:none;
-  padding:0; border:0; border-left:1px solid var(--or-border); background:var(--or-bg); color:var(--or-text); }
+.or-drawer { position:fixed; inset:0; margin:auto; width:calc(100vw - 16px); height:calc(100dvh - 16px); max-height:none; max-width:none;
+  padding:0; border:1px solid var(--or-border); border-radius:14px; background:var(--or-bg); color:var(--or-text); overflow:auto; }
 .or-drawer::backdrop { background:#050b1490; }
-.or-drawer-inner { display:flex; flex-direction:column; gap:14px; padding:20px; }
-.or-drawer-head { display:flex; align-items:center; justify-content:space-between; color:var(--or-muted); font-size:13px; }
+.or-drawer-inner { display:flex; flex-direction:column; gap:14px; padding:20px; min-height:100%; }
+.or-drawer.or-has-detail { overflow:hidden; }
+.or-has-detail .or-drawer-inner { height:100%; min-height:0; gap:0; padding:0; }
+.or-drawer-head { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--or-muted); font-size:13px; }
+.or-has-detail .or-drawer-head { flex:none; padding:10px 16px; border-bottom:1px solid var(--or-border); background:var(--or-surface); }
+.or-drawer-head > div { display:flex; align-items:center; gap:10px; min-width:0; }
+.or-drawer-head strong { color:var(--or-text); font-size:17px; overflow-wrap:anywhere; }
+.or-standalone { display:inline-flex; align-items:center; gap:4px; color:var(--or-accent); text-decoration:none; white-space:nowrap; }
+.or-standalone .or-icon { width:15px; height:15px; }
+.or-detail-frame { display:block; flex:1; width:100%; min-height:0; border:0; background:var(--or-bg); }
+.orbit-embedded body .topbar { position:sticky; top:0; display:flex; gap:8px; padding:8px 12px; min-height:0; background:var(--or-surface); }
+.orbit-embedded body .topbar .brand,.orbit-embedded body .device-selector,.orbit-embedded body .last-update { display:none!important; }
+.orbit-embedded body .dashboard-layout { grid-template-columns:minmax(0,1fr)!important; }
+.orbit-embedded body .dashboard-main { max-width:none; }
+.orbit-embedded body .wrapper { padding:12px clamp(12px,2vw,32px); }
+.orbit-embedded body .nav { flex:1; }
 .or-drawer h2,.or-drawer h3,.or-drawer p { margin:0; }
 .or-drawer h2 { font-size:24px; overflow-wrap:anywhere; }
 .or-drawer h3 { font-size:15px; }
@@ -183,6 +200,7 @@ body.orbit-ui.light, html.light body.orbit-ui {
   .or-lines { display:none; }
   .or-branches { border-left:1px solid var(--or-line); padding-left:12px; margin-left:12px; }
   .or-branch { grid-template-columns:minmax(0,1fr) minmax(0,.85fr); gap:10px; }
+  .or-card-layout { grid-template-columns:minmax(180px,25%) minmax(0,1fr); }
 }
 @media (max-width:600px) {
   .orbit-ui .topbar { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 8px;
@@ -213,6 +231,11 @@ body.orbit-ui.light, html.light body.orbit-ui {
   .or-branch-children { padding-left:10px; border-left:1px solid var(--or-line); }
   .or-card { padding:11px; }
   .or-card-head { gap:6px; }
+  .or-card-layout { grid-template-columns:1fr; gap:8px; }
+  .or-drawer { width:100vw; height:100dvh; border:0; border-radius:0; }
+  .or-has-detail .or-drawer-head { padding:8px 10px; }
+  .or-drawer-head span { display:none; }
+  .orbit-embedded body .topbar { display:flex; flex-wrap:wrap; }
   .or-table-head { display:none; }
   .or-list-row { grid-template-columns:1fr 1fr; gap:5px; }
 }

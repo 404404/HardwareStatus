@@ -5,7 +5,6 @@
     internet:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z"/>',
     topology:'<rect x="3" y="9" width="5" height="6" rx="1"/><rect x="16" y="3" width="5" height="6" rx="1"/><rect x="16" y="15" width="5" height="6" rx="1"/><path d="M8 12h4V6h4m-4 6v6h4"/>',
     grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
-    list:'<path d="M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1"/>',
     search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
     down:'<path d="m6 9 6 6 6-6"/>',
     right:'<path d="m9 6 6 6-6 6"/>',
@@ -23,7 +22,7 @@
       topology:'拓扑',cards:'卡片',list:'列表',search:'搜索名称、IP 或网段',allSites:'全部站点',allClients:'全部客户端类型',allServices:'全部服务',
       abnormal:'仅显示异常',collapse:'折叠站点',expand:'展开站点',noResults:'没有匹配的设备或服务',clear:'清除筛选',
       gateway:'网关',site:'站点',device:'物理机',service:'服务',internet:'互联网',direct:'直接挂接站点或网关',unassigned:'未归属',
-      ip:'IP 地址',subnets:'网段',memory:'内存',disk:'磁盘',rx:'下载',tx:'上传',unknown:'未观测',details:'详情',full:'打开完整详情',
+      ip:'IP 地址',subnets:'网段',memory:'内存',disk:'磁盘',rx:'下载',tx:'上传',unknown:'未观测',details:'详情',full:'独立页面',
       source:'采集来源',components:'组件状态',wan:'WAN 链路',role:'角色',link:'链路',reach:'可达性',isp:'运营商',
       active:'主用',backup:'备用',up:'连接',down:'断开',online:'在线',offline:'离线',running:'运行中',stopped:'已停止',
       stale:'数据过期',disabled:'未开启',failed:'采集失败',degraded:'部分异常',never_seen:'从未上线',identity_error:'身份异常',unsupported:'不适用',
@@ -33,7 +32,7 @@
       topology:'Topology',cards:'Cards',list:'List',search:'Search names, IPs or subnets',allSites:'All sites',allClients:'All client types',allServices:'All services',
       abnormal:'Attention only',collapse:'Collapse site',expand:'Expand site',noResults:'No matching devices or services',clear:'Clear filters',
       gateway:'Gateway',site:'Site',device:'Physical machine',service:'Service',internet:'Internet',direct:'Connected to site or gateway',unassigned:'Unassigned',
-      ip:'IP addresses',subnets:'Subnets',memory:'Memory',disk:'Disk',rx:'Download',tx:'Upload',unknown:'Not observed',details:'Details',full:'Open full details',
+      ip:'IP addresses',subnets:'Subnets',memory:'Memory',disk:'Disk',rx:'Download',tx:'Upload',unknown:'Not observed',details:'Details',full:'Open in new tab',
       source:'Collection source',components:'Component status',wan:'WAN links',role:'Role',link:'Link',reach:'Reachability',isp:'ISP',
       active:'Primary',backup:'Standby',up:'Up',down:'Down',online:'Online',offline:'Offline',running:'Running',stopped:'Stopped',
       stale:'Stale',disabled:'Disabled',failed:'Collection failed',degraded:'Degraded',never_seen:'Never seen',identity_error:'Identity error',unsupported:'Not applicable',
@@ -44,7 +43,7 @@
   let state = {view:'topology',lang:'zh',site:'',client:'',service:'',query:'',attention:false};
   try {
     const saved = JSON.parse(localStorage.getItem(key) || '{}');
-    if(['topology','cards','list'].includes(saved.view)) state.view=saved.view;
+    if(['topology','cards'].includes(saved.view)) state.view=saved.view;
     if(saved.lang==='en') state.lang='en';
   } catch(_e){}
   const folded = new Set();
@@ -101,7 +100,10 @@
       '<label class="or-attention"><input type="checkbox" data-attention>'+icon('alert')+'<span></span></label></div>'+
       '<button type="button" class="or-language" data-language></button></div></div><div class="or-content"></div>'+
       '<dialog class="or-drawer" aria-labelledby="or-drawer-title"><div class="or-drawer-inner"></div></dialog>';
-    root.querySelector('dialog').addEventListener('close',()=>{ if(lastFocus?.isConnected) lastFocus.focus(); });
+    root.querySelector('dialog').addEventListener('close',()=>{
+      root.querySelector('.or-drawer-inner').replaceChildren();
+      if(lastFocus?.isConnected) lastFocus.focus();
+    });
     root.querySelector('dialog').addEventListener('click',e=>{ if(e.target===root.querySelector('dialog')) root.querySelector('dialog').close(); });
   }
   function options(select,items,value){
@@ -122,7 +124,7 @@
     ].map(([i,label,count])=>'<div class="or-stat '+(i==='alert'?'or-stat-warn':'')+'"><div><strong>'+count+'</strong><span>'+esc(label)+'</span></div></div>').join('');
     const views=root.querySelector('.or-views');
     views.setAttribute('aria-label',w.view);
-    const viewHTML=[['topology','topology'],['cards','grid'],['list','list']].map(([v,i])=>
+    const viewHTML=[['topology','topology'],['cards','grid']].map(([v,i])=>
       '<button type="button" data-view="'+v+'" aria-pressed="'+(state.view===v)+'">'+icon(i)+'<span>'+esc(w[v])+'</span></button>').join('');
     if(views.innerHTML!==viewHTML) views.innerHTML=viewHTML;
     const q=root.querySelector('[data-query]');
@@ -238,7 +240,6 @@
     const rootCard=card(hub,'',first?site:null,first?site.id:false);
     if(foldedHere) return first?'<div class="or-graph or-folded">'+rootCard+'</div>':'';
     const direct=entries.filter(e=>e.n.id!==hubId && (e.n.parent===hubId || (first && e.n.parent===site.id)));
-    const ids=new Set(direct.map(e=>e.n.id));
     function branch(n, parentId, seen){
       if(seen.has(n.id)) return '';
       const next=new Set(seen); next.add(n.id);
@@ -250,6 +251,15 @@
     const branches=direct.map(e=>branch(e.n,e.n.parent===site.id?site.id:hubId,new Set([hubId]))).join('');
     return '<div class="or-graph"><svg class="or-lines" aria-hidden="true"></svg><div class="or-hub">'+rootCard+'</div>'+
       '<div class="or-branches">'+branches+'</div></div>';
+  }
+  function cardGroup(site, entries){
+    const gateways=model.entries.filter(e=>e.site?.id===site.id && e.n.type==='gateway');
+    const machines=entries.filter(e=>e.n.type==='device');
+    const services=entries.filter(e=>e.n.type==='service');
+    const upstream=gateways.length ? gateways.map(e=>card(e.n,'',site)).join('') : card(site,'',site);
+    const row=items=>items.length?'<div class="or-card-row">'+items.map(e=>card(e.n)).join('')+'</div>':'';
+    return '<div class="or-card-layout"><div class="or-card-upstream">'+upstream+'</div>'+
+      '<div class="or-card-rows">'+row(machines)+row(services)+'</div></div>';
   }
   function content(){
     const w=t(), matchesList=model.entries.filter(matches);
@@ -275,10 +285,7 @@
         '<span class="or-group-subnets">'+arr(site.subnets).map(esc).join(' · ')+'</span></button>';
       const items=entries.filter(e=>matches(e));
       return '<section class="or-site-section" data-site="'+esc(site.id)+'">'+heading+
-        (isFolded?'':state.view==='cards'?
-          '<div class="or-grid">'+items.map(e=>card(e.n)).join('')+'</div>':
-          '<div class="or-table"><div class="or-table-head"><span>'+esc(w.listName)+'</span><span>'+esc(w.type)+'</span><span>'+esc(w.status)+'</span><span>IP</span></div>'+
-          items.map(e=>'<button type="button" class="or-list-row" data-open="'+esc(e.n.id)+'"><span>'+esc(e.n.display_name)+'</span><span>'+esc(kind(e.n))+'</span><span>'+badge(e.s)+'</span><span>'+addresses(e.n).map(esc).join(' · ')+'</span></button>').join('')+'</div>')+'</section>';
+        (isFolded?'':cardGroup(site,items))+'</section>';
     }).join('');
     return (state.view==='topology'?'<div class="or-network"><span>'+icon('internet')+esc(w.internet)+'</span><small>'+esc(w.topology)+'</small></div>':'')+groups;
   }
@@ -288,11 +295,15 @@
     for(const graph of root.querySelectorAll('.or-graph')){
       const svg=graph.querySelector('.or-lines');
       if(!svg) continue;
-      if(matchMedia('(max-width: 950px)').matches){svg.replaceChildren();continue;}
+      if(matchMedia('(max-width: 950px)').matches){
+        svg.replaceChildren();
+        graph.closest('.or-site-section')?.style.removeProperty('--or-hub-mid');
+        continue;
+      }
       const bounds=graph.getBoundingClientRect(), rects=new Map(), paths=[];
       for(const card of graph.querySelectorAll('[data-graph-id]')){
         const r=card.getBoundingClientRect();
-        const box={left:r.left-bounds.left,right:r.right-bounds.left,mid:r.top-bounds.top+Math.min(r.height/2,64)};
+        const box={left:r.left-bounds.left,right:r.right-bounds.left,mid:r.top-bounds.top+r.height/2};
         rects.set(card.dataset.graphId,box);
         if(card.dataset.siteAlias) rects.set(card.dataset.siteAlias,box);
       }
@@ -304,6 +315,11 @@
       }
       svg.setAttribute('viewBox','0 0 '+bounds.width+' '+bounds.height);
       svg.innerHTML=paths.join('');
+      const section=graph.closest('.or-site-section'), hub=graph.querySelector('.or-hub');
+      if(section && hub && graph===section.querySelector('.or-graph')){
+        const h=hub.getBoundingClientRect(), s=section.getBoundingClientRect();
+        section.style.setProperty('--or-hub-mid',(h.top-s.top+h.height/2)+'px');
+      }
     }
   }
   function schedule(){ if(!frame) frame=requestAnimationFrame(draw); }
@@ -329,6 +345,35 @@
     const dialog=root.querySelector('dialog'), inner=dialog.querySelector('.or-drawer-inner');
     const page=n.type==='device'?'home':n.collector==='unifi'?'unifi':
       ['easytier','lucky'].includes(n.collector)?n.collector:'home';
+    lastFocus=document.activeElement;
+    if(src.device){
+      const standalone=new URL(window.location.href);
+      standalone.searchParams.delete('orbitDetail');
+      standalone.hash=page+'?device='+encodeURIComponent(src.device.device_id);
+      const embedded=new URL(standalone);
+      embedded.searchParams.set('orbitDetail','1');
+      inner.innerHTML='<div class="or-drawer-head"><div><strong id="or-drawer-title">'+esc(n.display_name)+'</strong>'+
+        '<span>'+esc(kind(n))+(site?' · '+esc(site.display_name):'')+'</span></div>'+
+        '<div><a class="or-standalone" target="_blank" rel="noopener" href="'+esc(standalone.href)+'">'+esc(w.full)+icon('arrow')+'</a>'+
+        '<button type="button" data-close aria-label="'+esc(w.close)+'">'+icon('close')+'</button></div></div>';
+      const frameElement=document.createElement('iframe');
+      frameElement.className='or-detail-frame';
+      frameElement.title=n.display_name+' · '+w.details;
+      frameElement.addEventListener('load',()=>{
+        try {
+          frameElement.contentDocument?.addEventListener('keydown',e=>{
+            if(e.key==='Escape'){e.preventDefault();dialog.close();}
+          });
+        } catch(_e){}
+      });
+      frameElement.src=embedded.href;
+      inner.append(frameElement);
+      dialog.classList.add('or-has-detail');
+      if(!dialog.open) dialog.showModal();
+      inner.querySelector('[data-close]').focus();
+      return;
+    }
+    dialog.classList.remove('or-has-detail');
     let extra='';
     if(n.type==='device' && src.device){
       const rows=helpers.topologyComponentEvidence(src.device);
@@ -336,11 +381,9 @@
         '<div><span>'+esc(topo().labels[state.lang][r.name]||r.name)+'</span><b>'+
         esc(topo().labels[state.lang][r.runtime]||status(r.runtime))+' · '+esc(topo().labels[state.lang][r.collection]||status(r.collection))+'</b></div>').join('')+'</div>';
     }
-    if(src.device) extra+='<div class="or-detail-source">'+esc(w.source)+' · '+esc(src.device.display_name||src.device.device_id)+'</div>';
     inner.innerHTML='<div class="or-drawer-head"><span>'+esc(w.details)+'</span><button type="button" data-close aria-label="'+esc(w.close)+'">'+icon('close')+'</button></div>'+
       '<h2 id="or-drawer-title">'+esc(n.display_name)+'</h2><p>'+esc(kind(n))+(site?' · '+esc(site.display_name):'')+'</p>'+
-      card(n,'')+extra+(src.device?'<button type="button" class="or-full" data-full="'+esc(src.device.device_id)+'" data-page="'+esc(page)+'">'+esc(w.full)+icon('arrow')+'</button>':'');
-    lastFocus=document.activeElement;
+      card(n,'')+extra;
     if(!dialog.open) dialog.showModal();
     inner.querySelector('[data-close]').focus();
   }
@@ -382,7 +425,6 @@
       else if(b.dataset.fold){const id=b.dataset.fold;folded.has(id)?folded.delete(id):folded.add(id);update();root.querySelector('[data-fold="'+CSS.escape(id)+'"]')?.focus({preventScroll:true});}
       else if(b.hasAttribute('data-clear')){Object.assign(state,{site:'',client:'',service:'',query:'',attention:false});update();}
       else if(b.dataset.close!==undefined) root.querySelector('dialog').close();
-      else if(b.dataset.full){root.querySelector('dialog').close();bound.open(b.dataset.full,b.dataset.page);}
       else if(b.dataset.open) drawer(b.dataset.open);
     });
     window.addEventListener('resize',schedule);
