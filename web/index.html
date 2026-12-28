@@ -15,7 +15,7 @@
     }</script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="css/app.css?v=20261228-2" />
-    <link rel="stylesheet" href="css/orbit.css?v=14" />
+    <link rel="stylesheet" href="css/orbit.css?v=25" />
 </head>
 <body>
     <header class="topbar">
@@ -40,7 +40,11 @@
         </nav>
         <div class="actions">
             <span id="lastUpdate" class="last-update">上次刷新 -</span>
-            <button id="themeButton" type="button" class="tool-button" aria-label="切换深浅主题">浅色</button>
+            <button id="backgroundButton" type="button" class="tool-button" aria-label="背景设置" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 6"/></svg>
+                <span>背景</span>
+            </button>
+            <button id="orbitLanguageButton" type="button" class="tool-button" aria-label="切换语言" hidden>English</button>
             <button id="refreshButton" type="button" class="tool-button refresh-button" title="刷新数据" aria-label="刷新数据">
                 <span class="refresh-icon" aria-hidden="true">&#8635;</span>
                 <span class="sr-only">刷新数据</span>
@@ -349,12 +353,28 @@
         </section>
     </div>
 
+    <dialog id="backgroundDialog" class="or-background-dialog" aria-labelledby="backgroundTitle">
+        <div class="or-background-heading">
+            <h2 id="backgroundTitle">背景设置</h2>
+            <button id="backgroundClose" type="button" aria-label="关闭背景设置">×</button>
+        </div>
+        <p>选择一张背景图片。支持 JPEG、PNG、WebP 和 AVIF，最大 20 MB。</p>
+        <div id="backgroundPreview" class="or-background-preview" aria-hidden="true"></div>
+        <div class="or-background-actions">
+            <button id="backgroundChoose" type="button">上传图片</button>
+            <button id="backgroundReset" type="button" disabled>恢复默认</button>
+            <input id="backgroundInput" type="file" accept="image/jpeg,image/png,image/webp,image/avif" hidden>
+        </div>
+        <p id="backgroundStatus" role="status" aria-live="polite">图片仅保存在此浏览器。</p>
+    </dialog>
+
     <footer class="footer">
         <span id="serverBuildFooter">HardwareStatus · 服务端版本未观测</span>
     </footer>
 
     <script src="js/topology.js?v=orbit-2" defer></script>
-    <script src="js/orbit.js?v=14" defer></script>
-    <script src="js/app.js?v=orbit-4" defer></script>
+    <script src="js/orbit.js?v=20" defer></script>
+    <script src="js/background.js?v=1" defer></script>
+    <script src="js/app.js?v=orbit-9" defer></script>
 </body>
 </html>

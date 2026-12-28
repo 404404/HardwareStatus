@@ -1,0 +1,15 @@
+const assert = require('node:assert/strict');
+const {supportedImage, imageSize, MAX_BYTES} = require('./background.js');
+const bytes = (...values) => Uint8Array.from(values).buffer;
+const ascii = value => Uint8Array.from(value, c => c.charCodeAt(0)).buffer;
+assert.equal(supportedImage(bytes(137,80,78,71,13,10,26,10)), true);
+assert.equal(supportedImage(bytes(255,216,255,224)), true);
+assert.equal(supportedImage(ascii('RIFF0000WEBP')), true);
+assert.equal(supportedImage(ascii('0000ftypavif0000')), true);
+assert.equal(supportedImage(ascii('<svg xmlns="x">')), false);
+assert.equal(supportedImage(bytes()), false);
+assert.deepEqual(imageSize(1920,1080), {width:1920,height:1080});
+assert.deepEqual(imageSize(7680,4320), {width:3840,height:2160});
+assert.equal(imageSize(0,10), null);
+assert.equal(imageSize(10000,10000), null);
+assert.equal(MAX_BYTES, 20 * 1024 * 1024);

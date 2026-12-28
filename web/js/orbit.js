@@ -47,7 +47,7 @@
       canvas:'Topology canvas',zoomIn:'Zoom in',zoomOut:'Zoom out',fit:'Fit and center',canvasHint:'Drag to pan · Scroll to zoom',touchHint:'Drag to pan · Pinch to zoom'}
   };
   const key = 'hardwarestatus.orbitPreview';
-  let state = {view:'topology',lang:'zh',site:'',client:'',service:'',query:'',attention:false};
+  let state = {view:'topology',lang:'zh'};
   try {
     const saved = JSON.parse(localStorage.getItem(key) || '{}');
     if(['topology','cards'].includes(saved.view)) state.view=saved.view;
@@ -58,6 +58,7 @@
   let foldAnchor=null;
   let root, data, helpers, model, bound, active=false, observer, frame=0, lastBody='', lastFocus=null;
   let canvasNodes=[], canvasKey='', canvasViewport=null, canvasBounds={width:0,height:0};
+  let cardFrame=0, cardWidth=0, cardObserver;
   let camera={x:0,y:0,scale:1,autoFit:true}, pointers=new Map(), gesture=null, suppressClick=false;
   const nodeWidth=280, levelGap=56, nodeGap=18, canvasPadding=32;
   const t = () => words[state.lang];
@@ -68,6 +69,11 @@
     ['stale','degraded','standby'].includes(s) ? 'warn' : 'neutral';
   const status = s => t()[s] || t().unknown;
   const badge = s => '<span class="or-status '+tone(s)+'"><i></i>'+esc(status(s))+'</span>';
+  function healthBadge(s, temperature){
+    const value=typeof helpers.formatCelsius==='function'?helpers.formatCelsius(temperature):'-';
+    const label=state.lang==='zh'?'处理器温度':'CPU temperature';
+    return '<span class="or-health-meta"><span class="or-cpu-temp" title="'+esc(label)+'" aria-label="'+esc(label+' '+(value==='-'?'—':value))+'">'+esc(value==='-'?'—':value)+'</span>'+badge(s)+'</span>';
+  }
   const serviceNames = {unifi:'UniFi',easytier:'EasyTier',lucky:'Lucky',hermes:'Hermes',keystone:'Keystone'};
   const kind = n => n.type==='gateway' ? t().gateway : n.type==='device' ? t().device :
     n.type==='service' ? (serviceNames[n.collector] || n.collector || t().service) : t().site;
@@ -91,37 +97,15 @@
     }));
     return {nodes,byId,parent,siteOf,sites,entries};
   }
-  function matches(e){
-    const n=e.n, s=e.s, site=e.site;
-    if(state.site && site?.id!==state.site) return false;
-    if(state.client && source(n).device?.client_type!==state.client) return false;
-    if(state.service && n.collector!==state.service) return false;
-    if(state.attention && !isAttention(s)) return false;
-    const q=state.query.trim().toLocaleLowerCase();
-    if(!q) return true;
-    return [n.display_name,n.id,n.collector,...addresses(n),site?.display_name,...arr(site?.subnets),
-      source(n).device?.display_name].filter(Boolean).join(' ').toLocaleLowerCase().includes(q);
-  }
   function header(){
-    root.innerHTML='<div class="or-heading"><div><h1></h1><p></p></div><span class="or-preview"></span></div>'+
-      '<div class="or-summary"></div><div class="or-toolbar">'+
-      '<div class="or-views" role="group"></div><div class="or-tools">'+
-      '<label class="or-search">'+icon('search')+'<input type="search" data-query></label>'+
-      '<button type="button" class="or-filters-toggle" data-filters-toggle aria-expanded="false"></button><div class="or-filters">'+
-      '<select data-filter="site"></select><select data-filter="client"></select><select data-filter="service"></select>'+
-      '<label class="or-attention"><input type="checkbox" data-attention>'+icon('alert')+'<span></span></label></div>'+
-      '<button type="button" class="or-language" data-language></button></div></div><div class="or-content"></div>'+
+    root.innerHTML='<div class="or-heading"><div><h1></h1><div class="or-caption"><p></p><span class="or-preview"></span></div></div>'+
+      '<div class="or-views" role="group"></div></div><div class="or-summary"></div><div class="or-content"></div>'+
       '<dialog class="or-drawer" aria-labelledby="or-drawer-title"><div class="or-drawer-inner"></div></dialog>';
     root.querySelector('dialog').addEventListener('close',()=>{
       root.querySelector('.or-drawer-inner').replaceChildren();
       if(lastFocus?.isConnected) lastFocus.focus();
     });
     root.querySelector('dialog').addEventListener('click',e=>{ if(e.target===root.querySelector('dialog')) root.querySelector('dialog').close(); });
-  }
-  function options(select,items,value){
-    const html=items.map(([v,label])=>'<option value="'+esc(v)+'">'+esc(label)+'</option>').join('');
-    if(select.innerHTML!==html) select.innerHTML=html;
-    select.value=value;
   }
   function chrome(){
     const w=t();
@@ -136,28 +120,12 @@
     ].map(([i,label,count])=>'<div class="or-stat '+(i==='alert'?'or-stat-warn':'')+'"><div><strong>'+count+'</strong><span>'+esc(label)+'</span></div></div>').join('');
     const views=root.querySelector('.or-views');
     views.setAttribute('aria-label',w.view);
-    const viewHTML=[['topology','topology'],['cards','grid']].map(([v,i])=>
+    const viewHTML=[['cards','grid'],['topology','topology']].map(([v,i])=>
       '<button type="button" data-view="'+v+'" aria-pressed="'+(state.view===v)+'">'+icon(i)+'<span>'+esc(w[v])+'</span></button>').join('');
     if(views.innerHTML!==viewHTML) views.innerHTML=viewHTML;
-    const q=root.querySelector('[data-query]');
-    q.placeholder=w.search; q.setAttribute('aria-label',w.search);
-    if(q.value!==state.query) q.value=state.query;
-    const siteSelect=root.querySelector('[data-filter="site"]');
-    options(siteSelect,[['',w.allSites],...model.sites.map(s=>[s.id,s.display_name])],state.site);
-    siteSelect.setAttribute('aria-label',w.sites);
-    const clients=root.querySelector('[data-filter="client"]');
-    options(clients,[['',w.allClients],['physical',w.device],['virtual',w.clients+' · '+(state.lang==='zh'?'采集':'Collection')]],state.client);
-    clients.setAttribute('aria-label',w.clients);
-    const services=root.querySelector('[data-filter="service"]');
-    const collectors=[...new Set(model.entries.map(e=>e.n.collector).filter(Boolean))].sort();
-    options(services,[['',w.allServices],...collectors.map(v=>[v,v])],state.service);
-    services.setAttribute('aria-label',w.services);
-    root.querySelector('[data-attention]').checked=state.attention;
-    root.querySelector('.or-attention span').textContent=w.abnormal;
-    const filterCount=[state.site,state.client,state.service,state.attention].filter(Boolean).length;
-    root.querySelector('[data-filters-toggle]').textContent=w.filters+(filterCount?' · '+filterCount:'');
-    const lang=root.querySelector('[data-language]');
-    lang.textContent=state.lang==='zh'?'English':'中文'; lang.setAttribute('aria-label',w.language);
+    const lang=document.getElementById('orbitLanguageButton');
+    if(lang){lang.textContent=state.lang==='zh'?'English':'中文';lang.setAttribute('aria-label',w.language);}
+
   }
   function metric(label,value){
     const valid=typeof value==='number' && Number.isFinite(value) && value>=0;
@@ -229,12 +197,21 @@
       return '<div class="or-service-meta">'+arr(d.profiles).map(p=>esc(p.profile)).filter(Boolean).join(' · ')+'</div>';
     return '';
   }
+  function serviceHost(n){
+    const seen=new Set([n.id]);
+    for(let parent=model.parent(n);parent && !seen.has(parent.id);parent=model.parent(parent)){
+      if(parent.type==='device') return parent.display_name || '';
+      seen.add(parent.id);
+    }
+    return '';
+  }
   function card(n, parentId='', site=null){
     const src=source(n), d=src.device, s=src.state||'unknown';
-    let body='', titleExtra='';
+    let body='', titleExtra='', temperature=null;
     if(site) body+='<div class="or-chips">'+chips(site.subnets)+'</div>';
     if(n.type==='gateway'){
       const system=['online','running','active'].includes(s) ? obj(src.domain?.system) : {};
+      temperature=system.cpu_temperature_c ?? null;
       if(arr(n.addresses).length) body+='<div class="or-address">'+arr(n.addresses).map(esc).join(' · ')+'</div>';
       body+=
         '<div class="or-metrics or-gateway-metrics">'+metric('CPU',system.cpu_usage_percent)+
@@ -245,19 +222,25 @@
       const view=d?helpers.buildViewModel({servers:[d]},d.device_id):null;
       const old=!d || d.stale===true || ['offline','stale','never_seen','disabled','identity_error'].includes(s);
       const r=old?{}:obj(view?.resources);
+      if(!old && typeof helpers.cpuTemperatureValue==='function') temperature=helpers.cpuTemperatureValue(view?.hardware);
       const addressText=addresses(n).join(' · ')||t().unknown;
       titleExtra='<div class="or-address or-device-address" tabindex="0" title="'+esc(addressText)+'">'+esc(addressText)+'</div>';
-      body+='<div class="or-metrics">'+metric('CPU',r.cpuPercent)+metric(t().memory,r.memoryPercent)+metric(t().disk,r.diskPercent)+'</div>';
+      body+=state.view==='cards' && typeof helpers.resourceRing==='function'
+        ? '<div class="or-resource-rings">'+helpers.resourceRing(r.cpuPercent,'CPU')+helpers.resourceRing(r.memoryPercent,t().memory)+helpers.resourceRing(r.diskPercent,t().disk)+'</div>'
+        : '<div class="or-metrics">'+metric('CPU',r.cpuPercent)+metric(t().memory,r.memoryPercent)+metric(t().disk,r.diskPercent)+'</div>';
     } else if(n.type==='service') body+=serviceBody(n);
     const siteName=site?.display_name?.replace(/^站点 · /,'');
     const label=site && n.type==='gateway' ? (siteName===n.display_name?t().site:site.display_name)+' / UniFi' : kind(n);
+    const host=n.type==='service'?serviceHost(n):'';
+    const heading=n.type==='service'?kind(n):n.display_name;
     return '<article class="or-card or-'+esc(n.type)+'" data-collector="'+esc(n.collector||'')+'" data-graph-id="'+esc(n.id)+'" data-parent="'+esc(parentId)+'" data-card-id="'+esc(n.id)+'"'+
       (site?' data-site-alias="'+esc(site.id)+'"':'')+'>'+
       '<div class="or-card-head"><div class="or-card-title">'+
-      (n.type==='device'?'':'<small>'+esc(label)+'</small>')+
-      '<button type="button" class="or-name" data-open="'+esc(n.id)+'">'+esc(n.display_name)+
-      (n.type==='device'?' <span class="or-name-kind">('+esc(t().device)+')</span>':'')+'</button>'+titleExtra+'</div>'+
-      (n.type!=='site'?badge(s):'')+
+      (n.type==='device'||n.type==='service'?'':'<small>'+esc(label)+'</small>')+
+      '<button type="button" class="or-name" data-open="'+esc(n.id)+'">'+esc(heading)+
+      (n.type==='device'?' <span class="or-name-kind">('+esc(t().device)+')</span>':
+        n.type==='service' && host?' <span class="or-name-kind">('+esc(host)+')</span>':'')+'</button>'+titleExtra+'</div>'+
+      (n.type==='device'||n.type==='gateway'?healthBadge(s,temperature):n.type!=='site'?badge(s):'')+
       '</div>'+body+'</article>';
   }
   function canvasContent(visible){
@@ -331,11 +314,11 @@
     const services=entries.filter(e=>e.n.type==='service');
     const upstream=gateways.length ? gateways.map(e=>card(e.n,'',site)).join('') : card(site,'',site);
     const row=items=>items.length?'<div class="or-card-row">'+items.map(e=>card(e.n)).join('')+'</div>':'';
-    return '<div class="or-card-layout'+(machines.length && services.length?' or-span-upstream':'')+'"><div class="or-card-upstream">'+upstream+'</div>'+
+    return '<div class="or-card-layout'+(machines.length && services.length?' or-span-upstream':machines.length || services.length?' or-single-row-upstream':'')+'"><div class="or-card-upstream">'+upstream+'</div>'+
       '<div class="or-card-rows">'+row(machines)+row(services)+'</div></div>';
   }
   function content(){
-    const w=t(), matchesList=model.entries.filter(matches);
+    const w=t(), matchesList=model.entries;
     const visible=new Set(matchesList.map(e=>e.n.id));
     if(state.view==='topology'){
       for(const e of matchesList){
@@ -343,7 +326,7 @@
         while(n && !seen.has(n.id)){ seen.add(n.id); visible.add(n.id); n=model.parent(n); }
       }
     }
-    if(!matchesList.length) return '<div class="or-empty">'+icon('search')+'<strong>'+esc(w.noResults)+'</strong><button type="button" data-clear>'+esc(w.clear)+'</button></div>';
+    if(!matchesList.length) return '<div class="or-empty"><strong>'+esc(w.noResults)+'</strong></div>';
     if(state.view==='topology') return canvasContent(visible);
     const groups=model.sites.map(site=>{
       const entries=model.entries.filter(e=>e.site?.id===site.id && visible.has(e.n.id));
@@ -352,7 +335,7 @@
       const heading='<button type="button" class="or-group-heading" data-fold="'+esc(site.id)+'" aria-expanded="'+(!isFolded)+'">'+
         icon('down')+'<strong>'+esc(site.display_name)+'</strong><span>'+entries.length+' '+esc(w.count)+'</span>'+
         '<span class="or-group-subnets">'+arr(site.subnets).map(esc).join(' · ')+'</span></button>';
-      const items=entries.filter(e=>matches(e));
+      const items=entries;
       return '<section class="or-site-section" data-site="'+esc(site.id)+'">'+heading+
         (isFolded?'':cardGroup(site,items))+'</section>';
     }).join('');
@@ -453,6 +436,45 @@
     viewportSize=size;
   }
   function schedule(){ if(!frame) frame=requestAnimationFrame(draw); }
+  // Match the natural height of machine and service cards across all visible sites.
+  // Gateway cards keep their own spanning layout and never set the row height.
+  function scheduleCardRows(){
+    if(cardFrame || state.view!=='cards' || !root) return;
+    cardFrame=requestAnimationFrame(()=>{
+      cardFrame=0;
+      if(state.view!=='cards' || !root) return;
+      const area=root.querySelector('.or-content');
+      if(!area || !area.clientWidth) return;
+      if(!cardObserver && typeof ResizeObserver!=='undefined'){
+        cardWidth=area.clientWidth;
+        cardObserver=new ResizeObserver(()=>{
+          const width=area.clientWidth;
+          if(width && width!==cardWidth){cardWidth=width;scheduleCardRows();}
+        });
+        cardObserver.observe(area);
+        document.fonts?.ready.then(scheduleCardRows);
+      }
+      const cards=[...area.querySelectorAll('.or-card-row > .or-card')];
+      if(!cards.length){area.style.removeProperty('--or-card-row-height');return;}
+      // Measure natural card content outside the stretched grid tracks.
+      const probe=document.createElement('div');
+      probe.className='or-card-measure';
+      probe.setAttribute('aria-hidden','true');
+      probe.inert=true;
+      const copies=cards.map(card=>{
+        const copy=card.cloneNode(true);
+        copy.style.width=card.getBoundingClientRect().width+'px';
+        copy.style.height='auto';
+        copy.style.minHeight='0';
+        probe.append(copy);
+        return copy;
+      });
+      area.append(probe);
+      const height=Math.ceil(Math.max(...copies.map(card=>card.getBoundingClientRect().height)));
+      probe.remove();
+      if(height>0) area.style.setProperty('--or-card-row-height',height+'px');
+    });
+  }
   function update(){
     if(!root || !data || !model) return;
     chrome();
@@ -461,7 +483,8 @@
       canvasViewport=null; canvasKey=''; camera.autoFit=true; viewportSize={width:0,height:0};
     }
     area.dataset.view=state.view;
-    if(html!==lastBody){
+    const changed=html!==lastBody;
+    if(changed){
       area.innerHTML=html; lastBody=html;
       if(observer) observer.disconnect();
       if(typeof ResizeObserver!=='undefined'){
@@ -469,6 +492,7 @@
         for(const element of area.querySelectorAll('.or-canvas, .or-canvas-node')) observer.observe(element);
       }
     }
+    if(state.view==='cards' && (changed || !area.style.getPropertyValue('--or-card-row-height'))) scheduleCardRows();
     schedule();
   }
   function drawer(id){
@@ -521,6 +545,8 @@
     data=documentValue; helpers=h;
     const available=data?.topology?.version===1 && arr(data.topology.nodes).length>0;
     active=Boolean(available);
+    const languageButton=document.getElementById('orbitLanguageButton');
+    if(languageButton) languageButton.hidden=!active;
     root.hidden=!active;
     document.body.classList.toggle('orbit-ui',active);
     const old=document.getElementById('topologyView'), controls=document.getElementById('topologyControls');
@@ -533,6 +559,10 @@
   }
   function bind(h){
     bound=h; root=document.getElementById('orbitDashboard'); if(!root) return;
+    document.getElementById('orbitLanguageButton')?.addEventListener('click',()=>{
+      if(!active) return;
+      state.lang=state.lang==='zh'?'en':'zh';save();model=buildModel();update();
+    });
     root.addEventListener('wheel',e=>{
       const viewport=e.target.closest('.or-canvas');
       if(!viewport || e.target.closest('.or-canvas-controls, .or-device-address')) return;
@@ -603,14 +633,6 @@
       } else return;
       e.preventDefault();
     });
-    root.addEventListener('input',e=>{
-      if(e.target.matches('[data-query]')){state.query=e.target.value;update();}
-    });
-    root.addEventListener('change',e=>{
-      const f=e.target.dataset.filter;
-      if(f){state[f]=e.target.value;update();}
-      if(e.target.matches('[data-attention]')){state.attention=e.target.checked;update();}
-    });
     function selectWan(button){
       const panel=button.closest('[data-wan-node]'), n=model.byId.get(panel?.dataset.wanNode);
       if(!n) return;
@@ -635,12 +657,6 @@
         }
       }
       else if(b.dataset.view){const v=b.dataset.view;state.view=v;save();update();root.querySelector('[data-view="'+v+'"]')?.focus();}
-      else if(b.hasAttribute('data-filters-toggle')){
-        const expanded=b.getAttribute('aria-expanded')!=='true';
-        b.setAttribute('aria-expanded',String(expanded));
-        root.querySelector('.or-filters').classList.toggle('is-open',expanded);
-      }
-      else if(b.hasAttribute('data-language')){state.lang=state.lang==='zh'?'en':'zh';save();model=buildModel();update();}
       else if(b.dataset.fold){
         const id=b.dataset.fold;
         if(state.view==='topology' && canvasViewport){
@@ -650,11 +666,10 @@
         folded.has(id)?folded.delete(id):folded.add(id);
         update();root.querySelector('[data-fold="'+CSS.escape(id)+'"]')?.focus({preventScroll:true});
       }
-      else if(b.hasAttribute('data-clear')){Object.assign(state,{site:'',client:'',service:'',query:'',attention:false});update();}
       else if(b.dataset.close!==undefined) root.querySelector('dialog').close();
       else if(b.dataset.open) drawer(b.dataset.open);
     });
-    window.addEventListener('resize',schedule);
+    window.addEventListener('resize',()=>{schedule();scheduleCardRows();});
   }
   window.HardwareOrbit={render,bind,isActive:()=>active};
 })();

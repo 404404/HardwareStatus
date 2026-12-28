@@ -382,3 +382,238 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .orbit-embedded-physical body .nav button.active {
   color:var(--or-text); background:var(--or-raised); border-color:var(--or-glass-edge);
 }
+
+/* Shared glass material for navigation, controls and information surfaces. */
+body.orbit-ui, .orbit-embedded body {
+  --or-material:linear-gradient(145deg,rgba(222,239,255,.11),transparent 42%),var(--or-glass);
+  --or-material-edge:rgba(197,219,248,.28);
+  --or-material-shadow:0 5px 16px rgba(5,14,27,.16),inset 0 1px 0 rgba(231,242,255,.18);
+  --or-control-active:linear-gradient(145deg,rgba(193,218,255,.22),transparent 65%),rgba(75,108,151,.52);
+  --or-material-filter:blur(16px) saturate(145%);
+}
+body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
+  --or-material:linear-gradient(145deg,rgba(255,255,255,.68),transparent 46%),var(--or-glass);
+  --or-material-edge:rgba(255,255,255,.94);
+  --or-material-shadow:0 5px 16px rgba(38,65,103,.10),inset 0 1px 0 #fff;
+  --or-control-active:linear-gradient(145deg,rgba(255,255,255,.8),transparent 65%),rgba(207,224,248,.78);
+}
+/* Each summary item is an independent translucent surface. */
+.orbit-ui .or-summary {
+  padding:0; gap:10px; border:0; border-radius:0; background:none; box-shadow:none; margin-bottom:18px;
+}
+.orbit-ui .or-stat, .orbit-ui .or-stat + .or-stat {
+  padding:13px 16px; min-height:62px; border:1px solid var(--or-material-edge); border-radius:16px;
+  background:var(--or-material); box-shadow:var(--or-material-shadow);
+  backdrop-filter:var(--or-material-filter); -webkit-backdrop-filter:var(--or-material-filter);
+}
+.orbit-ui :is(.or-card,.or-canvas-controls,.or-wan-tabs,.or-views,.or-search,.or-attention,.or-language),
+:is(body.orbit-ui,.orbit-embedded body) :is(.summary-card,.health-card,.data-section,.modal-box) {
+  border-color:var(--or-material-edge);
+  box-shadow:var(--or-material-shadow);
+}
+:is(body.orbit-ui,.orbit-embedded body) :is(.summary-card,.health-card,.data-section,.modal-box) {
+  background:var(--or-material);
+  backdrop-filter:var(--or-material-filter); -webkit-backdrop-filter:var(--or-material-filter);
+}
+.orbit-ui .or-views, .orbit-ui .or-wan-tabs, .orbit-ui .or-canvas-controls {
+  background:var(--or-material); border:1px solid var(--or-material-edge);
+  backdrop-filter:var(--or-material-filter); -webkit-backdrop-filter:var(--or-material-filter);
+}
+:is(body.orbit-ui,.orbit-embedded body) :is(.nav button,.tool-button),
+.orbit-ui :is(.or-views button,.or-wan-tabs button,.or-canvas-controls button,.or-language,.or-filters-toggle,.or-tools select,.or-attention,.or-search) {
+  transition:background-color .16s ease,border-color .16s ease,box-shadow .16s ease,color .16s ease;
+}
+:is(body.orbit-ui,.orbit-embedded body) :is(.nav button,.tool-button),
+.orbit-ui :is(.or-language,.or-filters-toggle,.or-tools select,.or-attention,.or-search) {
+  background:var(--or-material); border:1px solid var(--or-material-edge);
+  box-shadow:var(--or-material-shadow);
+  backdrop-filter:var(--or-material-filter); -webkit-backdrop-filter:var(--or-material-filter);
+}
+:is(body.orbit-ui,.orbit-embedded body) .nav button,
+.orbit-ui :is(.or-views button,.or-wan-tabs button,.or-canvas-controls button) {
+  box-shadow:none; background:transparent; border-color:transparent;
+}
+:is(body.orbit-ui,.orbit-embedded body) .nav button.active,
+.orbit-ui .or-views button[aria-pressed="true"],
+.orbit-ui .or-wan-tabs button[aria-selected="true"] {
+  background:var(--or-control-active); color:var(--or-text);
+  border:1px solid var(--or-material-edge); box-shadow:inset 0 1px 0 rgba(232,243,255,.24),0 2px 5px rgba(0,0,0,.12);
+}
+:is(body.orbit-ui,.orbit-embedded body) :is(.nav button,.tool-button):hover:not(:disabled),
+.orbit-ui :is(.or-views button,.or-wan-tabs button,.or-canvas-controls button,.or-language,.or-filters-toggle):hover:not(:disabled) {
+  background:var(--or-control-active); color:var(--or-text); border-color:var(--or-material-edge);
+}
+:is(body.orbit-ui,.orbit-embedded body) :is(button,select,input):focus-visible {
+  outline:2px solid var(--or-accent); outline-offset:3px;
+}
+.orbit-ui .or-tools select option { background:var(--or-surface); color:var(--or-text); }
+#backgroundButton { display:none; align-items:center; justify-content:center; gap:5px; }
+.orbit-ui #backgroundButton { display:inline-flex; }
+#backgroundButton svg,.or-background-dialog svg { width:16px; height:16px; flex:none; }
+.or-background-dialog {
+  width:min(420px,calc(100vw - 28px)); padding:20px; border:1px solid var(--or-material-edge);
+  border-radius:20px; color:var(--or-text); background:var(--or-surface); box-shadow:var(--or-material-shadow);
+}
+.or-background-dialog::backdrop { background:rgba(5,12,22,.48); }
+.or-background-dialog h2 { margin:0; font-size:19px; }
+.or-background-dialog p { margin:8px 0 14px; color:var(--or-muted); font-size:13px; }
+.or-background-heading,.or-background-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.or-background-actions { justify-content:flex-start; flex-wrap:wrap; margin-top:14px; }
+.or-background-dialog button {
+  padding:7px 12px; border:1px solid var(--or-material-edge); border-radius:999px;
+  background:var(--or-material); color:var(--or-text); cursor:pointer;
+}
+.or-background-dialog button:hover:not(:disabled) { background:var(--or-control-active); }
+.or-background-dialog button:disabled { opacity:.5; cursor:default; }
+.or-background-dialog [hidden] { display:none!important; }
+.or-background-preview {
+  height:110px; border-radius:13px; border:1px solid var(--or-material-edge);
+  background:var(--or-material); background-size:cover; background-position:center;
+}
+.or-background-dialog #backgroundStatus { min-height:1.4em; margin-bottom:0; }
+html.has-custom-background body.orbit-ui, html.has-custom-background.orbit-embedded body {
+  background-image:linear-gradient(rgba(13,22,35,.48),rgba(13,22,35,.65)),var(--or-user-background);
+  background-size:cover; background-position:center; background-repeat:no-repeat; background-attachment:fixed;
+}
+html.has-custom-background body.orbit-ui.light, html.has-custom-background.light body.orbit-ui,
+html.has-custom-background.orbit-embedded body.light {
+  background-image:linear-gradient(rgba(243,247,253,.52),rgba(243,247,253,.68)),var(--or-user-background);
+}
+@media (max-width:700px) {
+  .orbit-ui .or-summary { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .orbit-ui .or-stat, .orbit-ui .or-stat + .or-stat { padding:10px 12px; min-height:52px; }
+  html.has-custom-background body.orbit-ui, html.has-custom-background.orbit-embedded body { background-attachment:scroll; }
+}
+@media (max-width:480px) {
+  #backgroundButton span { display:none; }
+}
+@media (prefers-reduced-motion:reduce) {
+  :is(body.orbit-ui,.orbit-embedded body) :is(button,select,input) { transition:none!important; }
+}
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more) {
+  body.orbit-ui, .orbit-embedded body {
+    --or-material:var(--or-surface); --or-material-filter:none; --or-material-edge:var(--or-border);
+  }
+  .orbit-ui .or-card { backdrop-filter:none; -webkit-backdrop-filter:none; background:var(--or-surface); }
+}
+
+
+/* Physical machine overview follows the same reading order on every screen. */
+.orbit-embedded-physical body #homePage #hardwareHealth { display:none!important; }
+.orbit-embedded-physical body #overviewCards {
+  display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px;
+}
+.orbit-embedded-physical body #overviewCards .physical-overview-card {
+  min-width:0; min-height:100px; padding:14px 16px; border-radius:16px;
+  grid-column:auto; overflow-wrap:anywhere;
+}
+.orbit-embedded-physical body .physical-overview-value {
+  font-size:clamp(15px,1.5vw,22px); font-weight:650; line-height:1.4;
+  font-variant-numeric:tabular-nums; color:var(--or-text); overflow-wrap:anywhere;
+}
+.orbit-embedded-physical body .physical-overview-card .resource-value {
+  white-space:normal; overflow-wrap:anywhere;
+}
+@media (max-width:1000px) {
+  .orbit-embedded-physical body #overviewCards { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media (max-width:700px) {
+  .orbit-embedded-physical body #overviewCards { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .orbit-embedded-physical body #overviewCards .physical-overview-card { padding:10px 12px; min-height:88px; }
+}
+@media (max-width:350px) {
+  .orbit-embedded-physical body #overviewCards { grid-template-columns:1fr; }
+}
+
+
+/* Use the same material on topology cards and detail window chrome. */
+.orbit-ui .or-card, .orbit-ui .or-canvas-node > .or-card {
+  background:var(--or-material); border-color:var(--or-material-edge);
+  box-shadow:var(--or-material-shadow);
+}
+.orbit-ui .or-has-detail .or-drawer-head {
+  background:var(--or-material); border-color:var(--or-material-edge);
+  backdrop-filter:var(--or-material-filter); -webkit-backdrop-filter:var(--or-material-filter);
+}
+
+
+.orbit-ui .or-card-row { grid-auto-rows:var(--or-card-row-height,auto); }
+.orbit-ui .or-card-measure { position:fixed; left:-100000px; top:0; visibility:hidden; pointer-events:none; }
+
+/* Neutral glass over the original HardwareStatus theme palette. */
+body.orbit-ui, .orbit-embedded body {
+  --or-bg:#0f1115; --or-surface:#151922; --or-raised:#171a21; --or-border:#262a33;
+  --or-text:#e2e8f0; --or-muted:#7a899d; --or-faint:#64748b; --or-accent:#3b82f6;
+  --or-good:#10b981; --or-bad:#ef4444; --or-warn:#f59e0b; --or-line:#59616d;
+  --or-glass:rgba(21,25,34,.72); --or-glass-edge:rgba(255,255,255,.16);
+  --or-glass-shadow:0 8px 24px rgba(0,0,0,.18),inset 0 1px 0 rgba(255,255,255,.12);
+  --or-material:linear-gradient(145deg,rgba(255,255,255,.08),transparent 42%),var(--or-glass);
+  --or-material-edge:rgba(255,255,255,.18);
+  --or-material-shadow:0 5px 16px rgba(0,0,0,.16),inset 0 1px 0 rgba(255,255,255,.16);
+  --or-control-active:linear-gradient(145deg,rgba(255,255,255,.16),transparent 65%),rgba(122,137,157,.22);
+  background-image:none;
+}
+body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
+  --or-bg:#f6f7f9; --or-surface:#fff; --or-raised:#f6f7f9; --or-border:#e2e8f0;
+  --or-text:#1e293b; --or-muted:#64748b; --or-faint:#64748b; --or-accent:#3b82f6;
+  --or-good:#10b981; --or-bad:#ef4444; --or-warn:#f59e0b; --or-line:#94a3b8;
+  --or-glass:rgba(255,255,255,.72); --or-glass-edge:rgba(30,41,59,.12);
+  --or-glass-shadow:0 8px 22px rgba(15,23,42,.10),inset 0 1px 0 #fff;
+  --or-material:linear-gradient(145deg,rgba(255,255,255,.68),transparent 46%),var(--or-glass);
+  --or-material-edge:rgba(30,41,59,.12);
+  --or-material-shadow:0 5px 16px rgba(15,23,42,.10),inset 0 1px 0 #fff;
+  --or-control-active:linear-gradient(145deg,rgba(255,255,255,.8),transparent 65%),rgba(100,116,139,.14);
+}
+.orbit-ui .or-canvas {
+  background-image:radial-gradient(var(--or-border) 1px,transparent 1px);
+  background-size:20px 20px;
+}
+.orbit-ui .or-card::before {
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 1px 0 0 rgba(255,255,255,.06);
+}
+.orbit-ui .or-metric:nth-child(2) .or-track i,
+.orbit-ui .or-metric:nth-child(3) .or-track i { background:var(--or-accent); }
+html.has-custom-background body.orbit-ui, html.has-custom-background.orbit-embedded body {
+  background-image:linear-gradient(rgba(0,0,0,.48),rgba(0,0,0,.65)),var(--or-user-background);
+}
+html.has-custom-background body.orbit-ui.light, html.has-custom-background.light body.orbit-ui,
+html.has-custom-background.orbit-embedded body.light {
+  background-image:linear-gradient(rgba(255,255,255,.52),rgba(255,255,255,.68)),var(--or-user-background);
+}
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more) {
+  body.orbit-ui, .orbit-embedded body {
+    --or-material:var(--or-surface); --or-material-filter:none; --or-material-edge:var(--or-border);
+  }
+}
+
+/* Compact resource rings on physical machines in the card view. */
+.or-resource-rings {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:8px; padding:0 0 9px; align-items:start;
+}
+.or-resource-rings .resource-ring {
+  width:46px; height:46px; margin:0 auto; background:none; isolation:isolate;
+}
+.or-resource-rings .resource-ring::before {
+  inset:0; background:conic-gradient(var(--ring-color,var(--neutral)) var(--ring-value),var(--border) 0);
+  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 0);
+  mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 0);
+}
+.or-resource-rings .resource-ring strong { font-size:11px; font-weight:680; }
+.or-resource-rings .resource-ring span { top:calc(100% + 3px); font-size:10px; }
+
+.or-card-row > .or-device, .or-card-measure > .or-device { gap:5px; }
+
+.or-health-meta { display:inline-flex; align-items:center; gap:8px; margin-left:auto; flex:none; padding-top:3px; }
+.or-cpu-temp { color:var(--or-muted); font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+@media (min-width:601px) {
+  .or-single-row-upstream .or-card-upstream > .or-gateway:only-child {
+    flex:none; height:calc(2 * var(--or-card-row-height, 130px)); min-height:0;
+  }
+}
+
+/* Place the view selector alongside the overview heading. */
+.or-heading { align-items:center; justify-content:space-between; flex-wrap:nowrap; }
+.or-caption { display:flex; flex-wrap:wrap; align-items:center; gap:5px 10px; }
+.or-heading .or-views { flex:none; margin-left:auto; }
+#orbitLanguageButton[hidden] { display:none!important; }
