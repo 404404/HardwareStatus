@@ -128,11 +128,13 @@
     if(lang){lang.textContent=state.lang==='zh'?'English':'中文';lang.setAttribute('aria-label',w.language);}
 
   }
-  function metric(label,value){
+  function metric(label,value,emptyLabel='—',hint=''){
     const valid=typeof value==='number' && Number.isFinite(value) && value>=0;
     const percent=valid?Math.min(100,value):0;
-    return '<div class="or-metric"><div><span>'+esc(label)+'</span><b>'+(valid?Math.round(percent)+'%':'—')+'</b></div>'+
-      '<span class="or-track"><i style="width:'+percent+'%"></i></span></div>';
+    const band=valid && typeof helpers.usageBand==='function' ? helpers.usageBand(percent) : 'unknown';
+    return '<div class="or-metric" data-band="'+esc(band)+'"><div><span>'+esc(label)+'</span><b'+
+      (hint?' title="'+esc(hint)+'"':'')+'>'+(valid?Math.round(percent)+'%':esc(emptyLabel))+'</b></div>'+
+      '<span class="or-track" aria-hidden="true"><i style="width:'+percent+'%"></i></span></div>';
   }
   function wanLinks(n){
     return arr(obj(obj(source(n).domain).api).telemetry?.wans).map(obj);
@@ -220,7 +222,7 @@
       body+=(state.view==='cards' && cardMetricMode==='rings' && typeof helpers.resourceRing==='function'
         ? '<div class="or-resource-rings or-gateway-rings">'+helpers.resourceRing(system.cpu_usage_percent,'CPU')+helpers.resourceRing(system.memory?.used_percent,t().memory)+helpers.resourceRing(disk.percent,t().disk,disk.unavailable?'N/A':'—',disk.unavailable?t().diskUnavailable:'')+'</div>'
         : '<div class="or-metrics or-gateway-metrics">'+metric('CPU',system.cpu_usage_percent)+metric(t().memory,system.memory?.used_percent)+
-          '<div class="or-metric"><div><span>'+esc(t().disk)+'</span><b title="'+esc(disk.unavailable?t().diskUnavailable:'')+'">'+(disk.percent!==null?Math.round(disk.percent)+'%':disk.unavailable?'N/A':'—')+'</b></div></div></div>')+wan(n);
+          metric(t().disk,disk.percent,disk.unavailable?'N/A':'—',disk.unavailable?t().diskUnavailable:'')+'</div>')+wan(n);
     } else if(n.type==='site'){
       if(!site) body+='<div class="or-chips">'+chips(n.subnets)+'</div>';
     } else if(n.type==='device'){
@@ -244,7 +246,7 @@
       '<button type="button" class="or-name" data-open="'+esc(n.id)+'">'+esc(heading)+
       (n.type==='device'||n.type==='gateway'?' <span class="or-name-kind">('+esc(n.type==='gateway'?t().gateway:t().device)+')</span>':
         n.type==='service' && host?' <span class="or-name-kind">('+esc(host)+')</span>':'')+'</button>'+titleExtra+'</div>'+
-      (n.type==='device'||n.type==='gateway'?healthBadge(s,temperature):n.type!=='site' && n.collector!=='keystone'?badge(s):'')+
+      (n.type==='device'||n.type==='gateway'?healthBadge(s,temperature):n.type!=='site'?badge(s):'')+
       '</div>'+body+'</article>';
   }
   function canvasContent(visible){

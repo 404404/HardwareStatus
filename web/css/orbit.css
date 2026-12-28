@@ -154,8 +154,6 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .or-metric b { font-size:14px; font-weight:680; font-variant-numeric:tabular-nums; }
 .or-track { display:block; height:5px; margin-top:5px; background:var(--or-raised); border-radius:8px; overflow:hidden; }
 .or-track i { display:block; height:100%; background:var(--or-accent); border-radius:8px; }
-.or-metric:nth-child(2) .or-track i { background:#929df1; }
-.or-metric:nth-child(3) .or-track i { background:#59bcae; }
 .or-rates { display:flex; flex-wrap:wrap; gap:5px 16px; border-top:1px solid var(--or-border); padding-top:8px; }
 .or-rates b { color:var(--or-text); font-weight:620; font-variant-numeric:tabular-nums; }
 .or-gateway { gap:8px; }
@@ -571,8 +569,6 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .orbit-ui .or-card::before {
   box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 1px 0 0 rgba(255,255,255,.06);
 }
-.orbit-ui .or-metric:nth-child(2) .or-track i,
-.orbit-ui .or-metric:nth-child(3) .or-track i { background:var(--or-accent); }
 html.has-custom-background body.orbit-ui, html.has-custom-background.orbit-embedded body {
   background-image:linear-gradient(rgba(0,0,0,.48),rgba(0,0,0,.65)),var(--or-user-background);
 }
@@ -639,7 +635,6 @@ html.has-custom-background.orbit-embedded body.light {
 }
 .or-card-row .or-metric span, .or-card-measure .or-metric span, .or-card-layout .or-gateway-metrics .or-metric span { line-height:1.2; }
 .or-card-row .or-track, .or-card-measure .or-track, .or-card-layout .or-track { height:4px; margin-top:3px; }
-.or-card-layout .or-track i, .or-card-measure .or-track i { background:var(--or-accent); }
 .or-card-row .or-name, .or-card-measure .or-name {
   max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
 }
@@ -665,3 +660,13 @@ html.has-custom-background.orbit-embedded body.light {
   .orbit-ui .topbar .actions { grid-column:2; grid-row:1; width:auto; }
   .or-card-layout { grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr)); }
 }
+
+/* Compact recessed tracks use the same usage bands as the original dashboard. */
+.orbit-ui .or-metric .or-track, .or-card-measure .or-track {
+  height:7px; margin-top:3px; background:var(--or-border); border-radius:999px;
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.32);
+}
+.orbit-ui .or-metric .or-track i { background:var(--or-good); border-radius:inherit; }
+.orbit-ui .or-metric[data-band="medium"] .or-track i { background:var(--or-warn); }
+.orbit-ui .or-metric[data-band="high"] .or-track i { background:var(--or-bad); }
+.orbit-ui .or-metric[data-band="unknown"] .or-track i { background:var(--or-faint); }

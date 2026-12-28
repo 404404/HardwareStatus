@@ -2735,7 +2735,7 @@ function renderDashboard(view){
     byId('dashboard').hidden = false;
     byId('pageState').hidden = true;
     renderGlobalOverview(view.devices || []);
-    if(window.HardwareOrbit) window.HardwareOrbit.render(view.document, {buildViewModel, resourceRing, topologyComponentEvidence, cpuTemperatureValue, formatCelsius, unifiGatewayDiskUsage, formatBytes});
+    if(window.HardwareOrbit) window.HardwareOrbit.render(view.document, {buildViewModel, resourceRing, topologyComponentEvidence, cpuTemperatureValue, formatCelsius, unifiGatewayDiskUsage, formatBytes, usageBand});
     else window.HardwareTopology?.render(view.document, {buildViewModel, resourceRing, topologyComponentEvidence});
     applyPageVisibility();
     return;
