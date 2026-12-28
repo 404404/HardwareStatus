@@ -629,3 +629,39 @@ html.has-custom-background.orbit-embedded body.light {
 .or-keystone-stats .or-analysis-state.ok { color:var(--or-good); }
 .or-keystone-stats .or-analysis-state.bad { color:var(--or-bad); }
 .or-keystone-stats .or-analysis-state.neutral { color:var(--or-muted); }
+
+/* Card rows reserve two detail lines and share one measured height. */
+.or-card-row > .or-service, .or-card-measure > .or-service { gap:4px; }
+.or-card-row > .or-device .or-metrics, .or-card-measure > .or-device .or-metrics,
+.or-card-layout .or-gateway-metrics { gap:8px; }
+.or-card-row .or-metric b, .or-card-measure .or-metric b, .or-card-layout .or-gateway-metrics .or-metric b {
+  font-size:12px; line-height:1.2;
+}
+.or-card-row .or-metric span, .or-card-measure .or-metric span, .or-card-layout .or-gateway-metrics .or-metric span { line-height:1.2; }
+.or-card-row .or-track, .or-card-measure .or-track, .or-card-layout .or-track { height:4px; margin-top:3px; }
+.or-card-layout .or-track i, .or-card-measure .or-track i { background:var(--or-accent); }
+.or-card-row .or-name, .or-card-measure .or-name {
+  max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.or-card-row .or-service-meta, .or-card-measure .or-service-meta,
+.or-card-row .or-service .or-address, .or-card-measure .or-service .or-address {
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.or-card-layout .or-gateway { gap:5px; padding-block:10px; }
+.or-card-layout .or-wan-panel { gap:4px; padding-top:5px; }
+.or-card-layout .or-wan-tabs button { padding-block:3px; }
+.or-card-layout .or-card-upstream { min-height:0; }
+@media (min-width:601px) {
+  .or-span-upstream .or-card-upstream > .or-gateway:only-child { flex:none; height:100%; min-height:0; }
+}
+
+@media (min-width:601px) and (max-width:950px) {
+  .orbit-ui .topbar {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 10px;
+    padding:6px clamp(12px,3vw,28px) 4px;
+  }
+  .orbit-ui .topbar .brand { grid-column:1; grid-row:1; min-width:0; }
+  .orbit-ui .topbar .nav { grid-column:1 / -1; grid-row:2; min-width:0; max-width:100%; overflow-x:auto; }
+  .orbit-ui .topbar .actions { grid-column:2; grid-row:1; width:auto; }
+  .or-card-layout { grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr)); }
+}

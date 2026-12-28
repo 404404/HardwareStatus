@@ -59,6 +59,7 @@
   let root, data, helpers, model, bound, active=false, observer, frame=0, lastBody='', lastFocus=null;
   let canvasNodes=[], canvasKey='', canvasViewport=null, canvasBounds={width:0,height:0};
   let cardFrame=0, cardWidth=0, cardObserver;
+  let cardMetricMode='bars';
   let camera={x:0,y:0,scale:1,autoFit:true}, pointers=new Map(), gesture=null, suppressClick=false;
   const nodeWidth=280, levelGap=56, nodeGap=18, canvasPadding=32;
   const t = () => words[state.lang];
@@ -216,7 +217,7 @@
       temperature=system.cpu_temperature_c ?? null;
       const disk=['online','running','active'].includes(s) && typeof helpers.unifiGatewayDiskUsage==='function' ? helpers.unifiGatewayDiskUsage(src.domain) : {percent:null,unavailable:false};
       if(arr(n.addresses).length) body+='<div class="or-address">'+arr(n.addresses).map(esc).join(' · ')+'</div>';
-      body+=(state.view==='cards' && typeof helpers.resourceRing==='function'
+      body+=(state.view==='cards' && cardMetricMode==='rings' && typeof helpers.resourceRing==='function'
         ? '<div class="or-resource-rings or-gateway-rings">'+helpers.resourceRing(system.cpu_usage_percent,'CPU')+helpers.resourceRing(system.memory?.used_percent,t().memory)+helpers.resourceRing(disk.percent,t().disk,disk.unavailable?'N/A':'—',disk.unavailable?t().diskUnavailable:'')+'</div>'
         : '<div class="or-metrics or-gateway-metrics">'+metric('CPU',system.cpu_usage_percent)+metric(t().memory,system.memory?.used_percent)+
           '<div class="or-metric"><div><span>'+esc(t().disk)+'</span><b title="'+esc(disk.unavailable?t().diskUnavailable:'')+'">'+(disk.percent!==null?Math.round(disk.percent)+'%':disk.unavailable?'N/A':'—')+'</b></div></div></div>')+wan(n);
@@ -229,7 +230,7 @@
       if(!old && typeof helpers.cpuTemperatureValue==='function') temperature=helpers.cpuTemperatureValue(view?.hardware);
       const addressText=addresses(n).join(' · ')||t().unknown;
       titleExtra='<div class="or-address or-device-address" tabindex="0" title="'+esc(addressText)+'">'+esc(addressText)+'</div>';
-      body+=state.view==='cards' && typeof helpers.resourceRing==='function'
+      body+=state.view==='cards' && cardMetricMode==='rings' && typeof helpers.resourceRing==='function'
         ? '<div class="or-resource-rings">'+helpers.resourceRing(r.cpuPercent,'CPU')+helpers.resourceRing(r.memoryPercent,t().memory)+helpers.resourceRing(r.diskPercent,t().disk)+'</div>'
         : '<div class="or-metrics">'+metric('CPU',r.cpuPercent)+metric(t().memory,r.memoryPercent)+metric(t().disk,r.diskPercent)+'</div>';
     } else if(n.type==='service') body+=serviceBody(n);
@@ -459,23 +460,40 @@
       }
       const cards=[...area.querySelectorAll('.or-card-row > .or-card')];
       if(!cards.length){area.style.removeProperty('--or-card-row-height');return;}
-      // Measure natural card content outside the stretched grid tracks.
+      // Reserve a title and two detail rows. Measure outside the stretched grid.
       const probe=document.createElement('div');
       probe.className='or-card-measure';
       probe.setAttribute('aria-hidden','true');
       probe.inert=true;
-      const copies=cards.map(card=>{
-        const copy=card.cloneNode(true);
-        copy.style.width=card.getBoundingClientRect().width+'px';
-        copy.style.height='auto';
-        copy.style.minHeight='0';
-        probe.append(copy);
-        return copy;
+      const reference=document.createElement('article');
+      reference.className='or-card or-service';
+      reference.style.width=Math.min(...cards.map(c=>c.getBoundingClientRect().width))+'px';
+      reference.innerHTML='<div class="or-card-head"><div class="or-card-title"><span class="or-name">Service</span></div><span class="or-status">●</span></div>'+
+        '<div class="or-service-stats"><div><span>Detail</span><b>—</b></div><div><span>Detail</span><b>—</b></div></div>';
+      probe.append(reference);
+      const devices=cards.filter(c=>c.classList.contains('or-device'));
+      const samples=devices.map(card=>{
+        const bars=card.cloneNode(true), rings=card.cloneNode(true);
+        for(const copy of [bars,rings]){
+          copy.style.width=card.getBoundingClientRect().width+'px';
+          copy.style.height='auto';copy.style.minHeight='0';probe.append(copy);
+        }
+        const metrics=bars.querySelector('.or-metrics, .or-resource-rings');
+        if(metrics) metrics.outerHTML='<div class="or-metrics">'+metric('CPU',0)+metric(t().memory,0)+metric(t().disk,0)+'</div>';
+        const ringMetrics=rings.querySelector('.or-metrics, .or-resource-rings');
+        if(ringMetrics && typeof helpers.resourceRing==='function')
+          ringMetrics.outerHTML='<div class="or-resource-rings">'+helpers.resourceRing(null,'CPU')+helpers.resourceRing(null,t().memory)+helpers.resourceRing(null,t().disk)+'</div>';
+        return {bars,rings};
       });
       area.append(probe);
-      const height=Math.ceil(Math.max(...copies.map(card=>card.getBoundingClientRect().height)));
+      const height=Math.ceil(Math.max(reference.getBoundingClientRect().height,...samples.map(s=>s.bars.getBoundingClientRect().height)));
+      const ringsFit=samples.length>0 && typeof helpers.resourceRing==='function' &&
+        samples.every(s=>s.rings.getBoundingClientRect().height<=height);
       probe.remove();
       if(height>0) area.style.setProperty('--or-card-row-height',height+'px');
+      const mode=ringsFit?'rings':'bars';
+      if(mode!==cardMetricMode){cardMetricMode=mode;update();}
+
     });
   }
   function update(){
