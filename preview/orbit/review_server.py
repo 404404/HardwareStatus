@@ -84,6 +84,16 @@ def review_projection(snapshot):
         system = servers[identity].get("unifi", {}).get("system")
         if isinstance(system, dict):
             system["cpu_usage_percent"] = cpu
+    # Supply synthetic duration counters for the review when the fixture
+    # only provides the current WAN state.
+    for server in data["servers"]:
+        telemetry = ((server.get("unifi") or {}).get("api") or {}).get("telemetry") or {}
+        for wan in telemetry.get("wans") or []:
+            if not isinstance(wan, dict) or not isinstance(wan.get("online"), bool):
+                continue
+            if wan.get("uptime_seconds") is None and wan.get("downtime_seconds") is None:
+                wan["uptime_seconds"] = 86400 if wan["online"] else 82800
+                wan["downtime_seconds"] = 0 if wan["online"] else 3600
     physical_ids = {
         binding["device_id"]
         for node in data["topology"]["nodes"] if node.get("type") == "device"

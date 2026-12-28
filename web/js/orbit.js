@@ -27,6 +27,7 @@
       gateway:'网关',site:'站点',device:'物理机',service:'服务',internet:'互联网',direct:'直接挂接站点或网关',unassigned:'未归属',
       ip:'IP 地址',subnets:'网段',memory:'内存',disk:'磁盘',rx:'下载',tx:'上传',unknown:'未观测',details:'详情',full:'独立页面',
       source:'采集来源',components:'组件状态',wan:'WAN 链路',role:'角色',link:'链路',reach:'可达性',isp:'运营商',
+      interface:'接口',availability:'按已记录的在线与离线时长计算',expandNode:'展开下层节点',collapseNode:'收起下层节点',
       active:'主用',backup:'备用',up:'连接',down:'断开',online:'在线',offline:'离线',running:'运行中',stopped:'已停止',
       stale:'数据过期',disabled:'未开启',failed:'采集失败',degraded:'部分异常',never_seen:'从未上线',identity_error:'身份异常',unsupported:'不适用',
       clients:'客户端',view:'视图',filters:'筛选',language:'切换语言',close:'关闭',peers:'连接',directPeers:'直连',relay:'中继',
@@ -38,6 +39,7 @@
       gateway:'Gateway',site:'Site',device:'Physical machine',service:'Service',internet:'Internet',direct:'Connected to site or gateway',unassigned:'Unassigned',
       ip:'IP addresses',subnets:'Subnets',memory:'Memory',disk:'Disk',rx:'Download',tx:'Upload',unknown:'Not observed',details:'Details',full:'Open in new tab',
       source:'Collection source',components:'Component status',wan:'WAN links',role:'Role',link:'Link',reach:'Reachability',isp:'ISP',
+      interface:'Interface',availability:'Calculated from recorded online and offline duration',expandNode:'Expand child nodes',collapseNode:'Collapse child nodes',
       active:'Primary',backup:'Standby',up:'Up',down:'Down',online:'Online',offline:'Offline',running:'Running',stopped:'Stopped',
       stale:'Stale',disabled:'Disabled',failed:'Collection failed',degraded:'Degraded',never_seen:'Never seen',identity_error:'Identity error',unsupported:'Not applicable',
       clients:'Clients',view:'View',filters:'Filters',language:'Change language',close:'Close',peers:'Peers',directPeers:'Direct',relay:'Relay',
@@ -52,6 +54,8 @@
     if(saved.lang==='en') state.lang='en';
   } catch(_e){}
   const folded = new Set();
+  const wanSelections = new Map();
+  let foldAnchor=null;
   let root, data, helpers, model, bound, active=false, observer, frame=0, lastBody='', lastFocus=null;
   let canvasNodes=[], canvasKey='', canvasViewport=null, canvasBounds={width:0,height:0};
   let camera={x:0,y:0,scale:1,autoFit:true}, pointers=new Map(), gesture=null, suppressClick=false;
@@ -161,30 +165,43 @@
     return '<div class="or-metric"><div><span>'+esc(label)+'</span><b>'+(valid?Math.round(percent)+'%':'—')+'</b></div>'+
       '<span class="or-track"><i style="width:'+percent+'%"></i></span></div>';
   }
+  function wanLinks(n){
+    return arr(obj(obj(source(n).domain).api).telemetry?.wans).map(obj);
+  }
+  const wanKey = (w,i) => String(w.id || w.interface || w.name || i);
+  function availability(w,stale){
+    const up=w.uptime_seconds, down=w.downtime_seconds;
+    if(stale || !Number.isFinite(up) || !Number.isFinite(down) || up<0 || down<0 || up+down<=0) return null;
+    return Math.round(up/(up+down)*10000)/100;
+  }
   function wan(n){
-    const src=source(n), stale=src.state==='stale';
-    const links=arr(obj(obj(src.domain).api).telemetry?.wans);
-    if(!links.length) return '<div class="or-muted">WAN · '+esc(t().unknown)+'</div>';
-    return '<div class="or-wans">'+links.map(w=>{
-      const role=w.role==='backup'||w.standby===true?t().backup:w.role==='active'||w.active===true?t().active:t().unknown;
-      const reach=stale?t().unknown:w.online===true?t().online:w.online===false?t().offline:t().unknown;
-      const link=stale?t().unknown:(t()[w.link_state]||w.link_state||t().unknown);
-      const quality=[];
-      if(!stale){
-        if(Number.isFinite(w.latency_ms)) quality.push(w.latency_ms+' ms');
-        if(Number.isFinite(w.rx_bps)) quality.push('↓ '+topo().rate(w.rx_bps/8));
-        if(Number.isFinite(w.tx_bps)) quality.push('↑ '+topo().rate(w.tx_bps/8));
-        if(w.speedtest?.observed===true){
-          if(Number.isFinite(w.speedtest.download_mbps)) quality.push('↓ '+w.speedtest.download_mbps+' Mbps');
-          if(Number.isFinite(w.speedtest.upload_mbps)) quality.push('↑ '+w.speedtest.upload_mbps+' Mbps');
-          if(Number.isFinite(w.speedtest.latency_ms)) quality.push(w.speedtest.latency_ms+' ms');
-        }
+    const src=source(n), stale=!['online','running','active'].includes(src.state);
+    const links=wanLinks(n), wds=t();
+    if(!links.length) return '<div class="or-muted">WAN · '+esc(wds.unknown)+'</div>';
+    let index=links.findIndex((w,i)=>wanKey(w,i)===wanSelections.get(n.id));
+    if(index<0) index=links.findIndex(w=>w.active===true || w.role==='active');
+    if(index<0) index=0;
+    const w=links[index], percent=availability(w,stale);
+    const role=w.role==='backup'||w.standby===true?wds.backup:w.role==='active'||w.active===true?wds.active:'';
+    const label=(w,i)=>w.name||w.interface||'WAN '+(i+1);
+    const tabs=links.length>1 ? '<div class="or-wan-tabs" role="tablist" aria-label="'+esc(wds.wan)+'">'+
+      links.map((link,i)=>'<button type="button" role="tab" data-wan-index="'+i+'" aria-selected="'+(i===index)+'" tabindex="'+(i===index?0:-1)+'">'+
+        esc(label(link,i))+'</button>').join('')+'</div>' : '';
+    const quality=[];
+    if(!stale){
+      if(Number.isFinite(w.latency_ms)) quality.push(w.latency_ms+' ms');
+      if(w.speedtest?.observed===true){
+        if(Number.isFinite(w.speedtest.download_mbps)) quality.push('↓ '+w.speedtest.download_mbps+' Mbps');
+        if(Number.isFinite(w.speedtest.upload_mbps)) quality.push('↑ '+w.speedtest.upload_mbps+' Mbps');
       }
-      return '<div class="or-wan"><div><b>'+esc(w.name||w.interface||'WAN')+'</b><span class="or-role">'+esc(role)+'</span></div>'+
-        '<span>'+esc(w.isp||t().unknown)+(w.interface?' · '+esc(w.interface):'')+'</span>'+
-        '<small>'+esc(t().link)+' '+esc(link)+' · '+esc(t().reach)+' '+esc(reach)+'</small>'+
-        (quality.length?'<small>'+esc(quality.join(' · '))+'</small>':'')+'</div>';
-    }).join('')+'</div>';
+    }
+    const toneClass=stale?'neutral':w.online===false?'bad':w.online===true?'ok':'neutral';
+    return '<div class="or-wan-panel" data-wan-node="'+esc(n.id)+'">'+tabs+
+      '<div class="or-wan-detail"'+(tabs?' role="tabpanel" aria-label="'+esc(label(w,index))+'"':'')+'>'+
+      '<div class="or-isp"><span>'+esc(w.isp||wds.unknown)+'</span><b class="'+toneClass+'" title="'+esc(wds.availability)+'">'+
+      (percent===null?'—':percent+'%')+'</b></div>'+
+      '<div class="or-wan-field"><span>'+esc(wds.interface)+'</span><span>'+esc(w.interface||label(w,index))+(role?' · '+esc(role):'')+'</span></div>'+
+      (quality.length?'<div class="or-wan-quality">'+esc(quality.join(' · '))+'</div>':'')+'</div></div>';
   }
   function serviceBody(n){
     const src=source(n), d=obj(src.domain), old=src.state==='stale';
@@ -213,7 +230,8 @@
     if(site) body+='<div class="or-chips">'+chips(site.subnets)+'</div>';
     if(n.type==='gateway'){
       const system=['online','running','active'].includes(s) ? obj(src.domain?.system) : {};
-      body+='<div class="or-address">'+arr(n.addresses).map(esc).join(' · ')+'</div>'+
+      if(arr(n.addresses).length) body+='<div class="or-address">'+arr(n.addresses).map(esc).join(' · ')+'</div>';
+      body+=
         '<div class="or-metrics or-gateway-metrics">'+metric('CPU',system.cpu_usage_percent)+
         metric(t().memory,system.memory?.used_percent)+'</div>'+wan(n);
     } else if(n.type==='site'){
@@ -224,9 +242,7 @@
       const r=old?{}:obj(view?.resources);
       const addressText=addresses(n).join(' · ')||t().unknown;
       titleExtra='<div class="or-address or-device-address" tabindex="0" title="'+esc(addressText)+'">'+esc(addressText)+'</div>';
-      body+='<div class="or-metrics">'+metric('CPU',r.cpuPercent)+metric(t().memory,r.memoryPercent)+metric(t().disk,r.diskPercent)+'</div>'+
-        '<div class="or-rates"><span>↓ '+esc(t().rx)+' <b>'+esc(topo().rate(old?null:d?.network_rx))+'</b></span>'+
-        '<span>↑ '+esc(t().tx)+' <b>'+esc(topo().rate(old?null:d?.network_tx))+'</b></span></div>';
+      body+='<div class="or-metrics">'+metric('CPU',r.cpuPercent)+metric(t().memory,r.memoryPercent)+metric(t().disk,r.diskPercent)+'</div>';
       const components=d ? helpers.topologyComponentEvidence(d) : [];
       if(components.length){
         body+='<div class="or-components">'+components.slice(0,3).map(c=>{
@@ -239,12 +255,15 @@
     } else if(n.type==='service') body+=serviceBody(n);
     const siteName=site?.display_name?.replace(/^站点 · /,'');
     const label=site && n.type==='gateway' ? (siteName===n.display_name?t().site:site.display_name)+' / UniFi' : kind(n);
+    const toggle=fold?'<button type="button" class="or-fold" data-fold="'+esc(fold)+'" aria-expanded="'+(!folded.has(fold))+'" aria-label="'+
+      esc(folded.has(fold)?t().expandNode:t().collapseNode)+'">'+icon('down')+'</button>':'';
     return '<article class="or-card or-'+esc(n.type)+'" data-collector="'+esc(n.collector||'')+'" data-graph-id="'+esc(n.id)+'" data-parent="'+esc(parentId)+'" data-card-id="'+esc(n.id)+'"'+
       (site?' data-site-alias="'+esc(site.id)+'"':'')+'>'+
       '<div class="or-card-head"><div class="or-card-title">'+
-      '<small>'+esc(label)+'</small><button type="button" class="or-name" data-open="'+esc(n.id)+'">'+esc(n.display_name)+'</button>'+titleExtra+'</div>'+
-      (n.type!=='site'?badge(s):'')+
-      (fold?'<button type="button" class="or-fold" data-fold="'+esc(fold)+'" aria-expanded="'+(!folded.has(fold))+'" aria-label="'+esc(folded.has(fold)?t().expand:t().collapse)+'">'+icon('down')+'</button>':'')+
+      (n.type==='device'?'':'<small>'+esc(label)+'</small>')+
+      '<button type="button" class="or-name" data-open="'+esc(n.id)+'">'+esc(n.display_name)+
+      (n.type==='device'?' <span class="or-name-kind">('+esc(t().device)+')</span>':'')+'</button>'+titleExtra+'</div>'+
+      (n.type==='device'?toggle+badge(s):(n.type!=='site'?badge(s):'')+toggle)+
       '</div>'+body+'</article>';
   }
   function canvasContent(visible){
@@ -284,10 +303,19 @@
         link(item,parent && parent!==item ? parent : hub);
       }
     }
-    const key=JSON.stringify(nodes.map(n=>[n.n?.id||null,n.parent?.n?.id||null,n.fold||false]));
-    if(key!==canvasKey){canvasKey=key;camera.autoFit=true;}
-    canvasNodes=nodes;
-    const cards=nodes.map((item,index)=>{
+    const visibleNodes=[];
+    function visit(item){
+      item.index=visibleNodes.length;
+      visibleNodes.push(item);
+      if(item.n && item.children.length && !item.fold) item.fold=item.n.id;
+      if(item.fold && folded.has(item.fold)) item.children=[];
+      for(const child of item.children) visit(child);
+    }
+    visit(internet);
+    const key=JSON.stringify(visibleNodes.map(n=>[n.n?.id||null,n.parent?.n?.id||null,n.fold||false]));
+    if(key!==canvasKey){canvasKey=key;camera.autoFit=!foldAnchor;}
+    canvasNodes=visibleNodes;
+    const cards=visibleNodes.map((item,index)=>{
       const markup=item.n ? card(item.n,item.parent?.n?.id||'',item.site,item.fold) :
         '<div class="or-card or-canvas-internet">'+icon('internet')+'<strong>'+esc(t().internet)+'</strong></div>';
       return '<div class="or-canvas-node" data-layout-index="'+index+'">'+markup+'</div>';
@@ -403,6 +431,16 @@
       return '<path d="M '+start+' '+a.mid+' C '+mid+' '+a.mid+' '+mid+' '+b.mid+' '+b.x+' '+b.mid+'"/>';
     }).join('');
     const size={width:viewport.clientWidth,height:viewport.clientHeight};
+    if(foldAnchor){
+      const item=canvasNodes.find(n=>n.fold===foldAnchor.id);
+      if(item && positions[item.index]){
+        const p=positions[item.index];
+        camera.x=foldAnchor.x-(p.x+nodeWidth/2)*camera.scale;
+        camera.y=foldAnchor.y-p.mid*camera.scale;
+        camera.autoFit=false;
+      }
+      foldAnchor=null;
+    }
     if(camera.autoFit) fitCanvas();
     else {
       camera.x+=(size.width-viewportSize.width)/2;
@@ -546,6 +584,14 @@
     window.addEventListener('pointerup',endGesture);
     window.addEventListener('pointercancel',endGesture);
     root.addEventListener('keydown',e=>{
+      const tab=e.target.closest('[data-wan-index]');
+      if(tab && ['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){
+        const tabs=[...tab.parentElement.querySelectorAll('[data-wan-index]')], i=tabs.indexOf(tab);
+        const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
+        selectWan(tabs[next]);
+        e.preventDefault();
+        return;
+      }
       if(!e.target.matches('.or-canvas')) return;
       const w=e.target.clientWidth,h=e.target.clientHeight;
       if(e.key==='+' || e.key==='=') zoomAt(camera.scale*1.2,w/2,h/2);
@@ -566,11 +612,23 @@
       if(f){state[f]=e.target.value;update();}
       if(e.target.matches('[data-attention]')){state.attention=e.target.checked;update();}
     });
+    function selectWan(button){
+      const panel=button.closest('[data-wan-node]'), n=model.byId.get(panel?.dataset.wanNode);
+      if(!n) return;
+      const index=Number(button.dataset.wanIndex), link=wanLinks(n)[index];
+      if(!link) return;
+      wanSelections.set(n.id,wanKey(link,index));
+      const parent=panel.parentElement;
+      panel.outerHTML=wan(n);
+      parent.querySelector('[data-wan-index="'+index+'"]')?.focus({preventScroll:true});
+      schedule();
+    }
     root.addEventListener('click',e=>{
       if(suppressClick){e.preventDefault();e.stopPropagation();suppressClick=false;return;}
       const b=e.target.closest('button');
       if(!b){const card=e.target.closest('.or-card');if(card && !card.closest('dialog')) drawer(card.dataset.cardId);return;}
-      if(b.dataset.camera){
+      if(b.hasAttribute('data-wan-index')) selectWan(b);
+      else if(b.dataset.camera){
         if(b.dataset.camera==='fit') fitCanvas();
         else if(canvasViewport){
           const w=canvasViewport.clientWidth,h=canvasViewport.clientHeight;
@@ -584,7 +642,15 @@
         root.querySelector('.or-filters').classList.toggle('is-open',expanded);
       }
       else if(b.hasAttribute('data-language')){state.lang=state.lang==='zh'?'en':'zh';save();model=buildModel();update();}
-      else if(b.dataset.fold){const id=b.dataset.fold;folded.has(id)?folded.delete(id):folded.add(id);update();root.querySelector('[data-fold="'+CSS.escape(id)+'"]')?.focus({preventScroll:true});}
+      else if(b.dataset.fold){
+        const id=b.dataset.fold;
+        if(state.view==='topology' && canvasViewport){
+          const card=b.closest('.or-card').getBoundingClientRect(), view=canvasViewport.getBoundingClientRect();
+          foldAnchor={id,x:card.left-view.left+card.width/2,y:card.top-view.top+card.height/2};
+        }
+        folded.has(id)?folded.delete(id):folded.add(id);
+        update();root.querySelector('[data-fold="'+CSS.escape(id)+'"]')?.focus({preventScroll:true});
+      }
       else if(b.hasAttribute('data-clear')){Object.assign(state,{site:'',client:'',service:'',query:'',attention:false});update();}
       else if(b.dataset.close!==undefined) root.querySelector('dialog').close();
       else if(b.dataset.open) drawer(b.dataset.open);

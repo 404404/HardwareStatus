@@ -135,9 +135,12 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .or-chip,.or-role { border-radius:6px; color:var(--or-muted); background:var(--or-raised); padding:3px 6px; font-size:11px; }
 .or-address,.or-service-meta,.or-muted,.or-wan span,.or-wan small { color:var(--or-muted); font-size:12px; line-height:1.45; }
 .or-address { font-variant-numeric:tabular-nums; }
-.or-device .or-card-head { display:block; position:relative; }
-.or-device .or-card-head > .or-status { position:absolute; top:0; right:0; }
+.or-device .or-card-head { display:flex; align-items:flex-start; gap:6px; }
+.or-device .or-card-head > .or-status { margin-left:auto; padding-top:4px; }
+.or-device .or-name { line-height:1.4; }
+.or-name-kind { color:var(--or-muted); font-size:12px; font-weight:550; white-space:nowrap; }
 .or-device-address { white-space:nowrap; overflow-wrap:normal; overflow-x:auto; text-overflow:ellipsis; min-width:0; scrollbar-width:none; }
+.or-device-address { font-size:11px; }
 .or-device-address:focus { text-overflow:clip; }
 .or-device-address::-webkit-scrollbar { display:none; }
 .or-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
@@ -157,10 +160,19 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .or-components i { width:6px; height:6px; border-radius:50%; background:var(--or-faint); }
 .or-components i.ok { background:var(--or-good); } .or-components i.bad { background:var(--or-bad); }
 .or-components i.warn { background:var(--or-warn); }
-.or-wans { display:flex; flex-direction:column; gap:7px; }
-.or-wan { display:flex; flex-direction:column; gap:2px; padding-top:7px; border-top:1px solid var(--or-border); }
-.or-wan > div { display:flex; align-items:center; gap:7px; }
-.or-wan b { font-size:12px; }
+.or-gateway { gap:8px; }
+.or-wan-panel { display:flex; flex-direction:column; gap:7px; border-top:1px solid var(--or-border); padding-top:8px; }
+.or-wan-tabs { display:flex; gap:2px; padding:3px; border:1px solid var(--or-border); border-radius:8px; overflow-x:auto; }
+.or-wan-tabs button { flex:1 0 auto; min-width:0; padding:4px 8px; border:0; border-radius:5px;
+  background:transparent; color:var(--or-muted); font-size:12px; }
+.or-wan-tabs button[aria-selected="true"] { color:var(--or-text); background:var(--or-raised); }
+.or-wan-detail { display:flex; flex-direction:column; gap:5px; }
+.or-isp,.or-wan-field { display:flex; align-items:baseline; justify-content:space-between; gap:8px; min-width:0; }
+.or-isp span { color:var(--or-accent); font-size:14px; font-weight:600; overflow-wrap:anywhere; }
+.or-isp b { font-size:14px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.or-isp .ok { color:var(--or-good); } .or-isp .bad { color:var(--or-bad); } .or-isp .neutral { color:var(--or-muted); }
+.or-wan-field,.or-wan-quality { color:var(--or-muted); font-size:12px; }
+.or-wan-field span:last-child { text-align:right; overflow-wrap:anywhere; }
 .or-card-layout { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr)); gap:10px; align-items:stretch; }
 .or-card-upstream { grid-column:1; grid-row:1; display:flex; flex-direction:column; gap:10px; min-width:0; }
 .or-span-upstream .or-card-upstream { grid-row:1 / span 2; }
