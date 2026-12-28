@@ -2780,9 +2780,12 @@ function applyPageVisibility(){
 	if(selector) selector.hidden = ['tokens', 'diagnostics'].includes(activePage) || !dashboardState.view?.devices?.length ||
     (activePage === 'devices' && Boolean(window.HardwareOrbit?.isActive() || window.HardwareTopology?.isActive()));
   document.querySelector('.dashboard-layout')?.classList.toggle('has-topology', activePage === 'devices' && Boolean(window.HardwareOrbit?.isActive() || window.HardwareTopology?.isActive()));
+  const physicalDetail = document.documentElement.classList.contains('orbit-embedded-physical');
+  if(physicalDetail) byId('homeTab').textContent = '概览';
 	for(const tab of document.querySelectorAll('[data-page-target]')){
 		const page = tab.dataset.pageTarget;
-		tab.hidden = globalScope ? !['devices', 'tokens', 'diagnostics'].includes(page) : false;
+		tab.hidden = physicalDetail ? !['home', 'hardware', 'docker'].includes(page) :
+      globalScope ? !['devices', 'tokens', 'diagnostics'].includes(page) : false;
 		if(page === 'tokens' && !dashboardState.globalTokensEnabled && dashboardState.globalModulesStatus !== 'unavailable') tab.hidden = true;
 	}
 	byId('deviceHeader').hidden = globalScope || !dashboardState.view?.host;

@@ -485,6 +485,7 @@
       standalone.hash=page+'?device='+encodeURIComponent(src.device.device_id);
       const embedded=new URL(standalone);
       embedded.searchParams.set('orbitDetail','1');
+      if(n.type==='device') embedded.searchParams.set('orbitSection','physical');
       if(n.collector==='hermes') embedded.searchParams.set('orbitSection','hermes');
       inner.innerHTML='<div class="or-drawer-head"><div><strong id="or-drawer-title">'+esc(n.display_name)+'</strong>'+
         '<span>'+esc(kind(n))+(site?' · '+esc(site.display_name):'')+'</span></div>'+

@@ -342,7 +342,7 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 
 /* Keep only the selected page visible in a detail window. */
 .orbit-embedded body #deviceHeader { display:none!important; }
-.orbit-embedded body #homePage .overview-grid > .metric-card { display:none!important; }
+
 .orbit-embedded-hermes body #homePage > :not(.data-section) { display:none!important; }
 .orbit-embedded-hermes body #homePage > .data-section { display:block!important; }
 
@@ -363,4 +363,22 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .orbit-ui .nav button.active {
   background:color-mix(in srgb,var(--or-accent) 15%,var(--or-glass));
   border:1px solid var(--or-glass-edge);
+}
+
+/* Physical machine details retain their local page navigation. */
+.orbit-embedded-physical body .topbar {
+  display:flex!important; position:sticky; top:0; padding:8px clamp(12px,2vw,32px);
+  border-bottom:1px solid var(--or-glass-edge); background:var(--or-glass);
+  backdrop-filter:blur(22px) saturate(145%); -webkit-backdrop-filter:blur(22px) saturate(145%);
+}
+.orbit-embedded-physical body .topbar .actions,
+.orbit-embedded-physical body .nav [data-page-target]:not([data-page-target="home"]):not([data-page-target="hardware"]):not([data-page-target="docker"]) {
+  display:none!important;
+}
+.orbit-embedded-physical body .nav { flex:1; gap:6px; }
+.orbit-embedded-physical body .nav button {
+  color:var(--or-muted); border:1px solid transparent; border-radius:9px; padding:7px 14px;
+}
+.orbit-embedded-physical body .nav button.active {
+  color:var(--or-text); background:var(--or-raised); border-color:var(--or-glass-edge);
 }

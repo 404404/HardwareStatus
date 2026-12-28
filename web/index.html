@@ -10,11 +10,12 @@
       if(params.get('orbitDetail')==='1'){
         document.documentElement.classList.add('orbit-embedded');
         if(params.get('orbitSection')==='hermes') document.documentElement.classList.add('orbit-embedded-hermes');
+        if(params.get('orbitSection')==='physical') document.documentElement.classList.add('orbit-embedded-physical');
       }
     }</script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="css/app.css?v=20261228-2" />
-    <link rel="stylesheet" href="css/orbit.css?v=13" />
+    <link rel="stylesheet" href="css/orbit.css?v=14" />
 </head>
 <body>
     <header class="topbar">
@@ -353,7 +354,7 @@
     </footer>
 
     <script src="js/topology.js?v=orbit-2" defer></script>
-    <script src="js/orbit.js?v=13" defer></script>
-    <script src="js/app.js?v=orbit-3" defer></script>
+    <script src="js/orbit.js?v=14" defer></script>
+    <script src="js/app.js?v=orbit-4" defer></script>
 </body>
 </html>
