@@ -744,7 +744,7 @@ async function run(){
     identity: {model: 'UniFi Dream Machine PRO SE'}
   }}});
   assert.match(modelFallbackCards, /title="设备名称未观测">设备名称未观测<\/div>[\s\S]*<div class="card-subvalue" title="UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
-  assert.match(indexMarkup, /js\/app\.js\?v=orbit-1/);
+  assert.match(indexMarkup, /js\/app\.js\?v=orbit-2/);
   assert.match(systemCards, /<h2>内存<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>CPU 使用率<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>内存使用率<\/h2>/);
@@ -1346,9 +1346,9 @@ async function run(){
   assert.match(hardwareMarkup, /id="hardwareFilesystemsBody"/);
   assert.match(hardwareMarkup, /卷 \/ 文件系统/);
   assert.match(indexMarkup, /css\/app\.css\?v=20261228-2/);
-  assert.match(indexMarkup, /js\/app\.js\?v=orbit-1/);
-  assert.match(indexMarkup, /css\/orbit\.css\?v=1/);
-  assert.match(indexMarkup, /js\/orbit\.js\?v=1/);
+  assert.match(indexMarkup, /js\/app\.js\?v=orbit-2/);
+  assert.match(indexMarkup, /css\/orbit\.css\?v=2/);
+  assert.match(indexMarkup, /js\/orbit\.js\?v=2/);
   assert.match(cssSource, /--dashboard-content-max:1450px/);
   assert.match(cssSource, /max-width:var\(--dashboard-content-max\)/);
   assert.match(cssSource, /@container global-device-content \(min-width:894px\)/);

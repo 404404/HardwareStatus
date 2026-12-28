@@ -3,10 +3,6 @@
   'use strict';
   const icons = {
     internet:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z"/>',
-    site:'<path d="M3 10 12 4l9 6v10H3Z"/><path d="M9 20v-6h6v6"/>',
-    gateway:'<rect x="3" y="11" width="18" height="9" rx="2"/><path d="M7 11V5m10 6V5M7 16h1m4 0h1"/>',
-    device:'<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>',
-    service:'<rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M8 8h1m-1 9h1"/>',
     topology:'<rect x="3" y="9" width="5" height="6" rx="1"/><rect x="16" y="3" width="5" height="6" rx="1"/><rect x="16" y="15" width="5" height="6" rx="1"/><path d="M8 12h4V6h4m-4 6v6h4"/>',
     grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
     list:'<path d="M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1"/>',
@@ -18,25 +14,25 @@
     alert:'<path d="m12 3 10 17H2Z"/><path d="M12 9v4m0 3v1"/>',
     arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>'
   };
-  const icon = name => '<svg class="or-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(icons[name] || icons.service)+'</svg>';
+  const icon = name => '<svg class="or-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(icons[name] || '')+'</svg>';
   const esc = x => String(x ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const arr = x => Array.isArray(x) ? x : [];
   const obj = x => x && typeof x === 'object' ? x : {};
   const words = {
-    zh:{title:'设备总览',subtitle:'站点、设备与服务的运行状态',preview:'合成数据 · 设计预览',sites:'站点',devices:'完整客户端',services:'服务',attention:'需关注',
+    zh:{title:'设备总览',subtitle:'站点、设备与服务的运行状态',preview:'合成数据 · 设计预览',sites:'站点',devices:'物理机',services:'服务',attention:'需关注',
       topology:'拓扑',cards:'卡片',list:'列表',search:'搜索名称、IP 或网段',allSites:'全部站点',allClients:'全部客户端类型',allServices:'全部服务',
       abnormal:'仅显示异常',collapse:'折叠站点',expand:'展开站点',noResults:'没有匹配的设备或服务',clear:'清除筛选',
-      gateway:'网关',site:'站点',device:'完整客户端',service:'服务',internet:'互联网',direct:'直接挂接站点或网关',unassigned:'未归属',
+      gateway:'网关',site:'站点',device:'物理机',service:'服务',internet:'互联网',direct:'直接挂接站点或网关',unassigned:'未归属',
       ip:'IP 地址',subnets:'网段',memory:'内存',disk:'磁盘',rx:'下载',tx:'上传',unknown:'未观测',details:'详情',full:'打开完整详情',
       source:'采集来源',components:'组件状态',wan:'WAN 链路',role:'角色',link:'链路',reach:'可达性',isp:'运营商',
       active:'主用',backup:'备用',up:'连接',down:'断开',online:'在线',offline:'离线',running:'运行中',stopped:'已停止',
       stale:'数据过期',disabled:'未开启',failed:'采集失败',degraded:'部分异常',never_seen:'从未上线',identity_error:'身份异常',unsupported:'不适用',
       clients:'客户端',view:'视图',filters:'筛选',language:'切换语言',close:'关闭',peers:'连接',directPeers:'直连',relay:'中继',
       cameras:'摄像头在线',paired:'已配对',reader:'Reader',ai:'AI',listName:'名称',type:'类型',status:'状态',location:'站点',count:'项'},
-    en:{title:'Infrastructure overview',subtitle:'Sites, devices and service status',preview:'Synthetic data · Design preview',sites:'Sites',devices:'Full clients',services:'Services',attention:'Needs attention',
+    en:{title:'Infrastructure overview',subtitle:'Sites, devices and service status',preview:'Synthetic data · Design preview',sites:'Sites',devices:'Physical machines',services:'Services',attention:'Needs attention',
       topology:'Topology',cards:'Cards',list:'List',search:'Search names, IPs or subnets',allSites:'All sites',allClients:'All client types',allServices:'All services',
       abnormal:'Attention only',collapse:'Collapse site',expand:'Expand site',noResults:'No matching devices or services',clear:'Clear filters',
-      gateway:'Gateway',site:'Site',device:'Full client',service:'Service',internet:'Internet',direct:'Connected to site or gateway',unassigned:'Unassigned',
+      gateway:'Gateway',site:'Site',device:'Physical machine',service:'Service',internet:'Internet',direct:'Connected to site or gateway',unassigned:'Unassigned',
       ip:'IP addresses',subnets:'Subnets',memory:'Memory',disk:'Disk',rx:'Download',tx:'Upload',unknown:'Not observed',details:'Details',full:'Open full details',
       source:'Collection source',components:'Component status',wan:'WAN links',role:'Role',link:'Link',reach:'Reachability',isp:'ISP',
       active:'Primary',backup:'Standby',up:'Up',down:'Down',online:'Online',offline:'Offline',running:'Running',stopped:'Stopped',
@@ -64,7 +60,6 @@
   const serviceNames = {unifi:'UniFi',easytier:'EasyTier',lucky:'Lucky',hermes:'Hermes',keystone:'Keystone'};
   const kind = n => n.type==='gateway' ? t().gateway : n.type==='device' ? t().device :
     n.type==='service' ? (serviceNames[n.collector] || n.collector || t().service) : t().site;
-  const glyph = n => n.type==='gateway' ? 'gateway' : n.type==='device' ? 'device' : n.type==='service' ? 'service' : 'site';
   const source = n => topo().sourceFor(n,data.servers,data.keystone);
   const isAttention = s => ['offline','stopped','failed','identity_error','stale','degraded'].includes(s);
   const addresses = n => arr(n.addresses).length ? arr(n.addresses) : source(n).device?.host ? [source(n).device.host] : [];
@@ -124,7 +119,7 @@
       ['site',w.sites,model.sites.filter(s=>!s.unassignedGroup).length],['device',w.devices,model.entries.filter(e=>e.n.type==='device').length],
       ['service',w.services,model.entries.filter(e=>e.n.type==='service').length],
       ['alert',w.attention,model.entries.filter(e=>isAttention(e.s)).length]
-    ].map(([i,label,count])=>'<div class="or-stat '+(i==='alert'?'or-stat-warn':'')+'"><span class="or-stat-icon">'+icon(i)+'</span><div><strong>'+count+'</strong><span>'+esc(label)+'</span></div></div>').join('');
+    ].map(([i,label,count])=>'<div class="or-stat '+(i==='alert'?'or-stat-warn':'')+'"><div><strong>'+count+'</strong><span>'+esc(label)+'</span></div></div>').join('');
     const views=root.querySelector('.or-views');
     views.setAttribute('aria-label',w.view);
     const viewHTML=[['topology','topology'],['cards','grid'],['list','list']].map(([v,i])=>
@@ -232,7 +227,7 @@
     const label=site && n.type==='gateway' ? (siteName===n.display_name?t().site:site.display_name)+' / UniFi' : kind(n);
     return '<article class="or-card or-'+esc(n.type)+'" data-collector="'+esc(n.collector||'')+'" data-graph-id="'+esc(n.id)+'" data-parent="'+esc(parentId)+'" data-card-id="'+esc(n.id)+'"'+
       (site?' data-site-alias="'+esc(site.id)+'"':'')+'>'+
-      '<div class="or-card-head"><span class="or-card-icon">'+icon(glyph(n))+'</span><div class="or-card-title">'+
+      '<div class="or-card-head"><div class="or-card-title">'+
       '<small>'+esc(label)+'</small><button type="button" class="or-name" data-open="'+esc(n.id)+'">'+esc(n.display_name)+'</button></div>'+
       (n.type!=='site'?badge(s):'')+
       (fold?'<button type="button" class="or-fold" data-fold="'+esc(fold)+'" aria-expanded="'+(!folded.has(fold))+'" aria-label="'+esc(folded.has(fold)?t().expand:t().collapse)+'">'+icon('down')+'</button>':'')+
@@ -283,7 +278,7 @@
         (isFolded?'':state.view==='cards'?
           '<div class="or-grid">'+items.map(e=>card(e.n)).join('')+'</div>':
           '<div class="or-table"><div class="or-table-head"><span>'+esc(w.listName)+'</span><span>'+esc(w.type)+'</span><span>'+esc(w.status)+'</span><span>IP</span></div>'+
-          items.map(e=>'<button type="button" class="or-list-row" data-open="'+esc(e.n.id)+'"><span>'+icon(glyph(e.n))+esc(e.n.display_name)+'</span><span>'+esc(kind(e.n))+'</span><span>'+badge(e.s)+'</span><span>'+addresses(e.n).map(esc).join(' · ')+'</span></button>').join('')+'</div>')+'</section>';
+          items.map(e=>'<button type="button" class="or-list-row" data-open="'+esc(e.n.id)+'"><span>'+esc(e.n.display_name)+'</span><span>'+esc(kind(e.n))+'</span><span>'+badge(e.s)+'</span><span>'+addresses(e.n).map(esc).join(' · ')+'</span></button>').join('')+'</div>')+'</section>';
     }).join('');
     return (state.view==='topology'?'<div class="or-network"><span>'+icon('internet')+esc(w.internet)+'</span><small>'+esc(w.topology)+'</small></div>':'')+groups;
   }

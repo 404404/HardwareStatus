@@ -7,7 +7,7 @@
   'use strict';
   const labels = {
     zh: {title:'基础设施拓扑', topology:'拓扑视图', legacy:'设备列表', language:'拓扑语言',
-      internet:'互联网', site:'站点', gateway:'UniFi 网关', device:'完整客户端', service:'服务',
+      internet:'互联网', site:'站点', gateway:'UniFi 网关', device:'物理机', service:'服务',
       unknown:'未观测', stale:'数据过期', disabled:'未开启', failed:'采集失败', unsupported:'不适用',
       degraded:'部分异常', never_seen:'从未上线', identity_error:'身份异常', online:'在线', offline:'离线', running:'运行中', stopped:'已停止', standby:'备用', active:'主用',
       interface:'接口', link:'链路', reach:'网络可达', isp:'运营商', role:'角色', source:'采集来源', configured:'配置地址',
@@ -17,7 +17,7 @@
       hardware:'硬件', filesystem:'文件系统', smart:'SMART / RAID', docker:'Docker', hermes:'Hermes', unifi:'UniFi', lucky:'Lucky', easytier:'EasyTier',
       preview:'合成预览数据，仅用于界面验收', empty:'未绑定采集来源', notConfigured:'未配置', keystone:'Keystone 尚无已验证的数据源'},
     en: {title:'Infrastructure topology', topology:'Topology', legacy:'Device list', language:'Topology language',
-      internet:'Internet', site:'Site', gateway:'UniFi gateway', device:'Full client', service:'Service',
+      internet:'Internet', site:'Site', gateway:'UniFi gateway', device:'Physical machine', service:'Service',
       unknown:'Not observed', stale:'Stale', disabled:'Disabled', failed:'Collection failed', unsupported:'Not applicable',
       degraded:'Degraded', never_seen:'Never seen', identity_error:'Identity error', online:'Online', offline:'Offline', running:'Running', stopped:'Stopped', standby:'Standby', active:'Active',
       interface:'Interface', link:'Link', reach:'Reachability', isp:'ISP', role:'Role', source:'Source', configured:'Configured address',

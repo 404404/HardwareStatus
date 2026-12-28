@@ -7,7 +7,7 @@
     <title>HardwareStatus</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="css/app.css?v=20261228-2" />
-    <link rel="stylesheet" href="css/orbit.css?v=1" />
+    <link rel="stylesheet" href="css/orbit.css?v=2" />
 </head>
 <body>
     <header class="topbar">
@@ -51,8 +51,8 @@
                 </div>
             </div>
             <div id="deviceGroups" class="device-groups" aria-labelledby="deviceSelectorLabel">
-                <h2 id="deviceSelectorLabel">完整客户端</h2>
-                <div id="physicalDeviceButtons" class="device-buttons" role="group" aria-label="完整客户端"></div>
+                <h2 id="deviceSelectorLabel">物理机</h2>
+                <div id="physicalDeviceButtons" class="device-buttons" role="group" aria-label="物理机"></div>
                 <h2 id="virtualDeviceHeading">采集客户端</h2>
                 <div id="virtualDeviceButtons" class="device-buttons" role="group" aria-label="采集客户端"></div>
             </div>
@@ -94,7 +94,7 @@
                 </section>
                 <div id="legacyDeviceOverview">
                 <div id="globalPhysicalDevices" class="global-device-section" hidden>
-                    <h1>完整客户端</h1>
+                    <h1>物理机</h1>
                     <div id="globalPhysicalCards" class="global-device-grid"></div>
                 </div>
                 <div id="globalVirtualDevices" class="global-device-section" hidden>
@@ -344,8 +344,8 @@
         <span id="serverBuildFooter">HardwareStatus · 服务端版本未观测</span>
     </footer>
 
-    <script src="js/topology.js?v=20261228-2" defer></script>
-    <script src="js/orbit.js?v=1" defer></script>
-    <script src="js/app.js?v=orbit-1" defer></script>
+    <script src="js/topology.js?v=orbit-2" defer></script>
+    <script src="js/orbit.js?v=2" defer></script>
+    <script src="js/app.js?v=orbit-2" defer></script>
 </body>
 </html>
