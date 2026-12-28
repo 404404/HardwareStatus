@@ -2644,7 +2644,8 @@ function renderDashboard(view){
     byId('dashboard').hidden = false;
     byId('pageState').hidden = true;
     renderGlobalOverview(view.devices || []);
-    window.HardwareTopology?.render(view.document, {buildViewModel, resourceRing, topologyComponentEvidence});
+    if(window.HardwareOrbit) window.HardwareOrbit.render(view.document, {buildViewModel, resourceRing, topologyComponentEvidence});
+    else window.HardwareTopology?.render(view.document, {buildViewModel, resourceRing, topologyComponentEvidence});
     applyPageVisibility();
     return;
   }
@@ -2753,8 +2754,8 @@ function applyPageVisibility(){
 	const globalScope = ['devices', 'tokens'].includes(activePage);
 	const selector = byId('deviceSelector');
 	if(selector) selector.hidden = activePage === 'tokens' || !dashboardState.view?.devices?.length ||
-    (activePage === 'devices' && Boolean(window.HardwareTopology?.isActive()));
-  document.querySelector('.dashboard-layout')?.classList.toggle('has-topology', activePage === 'devices' && Boolean(window.HardwareTopology?.isActive()));
+    (activePage === 'devices' && Boolean(window.HardwareOrbit?.isActive() || window.HardwareTopology?.isActive()));
+  document.querySelector('.dashboard-layout')?.classList.toggle('has-topology', activePage === 'devices' && Boolean(window.HardwareOrbit?.isActive() || window.HardwareTopology?.isActive()));
 	for(const tab of document.querySelectorAll('[data-page-target]')){
 		const page = tab.dataset.pageTarget;
 		tab.hidden = globalScope ? !['devices', 'tokens'].includes(page) : ['devices', 'tokens'].includes(page);
@@ -3255,6 +3256,9 @@ function bindInteractions(){
   window.HardwareTopology?.bind({
     refresh: () => { if(dashboardState.view) renderDashboard(dashboardState.view); },
     open: (id, page) => { if(selectDevice(id) && page !== 'home') setActivePage(page); }
+  });
+  window.HardwareOrbit?.bind({
+    open: (id, page) => { if(selectDevice(id) && page && page !== 'home') setActivePage(page); }
   });
   byId('refreshButton').addEventListener('click', () => {
     dashboardState.controller?.refresh('manual');

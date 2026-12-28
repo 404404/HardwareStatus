@@ -7,6 +7,7 @@
     <title>HardwareStatus</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="css/app.css?v=20261228-2" />
+    <link rel="stylesheet" href="css/orbit.css?v=1" />
 </head>
 <body>
     <header class="topbar">
@@ -79,6 +80,7 @@
                 <button id="deviceDiagnosticsButton" type="button" class="tool-button device-diagnostics-button" aria-haspopup="dialog">设备信息</button>
             </section>
             <section id="devicesPage" class="page-panel global-devices-page" role="tabpanel" aria-labelledby="devicesTab" data-page="devices">
+                <section id="orbitDashboard" class="orbit-dashboard" hidden></section>
                 <div id="topologyControls" class="topology-controls" hidden>
                     <button type="button" class="tool-button" data-view-toggle>设备列表</button>
                     <button type="button" class="tool-button" data-lang-toggle>English</button>
@@ -343,6 +345,7 @@
     </footer>
 
     <script src="js/topology.js?v=20261228-2" defer></script>
-    <script src="js/app.js?v=20261228-2" defer></script>
+    <script src="js/orbit.js?v=1" defer></script>
+    <script src="js/app.js?v=orbit-1" defer></script>
 </body>
 </html>
