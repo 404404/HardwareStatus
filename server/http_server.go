@@ -87,6 +87,7 @@ func (a *App) router() *gin.Engine {
 	router.GET("/api/openapi.json", func(c *gin.Context) {
 		c.JSON(http.StatusOK, openAPISpec())
 	})
+	router.GET("/json/background", a.getBackground)
 	router.GET("/json/stats.json", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusOK, a.SnapshotStats())
@@ -96,6 +97,8 @@ func (a *App) router() *gin.Engine {
 	router.Any(deviceUpdatePath, a.deviceUpdateHandler)
 
 	api := router.Group("/api", a.authMiddleware())
+	api.PUT("/background", a.putBackground)
+	api.DELETE("/background", a.deleteBackground)
 	api.GET("/config", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true, "config": a.ConfigSnapshot()})
 	})

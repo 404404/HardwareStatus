@@ -670,3 +670,7 @@ html.has-custom-background.orbit-embedded body.light {
 .orbit-ui .or-metric[data-band="medium"] .or-track i { background:var(--or-warn); }
 .orbit-ui .or-metric[data-band="high"] .or-track i { background:var(--or-bad); }
 .orbit-ui .or-metric[data-band="unknown"] .or-track i { background:var(--or-faint); }
+
+.or-background-auth { display:grid; gap:5px; color:var(--or-muted); font-size:12px; }
+.or-background-auth input { min-width:0; padding:7px 9px; border:1px solid var(--or-border); border-radius:8px; background:var(--or-surface); color:var(--or-text); }
+#backgroundMigrate[hidden] { display:none!important; }

@@ -1366,7 +1366,7 @@ async function run(){
   assert.match(hardwareMarkup, /卷 \/ 文件系统/);
   assert.match(indexMarkup, /css\/app\.css\?v=20261228-2/);
   assert.match(indexMarkup, /js\/app\.js\?v=orbit-11/);
-  assert.match(indexMarkup, /css\/orbit\.css\?v=32/);
+  assert.match(indexMarkup, /css\/orbit\.css\?v=33/);
   assert.match(indexMarkup, /js\/orbit\.js\?v=26/);
   assert.match(cssSource, /--dashboard-content-max:1450px/);
   assert.match(cssSource, /max-width:var\(--dashboard-content-max\)/);

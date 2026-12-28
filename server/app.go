@@ -30,6 +30,8 @@ type Options struct {
 	RegistryPath            string
 	TopologyPath            string
 	KeystoneStatusPath      string
+	KeystoneAPIURL          string
+	KeystoneTargetID        string
 	LegacyMappingPath       string
 	DeviceCredentialsDir    string
 	DeviceEndpointEnabled   bool
@@ -108,6 +110,7 @@ type App struct {
 	topology              *Topology
 	topologyError         string
 	keystone              keystoneCache
+	backgroundMu          sync.RWMutex
 	legacyMap             map[string]string
 	deviceUsers           map[string]string
 	orphans               []contracts.OrphanedDevice
@@ -144,6 +147,9 @@ const (
 )
 
 func NewApp(opts Options) (*App, error) {
+	if err := validateKeystoneAPIOptions(opts); err != nil {
+		return nil, err
+	}
 	var err error
 	opts, err = resolveOptionsPaths(opts)
 	if err != nil {

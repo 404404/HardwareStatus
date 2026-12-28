@@ -48,6 +48,8 @@ type keystoneCache struct {
 	lastRead time.Time
 	targets  []KeystoneTarget
 	failed   bool
+	fetching bool
+	apiReady bool
 }
 
 func decodeKeystone(data []byte, now time.Time) ([]KeystoneTarget, error) {
@@ -98,6 +100,9 @@ func decodeKeystone(data []byte, now time.Time) ([]KeystoneTarget, error) {
 // The adapter reads only an explicitly configured local export. No remote
 // endpoint, credential or production process is discovered automatically.
 func (a *App) keystoneSnapshot(now time.Time) map[string]any {
+	if a.opts.KeystoneAPIURL != "" {
+		return a.keystoneAPISnapshot(now)
+	}
 	if a.opts.KeystoneStatusPath == "" {
 		return nil
 	}

@@ -15,7 +15,7 @@
     }</script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="css/app.css?v=20261228-2" />
-    <link rel="stylesheet" href="css/orbit.css?v=32" />
+    <link rel="stylesheet" href="css/orbit.css?v=33" />
 </head>
 <body>
     <header class="topbar">
@@ -365,7 +365,11 @@
             <button id="backgroundReset" type="button" disabled>恢复默认</button>
             <input id="backgroundInput" type="file" accept="image/jpeg,image/png,image/webp,image/avif" hidden>
         </div>
-        <p id="backgroundStatus" role="status" aria-live="polite">图片仅保存在此浏览器。</p>
+        <label class="or-background-auth">管理令牌
+          <input id="backgroundToken" type="password" autocomplete="off" spellcheck="false" placeholder="写入背景时使用">
+        </label>
+        <button id="backgroundMigrate" type="button" hidden>共享此设备的旧背景</button>
+        <p id="backgroundStatus" role="status" aria-live="polite">背景保存在服务端，所有设备共享。</p>
     </dialog>
 
     <footer class="footer">
@@ -374,7 +378,7 @@
 
     <script src="js/topology.js?v=orbit-2" defer></script>
     <script src="js/orbit.js?v=26" defer></script>
-    <script src="js/background.js?v=1" defer></script>
+    <script src="js/background.js?v=2" defer></script>
     <script src="js/app.js?v=orbit-11" defer></script>
 </body>
 </html>
