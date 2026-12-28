@@ -204,7 +204,10 @@
     let body='';
     if(site) body+='<div class="or-chips">'+chips(site.subnets)+'</div>';
     if(n.type==='gateway'){
-      body+='<div class="or-address">'+arr(n.addresses).map(esc).join(' · ')+'</div>'+wan(n);
+      const system=['online','running','active'].includes(s) ? obj(src.domain?.system) : {};
+      body+='<div class="or-address">'+arr(n.addresses).map(esc).join(' · ')+'</div>'+
+        '<div class="or-metrics or-gateway-metrics">'+metric('CPU',system.cpu_usage_percent)+
+        metric(t().memory,system.memory?.used_percent)+'</div>'+wan(n);
     } else if(n.type==='site'){
       if(!site) body+='<div class="or-chips">'+chips(n.subnets)+'</div>';
     } else if(n.type==='device'){

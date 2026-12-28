@@ -48,9 +48,12 @@ def review_projection(snapshot):
     nodes["keystone"].update(display_name="Keystone", parent="host-c")
     nodes["lucky"].update(id="lucky-a", target_id="lucky-a", display_name="Lucky · RS820+", parent="host-a",
                           bindings=[{"device_id": "host-a"}])
-    nodes["hermes"].update(parent="site-d", display_name="Hermes · 合成测试")
-    nodes["site-d"].update(display_name="合成测试站点（无网关）")
-    nodes["mesh-unobserved"].update(display_name="EasyTier · 未观测测试")
+    # The review shows only the three sites and physical machines supplied
+    # by the user. Keep edge cases in the upstream fixture for other uses.
+    data["topology"]["nodes"] = [
+        n for n in data["topology"]["nodes"]
+        if n["id"] != "site-d" and n.get("parent") != "site-d"
+    ]
     data["topology"]["nodes"].extend([
         {"id": "lucky-b", "type": "service", "display_name": "Lucky · GK50",
          "parent": "host-b", "collector": "lucky", "target_id": "lucky-b",
@@ -76,6 +79,20 @@ def review_projection(snapshot):
     for identity, address in (("host-a", "10.250.250.2"), ("remote", "10.250.250.2"),
                               ("host-b", "10.250.250.1"), ("host-c", "10.250.250.3")):
         servers[identity].setdefault("easytier", {}).setdefault("node", {})["overlay_ipv4"] = address
+    # UniFi CPU percentages here are synthetic preview observations.
+    for identity, cpu in (("remote", 18), ("host-a", 18), ("host-b", 24), ("host-c", 12)):
+        system = servers[identity].get("unifi", {}).get("system")
+        if isinstance(system, dict):
+            system["cpu_usage_percent"] = cpu
+    physical_ids = {
+        binding["device_id"]
+        for node in data["topology"]["nodes"] if node.get("type") == "device"
+        for binding in node.get("bindings", [])
+    }
+    data["servers"] = [
+        server for server in data["servers"]
+        if server.get("client_type") == "virtual" or server["device_id"] in physical_ids
+    ]
     return data
 
 
