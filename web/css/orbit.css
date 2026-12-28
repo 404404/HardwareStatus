@@ -624,3 +624,8 @@ html.has-custom-background.orbit-embedded body.light {
 .or-gateway-metrics { grid-template-columns:repeat(3,minmax(0,1fr)); }
 
 .or-card-layout .or-gateway-rings { margin-bottom:5px; }
+
+.or-card-row > .or-card, .or-card-measure > .or-card { padding-block:10px; }
+.or-keystone-stats .or-analysis-state.ok { color:var(--or-good); }
+.or-keystone-stats .or-analysis-state.bad { color:var(--or-bad); }
+.or-keystone-stats .or-analysis-state.neutral { color:var(--or-muted); }

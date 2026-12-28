@@ -31,7 +31,7 @@
       active:'主用',backup:'备用',up:'连接',down:'断开',online:'在线',offline:'离线',running:'运行中',stopped:'已停止',
       stale:'数据过期',disabled:'未开启',failed:'采集失败',degraded:'部分异常',never_seen:'从未上线',identity_error:'身份异常',unsupported:'不适用',
       clients:'客户端',view:'视图',filters:'筛选',language:'切换语言',close:'关闭',peers:'连接',directPeers:'直连',relay:'中继',
-      cameras:'摄像头在线',paired:'已配对',frames:'已分析 / 总采样帧',smart:'启动后智能检测',reader:'Reader',ai:'AI',listName:'名称',type:'类型',status:'状态',location:'站点',count:'项',
+      analysis:'分析状态',transferring:'传输中 / 已配对',cameras:'摄像头在线',paired:'已配对',frames:'已分析 / 总采样帧',smart:'启动后智能检测',reader:'Reader',ai:'AI',listName:'名称',type:'类型',status:'状态',location:'站点',count:'项',
       canvas:'拓扑画布',zoomIn:'放大',zoomOut:'缩小',fit:'居中适配',canvasHint:'拖动平移 · 滚轮缩放',touchHint:'拖动平移 · 双指缩放'},
     en:{title:'Infrastructure overview',subtitle:'Sites, devices and service status',preview:'Synthetic data · Design preview',sites:'Sites',devices:'Physical machines',services:'Services',attention:'Needs attention',
       topology:'Topology',cards:'Cards',list:'List',search:'Search names, IPs or subnets',allSites:'All sites',allClients:'All client types',allServices:'All services',
@@ -43,7 +43,7 @@
       active:'Primary',backup:'Standby',up:'Up',down:'Down',online:'Online',offline:'Offline',running:'Running',stopped:'Stopped',
       stale:'Stale',disabled:'Disabled',failed:'Collection failed',degraded:'Degraded',never_seen:'Never seen',identity_error:'Identity error',unsupported:'Not applicable',
       clients:'Clients',view:'View',filters:'Filters',language:'Change language',close:'Close',peers:'Peers',directPeers:'Direct',relay:'Relay',
-      cameras:'Cameras online',paired:'Paired',frames:'Analyzed / sampled frames',smart:'Smart events since start',reader:'Reader',ai:'AI',listName:'Name',type:'Type',status:'Status',location:'Site',count:'items',
+      analysis:'Analysis status',transferring:'Transmitting / paired',cameras:'Cameras online',paired:'Paired',frames:'Analyzed / sampled frames',smart:'Smart events since start',reader:'Reader',ai:'AI',listName:'Name',type:'Type',status:'Status',location:'Site',count:'items',
       canvas:'Topology canvas',zoomIn:'Zoom in',zoomOut:'Zoom out',fit:'Fit and center',canvasHint:'Drag to pan · Scroll to zoom',touchHint:'Drag to pan · Pinch to zoom'}
   };
   const key = 'hardwarestatus.orbitPreview';
@@ -187,13 +187,11 @@
     }
     if(n.collector==='keystone'){
       const count=x=>Number.isSafeInteger(x) && x>=0 ? x.toLocaleString(state.lang==='zh'?'zh-CN':'en-US') : '—';
-      const value=old?{}:d;
-      const frames=obj(value.frames);
-      return '<div class="or-service-stats">'+[
-        [t().paired,count(value.cameras?.paired)],
-        [t().frames,count(frames.analyzed)+' / '+count(frames.total)],
-        [t().smart,count(value.smart_events)]
-      ].map(([label,v])=>'<div><span>'+esc(label)+'</span><b>'+esc(v)+'</b></div>').join('')+'</div>';
+      const analysis=!old && ['running','stopped','disabled'].includes(d.components?.ai) ? d.components.ai : 'unknown';
+      const cameras=old?{}:obj(d.cameras);
+      return '<div class="or-service-stats or-keystone-stats">'+
+        '<div><span>'+esc(t().analysis)+'</span><b class="or-analysis-state '+tone(analysis)+'">'+esc(status(analysis))+'</b></div>'+
+        '<div><span>'+esc(t().transferring)+'</span><b>'+esc(count(cameras.relay_running)+' / '+count(cameras.paired))+'</b></div></div>';
     }
     if(n.collector==='lucky' && !old && Number.isInteger(d.web_services?.total))
       return '<div class="or-service-meta">Web · '+d.web_services.total+'</div>';
@@ -245,7 +243,7 @@
       '<button type="button" class="or-name" data-open="'+esc(n.id)+'">'+esc(heading)+
       (n.type==='device'||n.type==='gateway'?' <span class="or-name-kind">('+esc(n.type==='gateway'?t().gateway:t().device)+')</span>':
         n.type==='service' && host?' <span class="or-name-kind">('+esc(host)+')</span>':'')+'</button>'+titleExtra+'</div>'+
-      (n.type==='device'||n.type==='gateway'?healthBadge(s,temperature):n.type!=='site'?badge(s):'')+
+      (n.type==='device'||n.type==='gateway'?healthBadge(s,temperature):n.type!=='site' && n.collector!=='keystone'?badge(s):'')+
       '</div>'+body+'</article>';
   }
   function canvasContent(visible){
