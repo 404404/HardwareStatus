@@ -93,7 +93,7 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .or-canvas-stage { position:absolute; top:0; left:0; transform-origin:0 0; pointer-events:none; }
 .or-canvas-node { position:absolute; width:280px; pointer-events:auto; cursor:auto; }
 .or-canvas-node > .or-card { width:100%; }
-.or-edge-toggle { position:absolute; left:calc(100% + 24px); top:50%; transform:translate(-50%,-50%) scale(var(--or-toggle-scale,1));
+.or-edge-toggle { position:absolute; left:calc(100% + 14px); top:50%; transform:translate(-50%,-50%) scale(var(--or-toggle-scale,1));
   display:grid; place-items:center; width:22px; height:22px; padding:0; border:1px solid var(--or-line); border-radius:50%;
   background:var(--or-surface); color:var(--or-text); font-size:17px!important; line-height:1; cursor:pointer; z-index:1; }
 .or-edge-toggle:hover { border-color:var(--or-accent); color:var(--or-accent); }
@@ -271,4 +271,96 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 }
 @media (prefers-reduced-motion:reduce) {
   .orbit-ui * { scroll-behavior:auto !important; transition:none !important; animation:none !important; }
+}
+
+/* Translucent surfaces and softly lit edges for the preview. */
+body.orbit-ui, .orbit-embedded body {
+  --or-glass:rgba(34,47,64,.72);
+  --or-glass-edge:rgba(192,218,255,.22);
+  --or-glass-shadow:0 8px 24px rgba(3,10,22,.18), inset 0 1px 0 rgba(218,234,255,.12);
+  background-color:var(--or-bg);
+  background-image:radial-gradient(ellipse at 12% 0%,rgba(72,115,188,.20),transparent 42%),
+    radial-gradient(ellipse at 94% 24%,rgba(66,139,151,.12),transparent 36%);
+  background-attachment:fixed;
+}
+body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
+  --or-glass:rgba(255,255,255,.72);
+  --or-glass-edge:rgba(255,255,255,.95);
+  --or-glass-shadow:0 8px 22px rgba(36,66,108,.10), inset 0 1px 0 rgba(255,255,255,.95);
+}
+.orbit-ui .topbar {
+  background:var(--or-glass);
+  backdrop-filter:blur(22px) saturate(145%);
+  -webkit-backdrop-filter:blur(22px) saturate(145%);
+  border-bottom:1px solid var(--or-glass-edge);
+}
+.orbit-ui .or-summary, .orbit-ui .or-card, .orbit-ui .or-canvas-controls,
+.orbit-ui .or-wan-tabs, .orbit-ui .or-views, .orbit-ui .or-tools select,
+.orbit-ui .or-search, .orbit-ui .or-attention, .orbit-ui .or-language,
+.orbit-ui .or-edge-toggle {
+  background:var(--or-glass);
+  border-color:var(--or-glass-edge);
+  box-shadow:var(--or-glass-shadow);
+}
+.orbit-ui .or-canvas {
+  background-color:transparent;
+  background-image:radial-gradient(var(--or-border) 1px,transparent 1px),
+    radial-gradient(ellipse at 45% 30%,rgba(100,151,212,.09),transparent 65%);
+  background-size:20px 20px,100% 100%;
+  border-color:var(--or-glass-edge);
+}
+.orbit-ui .or-canvas-node > .or-gateway, .orbit-ui .or-canvas-node > .or-site {
+  background:var(--or-glass);
+}
+.orbit-ui .or-card {
+  background-image:linear-gradient(145deg,rgba(220,235,255,.07),transparent 45%);
+}
+.or-edge-toggle .or-icon { width:13px; height:13px; stroke-width:2; pointer-events:none; }
+.or-service-stats { display:flex; flex-direction:column; gap:4px; }
+.or-service-stats > div { display:flex; justify-content:space-between; gap:8px; font-size:11px; color:var(--or-muted); }
+.or-service-stats b { color:var(--or-text); font-variant-numeric:tabular-nums; text-align:right; }
+.or-diagnostic-tabs { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 16px; }
+.or-diagnostic-tabs button { border:1px solid var(--border,#8291a4); border-radius:9px; padding:7px 12px;
+  background:var(--panel,transparent); color:var(--text,inherit); cursor:pointer; }
+.or-diagnostic-tabs button[aria-selected="true"] { color:var(--accent,#6699dd); border-color:currentColor; }
+.orbit-embedded body .topbar { display:none!important; }
+.orbit-embedded body #homePage > .data-section { display:none!important; }
+.orbit-ui #globalTokensSummary { display:none!important; }
+@media (prefers-reduced-transparency:reduce) {
+  .orbit-ui .topbar { backdrop-filter:none; -webkit-backdrop-filter:none; background:var(--or-surface); }
+}
+
+.orbit-ui .or-card {
+  backdrop-filter:blur(12px) saturate(135%);
+  -webkit-backdrop-filter:blur(12px) saturate(135%);
+}
+@media (prefers-reduced-transparency:reduce) {
+  .orbit-ui .or-card, .orbit-ui .topbar {
+    backdrop-filter:none; -webkit-backdrop-filter:none; background:var(--or-surface);
+  }
+}
+
+/* Keep only the selected page visible in a detail window. */
+.orbit-embedded body #deviceHeader { display:none!important; }
+.orbit-embedded body #homePage .overview-grid > .metric-card { display:none!important; }
+.orbit-embedded-hermes body #homePage > :not(.data-section) { display:none!important; }
+.orbit-embedded-hermes body #homePage > .data-section { display:block!important; }
+
+/* Small edge reflections on translucent cards and controls. */
+.orbit-ui .or-card {
+  position:relative;
+  border-color:var(--or-glass-edge);
+  background-image:linear-gradient(155deg,rgba(222,239,255,.12),transparent 38%),
+    linear-gradient(335deg,rgba(121,165,213,.055),transparent 32%);
+}
+.orbit-ui .or-card::before {
+  content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+  box-shadow:inset 0 1px 0 rgba(224,239,255,.18),inset 1px 0 0 rgba(224,239,255,.07);
+}
+.orbit-ui.light .or-card::before, html.light .orbit-ui .or-card::before {
+  box-shadow:inset 0 1px 0 #fff,inset 1px 0 0 rgba(255,255,255,.8);
+}
+.orbit-ui .nav button.active {
+  background:color-mix(in srgb,var(--or-accent) 15%,var(--or-glass));
+  border:1px solid var(--or-glass-edge);
 }

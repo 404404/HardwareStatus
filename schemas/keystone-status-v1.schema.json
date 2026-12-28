@@ -24,6 +24,14 @@
             "dependentRequired": {"online": ["total"], "total": ["online"], "relay_running": ["paired"]},
             "minProperties": 1
           },
+          "frames": {
+            "type": "object", "additionalProperties": false, "required": ["analyzed", "total"],
+            "properties": {
+              "analyzed": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+              "total": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+            }
+          },
+          "smart_events": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
           "components": {
             "type": "object", "additionalProperties": false,
             "properties": {

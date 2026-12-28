@@ -18,12 +18,19 @@ type KeystoneCameras struct {
 	RelayRunning *int `json:"relay_running,omitempty"`
 }
 
+type KeystoneFrames struct {
+	Analyzed *int64 `json:"analyzed"`
+	Total    *int64 `json:"total"`
+}
+
 type KeystoneTarget struct {
-	TargetID   string            `json:"target_id"`
-	ObservedAt time.Time         `json:"observed_at"`
-	State      string            `json:"state"`
-	Cameras    *KeystoneCameras  `json:"cameras,omitempty"`
-	Components map[string]string `json:"components,omitempty"`
+	TargetID    string            `json:"target_id"`
+	ObservedAt  time.Time         `json:"observed_at"`
+	State       string            `json:"state"`
+	Cameras     *KeystoneCameras  `json:"cameras,omitempty"`
+	Frames      *KeystoneFrames   `json:"frames,omitempty"`
+	SmartEvents *int64            `json:"smart_events,omitempty"`
+	Components  map[string]string `json:"components,omitempty"`
 }
 
 type keystoneDocument struct {
@@ -71,6 +78,13 @@ func decodeKeystone(data []byte, now time.Time) ([]KeystoneTarget, error) {
 				c.Online == nil && c.Total == nil && c.RelayRunning == nil && c.Paired == nil {
 				return nil, errors.New("invalid keystone camera counts")
 			}
+		}
+		const maxCount int64 = 9007199254740991
+		if f := target.Frames; f != nil && (f.Analyzed == nil || f.Total == nil || *f.Analyzed < 0 || *f.Total < *f.Analyzed || *f.Total > maxCount) {
+			return nil, errors.New("invalid keystone frame counts")
+		}
+		if e := target.SmartEvents; e != nil && (*e < 0 || *e > maxCount) {
+			return nil, errors.New("invalid keystone smart event count")
 		}
 		for name, state := range target.Components {
 			if (name != "reader" && name != "relay" && name != "ai") || !validState(state) {

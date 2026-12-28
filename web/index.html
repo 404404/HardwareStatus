@@ -5,10 +5,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="description" content="HardwareStatus 多设备云监控面板" />
     <title>HardwareStatus</title>
-    <script>if(new URLSearchParams(location.search).get('orbitDetail')==='1') document.documentElement.classList.add('orbit-embedded');</script>
+    <script>{
+      const params=new URLSearchParams(location.search);
+      if(params.get('orbitDetail')==='1'){
+        document.documentElement.classList.add('orbit-embedded');
+        if(params.get('orbitSection')==='hermes') document.documentElement.classList.add('orbit-embedded-hermes');
+      }
+    }</script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="css/app.css?v=20261228-2" />
-    <link rel="stylesheet" href="css/orbit.css?v=11" />
+    <link rel="stylesheet" href="css/orbit.css?v=13" />
 </head>
 <body>
     <header class="topbar">
@@ -22,14 +28,14 @@
         </div>
         <nav class="nav" aria-label="主导航" role="tablist">
             <button id="devicesTab" type="button" class="active" role="tab" aria-selected="true" aria-controls="devicesPage" aria-current="page" data-page-target="devices">设备总览</button>
+            <button id="tokensTab" type="button" role="tab" aria-selected="false" aria-controls="tokensPage" tabindex="-1" data-page-target="tokens" hidden>Tokens</button>
+            <button id="diagnosticsTab" type="button" role="tab" aria-selected="false" aria-controls="diagnosticsPage" tabindex="-1" data-page-target="diagnostics">组件诊断</button>
             <button id="homeTab" type="button" role="tab" aria-selected="false" aria-controls="homePage" tabindex="-1" data-page-target="home">主页</button>
             <button id="hardwareTab" type="button" role="tab" aria-selected="false" aria-controls="hardwarePage" tabindex="-1" data-page-target="hardware">硬件信息</button>
             <button id="unifiTab" type="button" role="tab" aria-selected="false" aria-controls="unifiPage" tabindex="-1" data-page-target="unifi">UniFi</button>
             <button id="dockerTab" type="button" role="tab" aria-selected="false" aria-controls="dockerPage" tabindex="-1" data-page-target="docker">Docker</button>
             <button id="luckyTab" type="button" role="tab" aria-selected="false" aria-controls="luckyPage" tabindex="-1" data-page-target="lucky">Lucky</button>
             <button id="easytierTab" type="button" role="tab" aria-selected="false" aria-controls="easytierPage" tabindex="-1" data-page-target="easytier">EasyTier</button>
-            <button id="diagnosticsTab" type="button" role="tab" aria-selected="false" aria-controls="diagnosticsPage" tabindex="-1" data-page-target="diagnostics">组件诊断</button>
-            <button id="tokensTab" type="button" role="tab" aria-selected="false" aria-controls="tokensPage" tabindex="-1" data-page-target="tokens" hidden>Tokens</button>
         </nav>
         <div class="actions">
             <span id="lastUpdate" class="last-update">上次刷新 -</span>
@@ -137,6 +143,7 @@
             </div>
 
             <div id="diagnosticsPage" class="page-panel" role="tabpanel" aria-labelledby="diagnosticsTab" data-page="diagnostics" hidden>
+                <div id="diagnosticsDeviceTabs" class="or-diagnostic-tabs" role="tablist" aria-label="选择诊断设备"></div>
                 <section class="data-section" aria-labelledby="collectionDiagnosticsTitle">
                     <div class="section-head"><h2 id="collectionDiagnosticsTitle">组件采集诊断</h2><span class="section-meta">仅展示服务端收到的采集状态、错误代码和有界原因</span></div>
                     <div id="collectionDiagnostics" class="collection-diagnostics"></div>
@@ -346,7 +353,7 @@
     </footer>
 
     <script src="js/topology.js?v=orbit-2" defer></script>
-    <script src="js/orbit.js?v=11" defer></script>
-    <script src="js/app.js?v=orbit-2" defer></script>
+    <script src="js/orbit.js?v=13" defer></script>
+    <script src="js/app.js?v=orbit-3" defer></script>
 </body>
 </html>

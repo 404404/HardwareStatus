@@ -45,6 +45,20 @@ class KeystoneStatusTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             project_status(status, "site-a", self.now)
 
+    def test_project_frame_and_smart_event_counts(self):
+        status = {"app": "Keystone", "version": "0.1.11", "aiport": {
+            "pairedCameras": [{"deviceId": "a", "framesAnalyzed": 12, "framesDropped": 3},
+                              {"deviceId": "b", "framesAnalyzed": 8, "framesDropped": 2}],
+            "totalSmartEvents": 7}}
+        target = project_status(status, "site-a", self.now)["targets"][0]
+        self.assertEqual(target["frames"], {"analyzed": 20, "total": 25})
+        self.assertEqual(target["smart_events"], 7)
+        del status["aiport"]["pairedCameras"][0]["framesDropped"]
+        self.assertNotIn("frames", project_status(status, "site-a", self.now)["targets"][0])
+        target["frames"]["total"] = 1
+        with self.assertRaises(ValueError):
+            validate({"version": 1, "targets": [target]}, self.now)
+
     def test_explicit_local_status_and_redirect_rejection(self):
         class Handler(BaseHTTPRequestHandler):
             redirect = False

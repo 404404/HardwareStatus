@@ -31,7 +31,7 @@
       active:'主用',backup:'备用',up:'连接',down:'断开',online:'在线',offline:'离线',running:'运行中',stopped:'已停止',
       stale:'数据过期',disabled:'未开启',failed:'采集失败',degraded:'部分异常',never_seen:'从未上线',identity_error:'身份异常',unsupported:'不适用',
       clients:'客户端',view:'视图',filters:'筛选',language:'切换语言',close:'关闭',peers:'连接',directPeers:'直连',relay:'中继',
-      cameras:'摄像头在线',paired:'已配对',reader:'Reader',ai:'AI',listName:'名称',type:'类型',status:'状态',location:'站点',count:'项',
+      cameras:'摄像头在线',paired:'已配对',frames:'已分析 / 总采样帧',smart:'启动后智能检测',reader:'Reader',ai:'AI',listName:'名称',type:'类型',status:'状态',location:'站点',count:'项',
       canvas:'拓扑画布',zoomIn:'放大',zoomOut:'缩小',fit:'居中适配',canvasHint:'拖动平移 · 滚轮缩放',touchHint:'拖动平移 · 双指缩放'},
     en:{title:'Infrastructure overview',subtitle:'Sites, devices and service status',preview:'Synthetic data · Design preview',sites:'Sites',devices:'Physical machines',services:'Services',attention:'Needs attention',
       topology:'Topology',cards:'Cards',list:'List',search:'Search names, IPs or subnets',allSites:'All sites',allClients:'All client types',allServices:'All services',
@@ -43,7 +43,7 @@
       active:'Primary',backup:'Standby',up:'Up',down:'Down',online:'Online',offline:'Offline',running:'Running',stopped:'Stopped',
       stale:'Stale',disabled:'Disabled',failed:'Collection failed',degraded:'Degraded',never_seen:'Never seen',identity_error:'Identity error',unsupported:'Not applicable',
       clients:'Clients',view:'View',filters:'Filters',language:'Change language',close:'Close',peers:'Peers',directPeers:'Direct',relay:'Relay',
-      cameras:'Cameras online',paired:'Paired',reader:'Reader',ai:'AI',listName:'Name',type:'Type',status:'Status',location:'Site',count:'items',
+      cameras:'Cameras online',paired:'Paired',frames:'Analyzed / sampled frames',smart:'Smart events since start',reader:'Reader',ai:'AI',listName:'Name',type:'Type',status:'Status',location:'Site',count:'items',
       canvas:'Topology canvas',zoomIn:'Zoom in',zoomOut:'Zoom out',fit:'Fit and center',canvasHint:'Drag to pan · Scroll to zoom',touchHint:'Drag to pan · Pinch to zoom'}
   };
   const key = 'hardwarestatus.orbitPreview';
@@ -214,9 +214,14 @@
         (Number.isInteger(peers.relay)?' · '+esc(t().relay)+' '+peers.relay:'')+'</div>':'');
     }
     if(n.collector==='keystone'){
-      return !old && Number.isInteger(d.cameras?.online) && Number.isInteger(d.cameras?.total) ?
-        '<div class="or-service-meta">'+esc(t().cameras)+' <b>'+d.cameras.online+' / '+d.cameras.total+'</b></div>' :
-        '<div class="or-muted">'+esc(t().cameras)+' · '+esc(t().unknown)+'</div>';
+      const count=x=>Number.isSafeInteger(x) && x>=0 ? x.toLocaleString(state.lang==='zh'?'zh-CN':'en-US') : '—';
+      const value=old?{}:d;
+      const frames=obj(value.frames);
+      return '<div class="or-service-stats">'+[
+        [t().paired,count(value.cameras?.paired)],
+        [t().frames,count(frames.analyzed)+' / '+count(frames.total)],
+        [t().smart,count(value.smart_events)]
+      ].map(([label,v])=>'<div><span>'+esc(label)+'</span><b>'+esc(v)+'</b></div>').join('')+'</div>';
     }
     if(n.collector==='lucky' && !old && Number.isInteger(d.web_services?.total))
       return '<div class="or-service-meta">Web · '+d.web_services.total+'</div>';
@@ -309,7 +314,7 @@
         '<div class="or-card or-canvas-internet">'+icon('internet')+'<strong>'+esc(t().internet)+'</strong></div>';
       const toggle=item.fold?'<button type="button" class="or-edge-toggle" data-fold="'+esc(item.fold)+'" aria-expanded="'+
         (!folded.has(item.fold))+'" aria-label="'+esc(folded.has(item.fold)?t().expandNode:t().collapseNode)+'">'+
-        (folded.has(item.fold)?'+':'−')+'</button>':'';
+        icon(folded.has(item.fold)?'plus':'minus')+'</button>':'';
       return '<div class="or-canvas-node" data-layout-index="'+index+'">'+markup+toggle+'</div>';
     }).join('');
     const control=(action,label,graphic)=>'<button type="button" data-camera="'+action+'" aria-label="'+esc(label)+'" title="'+esc(label)+'">'+icon(graphic)+'</button>';
@@ -472,14 +477,15 @@
     const src=source(n), site=model.siteOf(n), w=t();
     const dialog=root.querySelector('dialog'), inner=dialog.querySelector('.or-drawer-inner');
     const page=n.type==='device'?'home':n.collector==='unifi'?'unifi':
-      ['easytier','lucky'].includes(n.collector)?n.collector:'home';
+      n.collector==='hermes'?'home':['easytier','lucky'].includes(n.collector)?n.collector:null;
     lastFocus=document.activeElement;
-    if(src.device){
+    if(src.device && page){
       const standalone=new URL(window.location.href);
       standalone.searchParams.delete('orbitDetail');
       standalone.hash=page+'?device='+encodeURIComponent(src.device.device_id);
       const embedded=new URL(standalone);
       embedded.searchParams.set('orbitDetail','1');
+      if(n.collector==='hermes') embedded.searchParams.set('orbitSection','hermes');
       inner.innerHTML='<div class="or-drawer-head"><div><strong id="or-drawer-title">'+esc(n.display_name)+'</strong>'+
         '<span>'+esc(kind(n))+(site?' · '+esc(site.display_name):'')+'</span></div>'+
         '<div><a class="or-standalone" target="_blank" rel="noopener" href="'+esc(standalone.href)+'">'+esc(w.full)+icon('arrow')+'</a>'+
@@ -502,13 +508,7 @@
       return;
     }
     dialog.classList.remove('or-has-detail');
-    let extra='';
-    if(n.type==='device' && src.device){
-      const rows=helpers.topologyComponentEvidence(src.device);
-      extra='<h3>'+esc(w.components)+'</h3><div class="or-detail-rows">'+rows.map(r=>
-        '<div><span>'+esc(topo().labels[state.lang][r.name]||r.name)+'</span><b>'+
-        esc(topo().labels[state.lang][r.runtime]||status(r.runtime))+' · '+esc(topo().labels[state.lang][r.collection]||status(r.collection))+'</b></div>').join('')+'</div>';
-    }
+    const extra='';
     inner.innerHTML='<div class="or-drawer-head"><span>'+esc(w.details)+'</span><button type="button" data-close aria-label="'+esc(w.close)+'">'+icon('close')+'</button></div>'+
       '<h2 id="or-drawer-title">'+esc(n.display_name)+'</h2><p>'+esc(kind(n))+(site?' · '+esc(site.display_name):'')+'</p>'+
       card(n,'')+extra;

@@ -32,7 +32,7 @@ def validate(doc, now=None):
         raise ValueError("invalid targets")
     seen = set()
     for t in targets:
-        if not isinstance(t, dict) or set(t) - {"target_id", "observed_at", "state", "cameras", "components"}:
+        if not isinstance(t, dict) or set(t) - {"target_id", "observed_at", "state", "cameras", "components", "frames", "smart_events"}:
             raise ValueError("invalid target")
         ident = t.get("target_id")
         if not isinstance(ident, str) or not ID.fullmatch(ident) or ident in seen or t.get("state") not in STATES:
@@ -57,6 +57,15 @@ def validate(doc, now=None):
                 raise ValueError("invalid paired count")
             if not cameras:
                 raise ValueError("empty camera counts")
+        def valid_count(value):
+            return type(value) is int and 0 <= value <= 9007199254740991
+        if "frames" in t:
+            frames = t["frames"]
+            if (not isinstance(frames, dict) or set(frames) != {"analyzed", "total"}
+                    or not all(valid_count(v) for v in frames.values()) or frames["analyzed"] > frames["total"]):
+                raise ValueError("invalid frame counts")
+        if "smart_events" in t and not valid_count(t["smart_events"]):
+            raise ValueError("invalid smart event count")
         components = t.get("components", {})
         if not isinstance(components, dict) or set(components) - {"reader", "relay", "ai"} or any(v not in STATES for v in components.values()):
             raise ValueError("invalid components")
@@ -114,6 +123,16 @@ def project_status(status, target_id, now=None):
         if all(type(c.get("relayRunning")) is bool for c in cameras):
             counts["relay_running"] = sum(c["relayRunning"] for c in cameras)
         target["cameras"] = counts
+        # Analyzer input plus explicitly dropped sampled frames, not camera sensor frames.
+        if all(type(c.get("framesAnalyzed")) is int and c["framesAnalyzed"] >= 0
+               and type(c.get("framesDropped")) is int and c["framesDropped"] >= 0 for c in cameras):
+            analyzed = sum(c["framesAnalyzed"] for c in cameras)
+            total = analyzed + sum(c["framesDropped"] for c in cameras)
+            if total <= 9007199254740991:
+                target["frames"] = {"analyzed": analyzed, "total": total}
+    smart_events = status.get("aiport", {}).get("totalSmartEvents") if isinstance(status.get("aiport"), dict) else None
+    if type(smart_events) is int and 0 <= smart_events <= 9007199254740991:
+        target["smart_events"] = smart_events
     return validate({"version": 1, "targets": [target]}, now)
 
 

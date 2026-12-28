@@ -17,6 +17,14 @@ func TestKeystoneSnapshotValidation(t *testing.T) {
 	if targets, err := decodeKeystone([]byte(paired), now); err != nil || *targets[0].Cameras.Paired != 3 || targets[0].Cameras.Online != nil {
 		t.Fatalf("paired counts: %v", err)
 	}
+	metrics := strings.Replace(valid, `"online":2,"total":3`, `"paired":3`, 1)
+	metrics = strings.Replace(metrics, `"components":`, `"frames":{"analyzed":20,"total":25},"smart_events":7,"components":`, 1)
+	if targets, err := decodeKeystone([]byte(metrics), now); err != nil || targets[0].Frames == nil || *targets[0].Frames.Total != 25 || *targets[0].SmartEvents != 7 {
+		t.Fatal("metric projection failed")
+	}
+	if _, err := decodeKeystone([]byte(strings.Replace(metrics, `"total":25`, `"total":1`, 1)), now); err == nil {
+		t.Fatal("invalid frame counts accepted")
+	}
 	for _, raw := range []string{
 		strings.Replace(valid, `"online":2`, `"online":4`, 1),
 		strings.Replace(valid, `"running"`, `"unexpected"`, 1),

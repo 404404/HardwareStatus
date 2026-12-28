@@ -1032,6 +1032,22 @@ function collectionDiagnosticsMarkup(value, unifi = null, collectionContext = nu
   return '<div class="table-wrap"><table class="data collection-diagnostics-table"><thead><tr><th>对应标签页</th><th>组件</th><th>资源</th><th>采集状态</th><th>必需</th><th>HTTP</th><th>代码</th><th>字段</th><th>原因</th><th>信息来源 / 观测对象</th><th>诊断来源</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
 
+function renderDiagnosticsDeviceTabs(view){
+  const tabs = byId('diagnosticsDeviceTabs');
+  if(!tabs) return;
+  const html = (view.devices || []).map(device => {
+    const selected = device.device_id === view.host?.device_id;
+    return '<button type="button" role="tab" data-diagnostic-device="' + escapeHtml(device.device_id) +
+      '" aria-selected="' + selected + '" tabindex="' + (selected ? '0' : '-1') + '">' +
+      escapeHtml(deviceDisplayName(device)) + '</button>';
+  }).join('');
+  // Compare the serialized source to avoid replacing focused tabs on each refresh.
+  if(tabs.dataset.markup !== html){
+    tabs.innerHTML = html;
+    tabs.dataset.markup = html;
+  }
+}
+
 function renderCollectionDiagnostics(view){
   const element = byId('collectionDiagnostics');
   if(element) element.innerHTML = collectionDiagnosticsMarkup(view.collectionDiagnostics, view.unifi, view.host?.collection_context, view.host?.client_type || 'physical');
@@ -1416,10 +1432,8 @@ function renderGlobalOverview(devices){
       : '';
   }
   const tokens = byId('globalTokensSummary');
-  tokens.hidden = !dashboardState.globalTokensEnabled;
-  tokens.innerHTML = dashboardState.globalTokensEnabled
-    ? tokensOverviewMarkup(dashboardState.globalTokensState, dashboardState.globalModulesError || dashboardState.globalTokensError)
-    : '';
+  tokens.hidden = true;
+  tokens.innerHTML = '';
 }
 
 function renderHardware(view){
@@ -2587,7 +2601,7 @@ function renderDeviceSelector(view){
   applySidebarLayout(layout);
   const compactIds = sidebarCompactIds(devices);
   for(const [deviceIndex, device] of devices.entries()){
-    const active = device.device_id === dashboardState.selectedDeviceId && !['devices', 'tokens'].includes(dashboardState.activePage);
+    const active = device.device_id === dashboardState.selectedDeviceId && !['devices', 'tokens', 'diagnostics'].includes(dashboardState.activePage);
     const label = deviceDisplayName(device);
     const status = normalizedDeviceStatus(device);
     const button = document.createElement('button');
@@ -2614,7 +2628,7 @@ function renderDeviceSelector(view){
     option.selected = device.device_id === dashboardState.selectedDeviceId;
     select.append(option);
   }
-  byId('allDevicesButton').setAttribute('aria-current', ['devices', 'tokens'].includes(dashboardState.activePage) ? 'page' : 'false');
+  byId('allDevicesButton').setAttribute('aria-current', ['devices', 'tokens', 'diagnostics'].includes(dashboardState.activePage) ? 'page' : 'false');
   byId('virtualDeviceHeading').hidden = !devices.some(device => device.client_type === 'virtual');
   select.disabled = devices.length < 2;
   notice.textContent = dashboardState.deviceSelectionNotice;
@@ -2627,8 +2641,18 @@ function renderDashboard(view){
     view.document, dashboardState.activePage, dashboardState.globalModulesStatus
   );
   renderDeviceSelector(view);
+  if(dashboardState.activePage === 'diagnostics'){
+    byId('dashboard').hidden = false;
+    byId('pageState').hidden = true;
+    byId('deviceHeader').hidden = true;
+    renderDiagnosticsDeviceTabs(view);
+    renderCollectionDiagnostics(view);
+    if(!view.host) byId('collectionDiagnostics').textContent = '暂无可诊断设备';
+    applyPageVisibility();
+    return;
+  }
   if(dashboardState.activePage !== 'devices') window.HardwareTopology?.suspend();
-  const globalScope = ['devices', 'tokens'].includes(dashboardState.activePage);
+  const globalScope = ['devices', 'tokens', 'diagnostics'].includes(dashboardState.activePage);
   byId('deviceHeader').hidden = globalScope || !view.host;
   if(view.host){
     const label = deviceDisplayName(view.host);
@@ -2728,7 +2752,7 @@ function replaceDashboardHash(){
 function selectDevice(deviceId, options = {}){
   const devices = selectableDevices(dashboardState.currentStats);
   if(!devices.some(device => device.device_id === deviceId)) return false;
-  const wasGlobal = ['devices', 'tokens'].includes(dashboardState.activePage);
+  const wasGlobal = ['devices', 'tokens', 'diagnostics'].includes(dashboardState.activePage);
   dashboardState.selectedDeviceId = deviceId;
   if(wasGlobal) dashboardState.activePage = 'home';
   dashboardState.deviceSelectionNotice = options.notice || '';
@@ -2751,14 +2775,14 @@ function applyPageVisibility(){
 	const pageChanged = activePage !== dashboardState.activePage;
 	dashboardState.activePage = activePage;
 	if(pageChanged) replaceDashboardHash();
-	const globalScope = ['devices', 'tokens'].includes(activePage);
+	const globalScope = ['devices', 'tokens', 'diagnostics'].includes(activePage);
 	const selector = byId('deviceSelector');
-	if(selector) selector.hidden = activePage === 'tokens' || !dashboardState.view?.devices?.length ||
+	if(selector) selector.hidden = ['tokens', 'diagnostics'].includes(activePage) || !dashboardState.view?.devices?.length ||
     (activePage === 'devices' && Boolean(window.HardwareOrbit?.isActive() || window.HardwareTopology?.isActive()));
   document.querySelector('.dashboard-layout')?.classList.toggle('has-topology', activePage === 'devices' && Boolean(window.HardwareOrbit?.isActive() || window.HardwareTopology?.isActive()));
 	for(const tab of document.querySelectorAll('[data-page-target]')){
 		const page = tab.dataset.pageTarget;
-		tab.hidden = globalScope ? !['devices', 'tokens'].includes(page) : ['devices', 'tokens'].includes(page);
+		tab.hidden = globalScope ? !['devices', 'tokens', 'diagnostics'].includes(page) : false;
 		if(page === 'tokens' && !dashboardState.globalTokensEnabled && dashboardState.globalModulesStatus !== 'unavailable') tab.hidden = true;
 	}
 	byId('deviceHeader').hidden = globalScope || !dashboardState.view?.host;
@@ -2785,7 +2809,7 @@ function setActivePage(page, options = {}){
   dashboardState.activePage = nextPage;
   if(nextPage !== 'home') closeProfileModal();
   applyPageVisibility();
-	if(['devices', 'tokens'].includes(nextPage)){
+	if(['devices', 'tokens', 'diagnostics'].includes(nextPage)){
 		if(dashboardState.currentStats) renderDashboard(buildViewModel(dashboardState.currentStats, dashboardState.selectedDeviceId));
 		if(nextPage === 'tokens') void fetchGlobalTokens();
   }else if(dashboardState.currentStats){
@@ -3205,7 +3229,7 @@ function applySuccessfulDocument(documentValue){
   const activePage = dashboardPageForDocument(
     currentStats, route.page, dashboardState.globalModulesStatus
   );
-  const globalRoute = ['devices', 'tokens'].includes(activePage);
+  const globalRoute = ['devices', 'tokens', 'diagnostics'].includes(activePage);
   const devices = selectableDevices(currentStats);
   const retainedSelection = route.deviceId || dashboardState.selectedDeviceId || storedDeviceId;
   const selection = globalRoute
@@ -3280,6 +3304,27 @@ function bindInteractions(){
       selectDevice(card.dataset.deviceId);
     });
   }
+  const diagnosticTabs = byId('diagnosticsDeviceTabs');
+  const selectDiagnosticTab = button => {
+    const id = button?.dataset.diagnosticDevice;
+    if(!selectableDevices(dashboardState.currentStats).some(device => device.device_id === id)) return;
+    dashboardState.selectedDeviceId = id;
+    writeStoredDeviceId(browserStorage(), id);
+    renderDashboard(buildViewModel(dashboardState.currentStats, id));
+    replaceDashboardHash();
+    diagnosticTabs.querySelector('[aria-selected="true"]')?.focus();
+  };
+  diagnosticTabs.addEventListener('click', event => selectDiagnosticTab(event.target.closest('[data-diagnostic-device]')));
+  diagnosticTabs.addEventListener('keydown', event => {
+    if(!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const tabs = [...diagnosticTabs.querySelectorAll('[data-diagnostic-device]')];
+    if(!tabs.length) return;
+    event.preventDefault();
+    const current = tabs.indexOf(document.activeElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+      (current + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length;
+    selectDiagnosticTab(tabs[next]);
+  });
   byId('globalTokensSummary').addEventListener('click', () => setActivePage('tokens'));
   byId('globalTokensSummary').addEventListener('keydown', event => {
     if(event.key === 'Enter' || event.key === ' '){ event.preventDefault(); setActivePage('tokens'); }

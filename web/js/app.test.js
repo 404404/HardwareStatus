@@ -241,7 +241,8 @@ async function run(){
   assert.match(indexMarkup, /id="diagnosticsTab"/);
   assert.match(indexMarkup, /id="diagnosticsPage"/);
   assert.match(indexMarkup, /id="collectionDiagnostics"/);
-  assert.match(indexMarkup, /data-page-target="easytier">EasyTier<\/button>[\s\S]*data-page-target="diagnostics">组件诊断<\/button>/);
+  assert.ok(indexMarkup.indexOf('id="devicesTab"') < indexMarkup.indexOf('id="tokensTab"'));
+  assert.ok(indexMarkup.indexOf('id="tokensTab"') < indexMarkup.indexOf('id="diagnosticsTab"'));
   assert.match(appSource, /组件诊断/);
   const diagnosticsPageMarkup = indexMarkup.slice(indexMarkup.indexOf('id="diagnosticsPage"'), indexMarkup.indexOf('id="hardwarePage"'));
   const unifiPageMarkup = indexMarkup.slice(indexMarkup.indexOf('id="unifiPage"'), indexMarkup.indexOf('id="dockerPage"'));
@@ -744,7 +745,7 @@ async function run(){
     identity: {model: 'UniFi Dream Machine PRO SE'}
   }}});
   assert.match(modelFallbackCards, /title="设备名称未观测">设备名称未观测<\/div>[\s\S]*<div class="card-subvalue" title="UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
-  assert.match(indexMarkup, /js\/app\.js\?v=orbit-2/);
+  assert.match(indexMarkup, /js\/app\.js\?v=orbit-3/);
   assert.match(systemCards, /<h2>内存<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>CPU 使用率<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>内存使用率<\/h2>/);
@@ -1346,9 +1347,9 @@ async function run(){
   assert.match(hardwareMarkup, /id="hardwareFilesystemsBody"/);
   assert.match(hardwareMarkup, /卷 \/ 文件系统/);
   assert.match(indexMarkup, /css\/app\.css\?v=20261228-2/);
-  assert.match(indexMarkup, /js\/app\.js\?v=orbit-2/);
-  assert.match(indexMarkup, /css\/orbit\.css\?v=11/);
-  assert.match(indexMarkup, /js\/orbit\.js\?v=11/);
+  assert.match(indexMarkup, /js\/app\.js\?v=orbit-3/);
+  assert.match(indexMarkup, /css\/orbit\.css\?v=13/);
+  assert.match(indexMarkup, /js\/orbit\.js\?v=13/);
   assert.match(cssSource, /--dashboard-content-max:1450px/);
   assert.match(cssSource, /max-width:var\(--dashboard-content-max\)/);
   assert.match(cssSource, /@container global-device-content \(min-width:894px\)/);
