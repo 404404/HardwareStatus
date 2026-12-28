@@ -83,25 +83,33 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .or-attention input { accent-color:var(--or-accent); margin:0; }
 .or-language { cursor:pointer; }
 .or-content { display:flex; flex-direction:column; gap:15px; }
-.or-network { position:relative; display:flex; align-items:center; gap:10px; color:var(--or-muted); font-size:12px; }
-.or-content[data-view="topology"] .or-network::after { content:""; position:absolute; left:13px; top:100%; height:15px; border-left:1px solid var(--or-line); }
-.or-content[data-view="topology"] .or-site-section { position:relative; margin-left:22px; }
-.or-content[data-view="topology"] .or-site-section::before { content:""; position:absolute; left:-9px; top:-15px; bottom:-15px; border-left:1px solid var(--or-line); }
-.or-content[data-view="topology"] .or-site-section:last-child::before { bottom:auto; height:calc(var(--or-hub-mid,24px) + 15px); }
-.or-content[data-view="topology"] .or-site-section::after { content:""; position:absolute; left:-9px; top:var(--or-hub-mid,24px); width:9px; border-top:1px solid var(--or-line); }
-.or-network span { display:inline-flex; align-items:center; gap:7px; padding:6px 10px; border:1px solid var(--or-border);
-  border-radius:9px; background:var(--or-surface); color:var(--or-text); font-size:13px; font-weight:630; }
-.or-network .or-icon { color:var(--or-accent); width:17px; height:17px; }
 .or-site-section { min-width:0; }
-.or-graph { position:relative; isolation:isolate; display:grid; grid-template-columns:minmax(230px,.85fr) minmax(0,3fr);
-  gap:28px; align-items:center; padding:0; }
-.or-graph + .or-graph { margin-top:14px; }
-.or-lines { position:absolute; inset:0; width:100%; height:100%; z-index:-1; overflow:visible; pointer-events:none; }
-.or-lines path { fill:none; stroke:var(--or-line); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
-.or-hub,.or-branch-main,.or-branch-children { min-width:0; }
-.or-branches,.or-branch-children { display:flex; flex-direction:column; gap:10px; min-width:0; }
-.or-branch { display:grid; grid-template-columns:minmax(235px,1.12fr) minmax(0,.88fr); gap:26px; align-items:center; min-width:0; }
-.or-branch-children .or-branch { grid-template-columns:minmax(0,1fr); gap:8px; }
+.or-canvas { position:relative; isolation:isolate; overflow:hidden; width:100%; height:clamp(400px,calc(100dvh - 300px),1000px);
+  border:1px solid var(--or-border); border-radius:16px; background-color:var(--or-bg);
+  background-image:radial-gradient(var(--or-border) 1px,transparent 1px); background-size:20px 20px;
+  cursor:grab; touch-action:none; }
+.or-canvas:focus-visible { outline:2px solid var(--or-accent); outline-offset:3px; }
+.or-canvas.is-panning { cursor:grabbing; user-select:none; }
+.or-canvas-stage { position:absolute; top:0; left:0; transform-origin:0 0; pointer-events:none; }
+.or-canvas-node { position:absolute; width:280px; pointer-events:auto; cursor:auto; }
+.or-canvas-node > .or-card { width:100%; }
+.or-canvas-lines { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
+.or-canvas-lines path { fill:none; stroke:var(--or-line); stroke-width:1.5; stroke-linecap:round; }
+.or-canvas-internet { flex-direction:row!important; align-items:center; color:var(--or-text); }
+.or-canvas-internet .or-icon { color:var(--or-accent); }
+.or-canvas-hint { position:absolute; top:12px; left:14px; color:var(--or-muted); font-size:11px; pointer-events:none; }
+.or-canvas-hint span + span { display:none; }
+@media (pointer:coarse) {
+  .or-canvas-hint span:first-child { display:none; }
+  .or-canvas-hint span + span { display:inline; }
+}
+.or-canvas-controls { position:absolute; right:12px; bottom:12px; display:flex; align-items:center; gap:3px; padding:4px;
+  background:var(--or-surface); border:1px solid var(--or-border); border-radius:11px; cursor:auto; }
+.or-canvas-controls button { display:grid; place-items:center; width:32px; height:32px; border:0; border-radius:7px;
+  background:transparent; color:var(--or-text); }
+.or-canvas-controls button:hover { background:var(--or-raised); }
+.or-canvas-controls .or-icon { width:17px; height:17px; }
+.or-zoom-value { min-width:42px; text-align:center; color:var(--or-muted); font-size:12px; font-variant-numeric:tabular-nums; }
 .or-card {
   min-width:0; display:flex; flex-direction:column; gap:10px; padding:13px 14px;
   border:1px solid var(--or-border); border-radius:15px; background:var(--or-surface);
@@ -113,7 +121,7 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .orbit-dashboard .or-name { display:block; width:fit-content; padding:0; border:0; background:none; color:var(--or-text);
   text-align:left; font-weight:670; font-size:15px !important; line-height:1.3; overflow-wrap:anywhere; }
 .or-name:hover { color:var(--or-accent); }
-.or-hub > .or-card { background:color-mix(in srgb,var(--or-accent) 5%,var(--or-surface)); }
+.or-canvas-node > .or-gateway,.or-canvas-node > .or-site { background:color-mix(in srgb,var(--or-accent) 5%,var(--or-surface)); }
 .or-card { cursor:pointer; }
 .or-status { display:inline-flex; align-items:center; gap:5px; flex:none; font-size:11px; line-height:1.4; color:var(--or-muted); }
 .or-status i { width:7px; height:7px; border-radius:50%; background:currentColor; flex:none; }
@@ -211,10 +219,6 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .or-full .or-icon { width:16px; height:16px; }
 .orbit-ui [hidden] { display:none !important; }
 @media (max-width:950px) {
-  .or-graph { grid-template-columns:1fr; gap:10px; }
-  .or-lines { display:none; }
-  .or-branches { border-left:1px solid var(--or-line); padding-left:12px; margin-left:12px; }
-  .or-branch { grid-template-columns:minmax(0,1fr) minmax(0,.85fr); gap:10px; }
 }
 @media (max-width:600px) {
   .orbit-ui .topbar { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 8px;
@@ -241,8 +245,7 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
   .or-filters { display:none; width:100%; order:4; flex-wrap:wrap; gap:7px; }
   .or-filters.is-open { display:flex; }
   .or-search input { width:100%; } .or-tools select { max-width:100%; }
-  .or-branch { grid-template-columns:1fr; gap:7px; }
-  .or-branch-children { padding-left:10px; border-left:1px solid var(--or-line); }
+  .or-canvas { height:clamp(360px,68dvh,700px); }
   .or-card { padding:11px; }
   .or-card-head { gap:6px; }
   .or-card-layout { grid-template-columns:1fr; gap:8px; }
