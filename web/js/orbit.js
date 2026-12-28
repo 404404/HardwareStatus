@@ -201,7 +201,7 @@
   }
   function card(n, parentId='', site=null, fold=false){
     const src=source(n), d=src.device, s=src.state||'unknown';
-    let body='';
+    let body='', titleExtra='';
     if(site) body+='<div class="or-chips">'+chips(site.subnets)+'</div>';
     if(n.type==='gateway'){
       const system=['online','running','active'].includes(s) ? obj(src.domain?.system) : {};
@@ -214,8 +214,9 @@
       const view=d?helpers.buildViewModel({servers:[d]},d.device_id):null;
       const old=!d || d.stale===true || ['offline','stale','never_seen','disabled','identity_error'].includes(s);
       const r=old?{}:obj(view?.resources);
-      body+='<div class="or-address">'+(addresses(n).length?addresses(n).map(esc).join(' · '):esc(t().unknown))+'</div>'+
-        '<div class="or-metrics">'+metric('CPU',r.cpuPercent)+metric(t().memory,r.memoryPercent)+metric(t().disk,r.diskPercent)+'</div>'+
+      const addressText=addresses(n).join(' · ')||t().unknown;
+      titleExtra='<div class="or-address or-device-address" tabindex="0" title="'+esc(addressText)+'">'+esc(addressText)+'</div>';
+      body+='<div class="or-metrics">'+metric('CPU',r.cpuPercent)+metric(t().memory,r.memoryPercent)+metric(t().disk,r.diskPercent)+'</div>'+
         '<div class="or-rates"><span>↓ '+esc(t().rx)+' <b>'+esc(topo().rate(old?null:d?.network_rx))+'</b></span>'+
         '<span>↑ '+esc(t().tx)+' <b>'+esc(topo().rate(old?null:d?.network_tx))+'</b></span></div>';
       const components=d ? helpers.topologyComponentEvidence(d) : [];
@@ -233,7 +234,7 @@
     return '<article class="or-card or-'+esc(n.type)+'" data-collector="'+esc(n.collector||'')+'" data-graph-id="'+esc(n.id)+'" data-parent="'+esc(parentId)+'" data-card-id="'+esc(n.id)+'"'+
       (site?' data-site-alias="'+esc(site.id)+'"':'')+'>'+
       '<div class="or-card-head"><div class="or-card-title">'+
-      '<small>'+esc(label)+'</small><button type="button" class="or-name" data-open="'+esc(n.id)+'">'+esc(n.display_name)+'</button></div>'+
+      '<small>'+esc(label)+'</small><button type="button" class="or-name" data-open="'+esc(n.id)+'">'+esc(n.display_name)+'</button>'+titleExtra+'</div>'+
       (n.type!=='site'?badge(s):'')+
       (fold?'<button type="button" class="or-fold" data-fold="'+esc(fold)+'" aria-expanded="'+(!folded.has(fold))+'" aria-label="'+esc(folded.has(fold)?t().expand:t().collapse)+'">'+icon('down')+'</button>':'')+
       '</div>'+body+'</article>';
@@ -261,7 +262,7 @@
     const services=entries.filter(e=>e.n.type==='service');
     const upstream=gateways.length ? gateways.map(e=>card(e.n,'',site)).join('') : card(site,'',site);
     const row=items=>items.length?'<div class="or-card-row">'+items.map(e=>card(e.n)).join('')+'</div>':'';
-    return '<div class="or-card-layout"><div class="or-card-upstream">'+upstream+'</div>'+
+    return '<div class="or-card-layout'+(machines.length && services.length?' or-span-upstream':'')+'"><div class="or-card-upstream">'+upstream+'</div>'+
       '<div class="or-card-rows">'+row(machines)+row(services)+'</div></div>';
   }
   function content(){

@@ -100,7 +100,7 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .or-lines path { fill:none; stroke:var(--or-line); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
 .or-hub,.or-branch-main,.or-branch-children { min-width:0; }
 .or-branches,.or-branch-children { display:flex; flex-direction:column; gap:10px; min-width:0; }
-.or-branch { display:grid; grid-template-columns:minmax(0,calc((100% - 26px) * .42)) minmax(0,1fr); gap:26px; align-items:center; min-width:0; }
+.or-branch { display:grid; grid-template-columns:minmax(235px,1.12fr) minmax(0,.88fr); gap:26px; align-items:center; min-width:0; }
 .or-branch-children .or-branch { grid-template-columns:minmax(0,1fr); gap:8px; }
 .or-card {
   min-width:0; display:flex; flex-direction:column; gap:10px; padding:13px 14px;
@@ -127,6 +127,11 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .or-chip,.or-role { border-radius:6px; color:var(--or-muted); background:var(--or-raised); padding:3px 6px; font-size:11px; }
 .or-address,.or-service-meta,.or-muted,.or-wan span,.or-wan small { color:var(--or-muted); font-size:12px; line-height:1.45; }
 .or-address { font-variant-numeric:tabular-nums; }
+.or-device .or-card-head { display:block; position:relative; }
+.or-device .or-card-head > .or-status { position:absolute; top:0; right:0; }
+.or-device-address { white-space:nowrap; overflow-wrap:normal; overflow-x:auto; text-overflow:ellipsis; min-width:0; scrollbar-width:none; }
+.or-device-address:focus { text-overflow:clip; }
+.or-device-address::-webkit-scrollbar { display:none; }
 .or-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
 .or-gateway-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .or-metric { min-width:0; }
@@ -150,12 +155,14 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .or-wan b { font-size:12px; }
 .or-card-layout { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr)); gap:10px; align-items:stretch; }
 .or-card-upstream { grid-column:1; grid-row:1; display:flex; flex-direction:column; gap:10px; min-width:0; }
+.or-span-upstream .or-card-upstream { grid-row:1 / span 2; }
 .or-card-upstream > .or-card { flex:1; }
 .or-card-rows { display:contents; }
 .or-card-row { grid-column:2 / -1; display:grid; grid-template-columns:subgrid; grid-auto-rows:1fr; gap:10px; min-width:0; }
 .or-card-row > .or-card { height:100%; }
 @supports not (grid-template-columns:subgrid) {
   .or-card-layout { grid-template-columns:minmax(0,1fr) minmax(0,3fr); }
+  .or-span-upstream .or-card-upstream { grid-row:1; }
   .or-card-rows { display:flex; flex-direction:column; gap:10px; }
   .or-card-row { grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr)); }
 }
@@ -207,7 +214,7 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
   .or-graph { grid-template-columns:1fr; gap:10px; }
   .or-lines { display:none; }
   .or-branches { border-left:1px solid var(--or-line); padding-left:12px; margin-left:12px; }
-  .or-branch { grid-template-columns:minmax(0,calc((100% - 10px) * .405)) minmax(0,1fr); gap:10px; }
+  .or-branch { grid-template-columns:minmax(0,1fr) minmax(0,.85fr); gap:10px; }
 }
 @media (max-width:600px) {
   .orbit-ui .topbar { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 8px;
@@ -240,6 +247,7 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
   .or-card-head { gap:6px; }
   .or-card-layout { grid-template-columns:1fr; gap:8px; }
   .or-card-upstream { grid-column:1; grid-row:auto; }
+  .or-span-upstream .or-card-upstream { grid-row:auto; }
   .or-card-row { grid-column:1; grid-template-columns:1fr; }
   .or-drawer { width:100vw; height:100dvh; border:0; border-radius:0; }
   .or-has-detail .or-drawer-head { padding:8px 10px; }

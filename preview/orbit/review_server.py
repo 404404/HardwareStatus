@@ -52,7 +52,7 @@ def review_projection(snapshot):
     # by the user. Keep edge cases in the upstream fixture for other uses.
     data["topology"]["nodes"] = [
         n for n in data["topology"]["nodes"]
-        if n["id"] != "site-d" and n.get("parent") != "site-d"
+        if n["id"] not in {"site-d", "hermes"} and n.get("parent") != "site-d"
     ]
     data["topology"]["nodes"].extend([
         {"id": "lucky-b", "type": "service", "display_name": "Lucky · GK50",
