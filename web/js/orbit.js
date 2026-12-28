@@ -224,7 +224,7 @@
       return '<div class="or-service-meta">'+arr(d.profiles).map(p=>esc(p.profile)).filter(Boolean).join(' · ')+'</div>';
     return '';
   }
-  function card(n, parentId='', site=null, fold=false){
+  function card(n, parentId='', site=null){
     const src=source(n), d=src.device, s=src.state||'unknown';
     let body='', titleExtra='';
     if(site) body+='<div class="or-chips">'+chips(site.subnets)+'</div>';
@@ -243,27 +243,16 @@
       const addressText=addresses(n).join(' · ')||t().unknown;
       titleExtra='<div class="or-address or-device-address" tabindex="0" title="'+esc(addressText)+'">'+esc(addressText)+'</div>';
       body+='<div class="or-metrics">'+metric('CPU',r.cpuPercent)+metric(t().memory,r.memoryPercent)+metric(t().disk,r.diskPercent)+'</div>';
-      const components=d ? helpers.topologyComponentEvidence(d) : [];
-      if(components.length){
-        body+='<div class="or-components">'+components.slice(0,3).map(c=>{
-          const label=topo().labels[state.lang][c.name]||c.name;
-          const value=old?'stale':c.runtime==='not_observed'?'unknown':c.runtime;
-          const description=label+' · '+status(value)+' · '+(topo().labels[state.lang][c.collection]||status(c.collection));
-          return '<span title="'+esc(description)+'"><i class="'+tone(value)+'"></i>'+esc(label)+'</span>';
-        }).join('')+(components.length>3?'<span>+'+(components.length-3)+'</span>':'')+'</div>';
-      }
     } else if(n.type==='service') body+=serviceBody(n);
     const siteName=site?.display_name?.replace(/^站点 · /,'');
     const label=site && n.type==='gateway' ? (siteName===n.display_name?t().site:site.display_name)+' / UniFi' : kind(n);
-    const toggle=fold?'<button type="button" class="or-fold" data-fold="'+esc(fold)+'" aria-expanded="'+(!folded.has(fold))+'" aria-label="'+
-      esc(folded.has(fold)?t().expandNode:t().collapseNode)+'">'+icon('down')+'</button>':'';
     return '<article class="or-card or-'+esc(n.type)+'" data-collector="'+esc(n.collector||'')+'" data-graph-id="'+esc(n.id)+'" data-parent="'+esc(parentId)+'" data-card-id="'+esc(n.id)+'"'+
       (site?' data-site-alias="'+esc(site.id)+'"':'')+'>'+
       '<div class="or-card-head"><div class="or-card-title">'+
       (n.type==='device'?'':'<small>'+esc(label)+'</small>')+
       '<button type="button" class="or-name" data-open="'+esc(n.id)+'">'+esc(n.display_name)+
       (n.type==='device'?' <span class="or-name-kind">('+esc(t().device)+')</span>':'')+'</button>'+titleExtra+'</div>'+
-      (n.type==='device'?toggle+badge(s):(n.type!=='site'?badge(s):'')+toggle)+
+      (n.type!=='site'?badge(s):'')+
       '</div>'+body+'</article>';
   }
   function canvasContent(visible){
@@ -288,7 +277,6 @@
       const single=gateways.length===1 ? gateways[0].n : null;
       const hub=add(single||site,site,site.id);
       link(hub,internet);
-      if(folded.has(site.id)) continue;
       const byId=new Map([[site.id,hub]]);
       if(single) byId.set(single.id,hub);
       const children=[];
@@ -302,6 +290,7 @@
         const parent=byId.get(item.n.parent || item.n.site_id);
         link(item,parent && parent!==item ? parent : hub);
       }
+      hub.fold=hub.children.length ? site.id : false;
     }
     const visibleNodes=[];
     function visit(item){
@@ -316,9 +305,12 @@
     if(key!==canvasKey){canvasKey=key;camera.autoFit=!foldAnchor;}
     canvasNodes=visibleNodes;
     const cards=visibleNodes.map((item,index)=>{
-      const markup=item.n ? card(item.n,item.parent?.n?.id||'',item.site,item.fold) :
+      const markup=item.n ? card(item.n,item.parent?.n?.id||'',item.site) :
         '<div class="or-card or-canvas-internet">'+icon('internet')+'<strong>'+esc(t().internet)+'</strong></div>';
-      return '<div class="or-canvas-node" data-layout-index="'+index+'">'+markup+'</div>';
+      const toggle=item.fold?'<button type="button" class="or-edge-toggle" data-fold="'+esc(item.fold)+'" aria-expanded="'+
+        (!folded.has(item.fold))+'" aria-label="'+esc(folded.has(item.fold)?t().expandNode:t().collapseNode)+'">'+
+        (folded.has(item.fold)?'+':'−')+'</button>':'';
+      return '<div class="or-canvas-node" data-layout-index="'+index+'">'+markup+toggle+'</div>';
     }).join('');
     const control=(action,label,graphic)=>'<button type="button" data-camera="'+action+'" aria-label="'+esc(label)+'" title="'+esc(label)+'">'+icon(graphic)+'</button>';
     return '<div class="or-canvas" tabindex="0" role="region" aria-label="'+esc(t().canvas)+'">'+
@@ -364,8 +356,9 @@
   let viewportSize={width:0,height:0};
   function applyCamera(){
     if(!canvasViewport) return;
-    canvasViewport.querySelector('.or-canvas-stage').style.transform=
-      'translate('+camera.x+'px,'+camera.y+'px) scale('+camera.scale+')';
+    const stage=canvasViewport.querySelector('.or-canvas-stage');
+    stage.style.transform='translate('+camera.x+'px,'+camera.y+'px) scale('+camera.scale+')';
+    stage.style.setProperty('--or-toggle-scale',Math.min(1.7,1/camera.scale));
     canvasViewport.querySelector('.or-zoom-value').textContent=Math.round(camera.scale*100)+'%';
   }
   function fitCanvas(){
@@ -424,12 +417,17 @@
     stage.style.width=canvasBounds.width+'px';
     stage.style.height=canvasBounds.height+'px';
     svg.setAttribute('viewBox','0 0 '+canvasBounds.width+' '+canvasBounds.height);
-    svg.innerHTML=canvasNodes.filter(n=>n.parent).map(n=>{
+    const trunks=canvasNodes.filter(n=>n.fold).map(n=>{
+      const p=positions[n.index];
+      return '<path d="M '+(p.x+nodeWidth)+' '+p.mid+' h 28"/>';
+    }).join('');
+    const branches=canvasNodes.filter(n=>n.parent).map(n=>{
       const a=positions[n.parent.index], b=positions[n.index];
       if(!a || !b) return '';
-      const start=a.x+nodeWidth, mid=(start+b.x)/2;
+      const start=a.x+nodeWidth+(n.parent.fold?28:0), mid=(start+b.x)/2;
       return '<path d="M '+start+' '+a.mid+' C '+mid+' '+a.mid+' '+mid+' '+b.mid+' '+b.x+' '+b.mid+'"/>';
     }).join('');
+    svg.innerHTML=trunks+branches;
     const size={width:viewport.clientWidth,height:viewport.clientHeight};
     if(foldAnchor){
       const item=canvasNodes.find(n=>n.fold===foldAnchor.id);
@@ -645,7 +643,7 @@
       else if(b.dataset.fold){
         const id=b.dataset.fold;
         if(state.view==='topology' && canvasViewport){
-          const card=b.closest('.or-card').getBoundingClientRect(), view=canvasViewport.getBoundingClientRect();
+          const card=b.closest('.or-canvas-node').querySelector('.or-card').getBoundingClientRect(), view=canvasViewport.getBoundingClientRect();
           foldAnchor={id,x:card.left-view.left+card.width/2,y:card.top-view.top+card.height/2};
         }
         folded.has(id)?folded.delete(id):folded.add(id);

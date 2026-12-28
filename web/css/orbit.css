@@ -93,6 +93,10 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .or-canvas-stage { position:absolute; top:0; left:0; transform-origin:0 0; pointer-events:none; }
 .or-canvas-node { position:absolute; width:280px; pointer-events:auto; cursor:auto; }
 .or-canvas-node > .or-card { width:100%; }
+.or-edge-toggle { position:absolute; left:calc(100% + 24px); top:50%; transform:translate(-50%,-50%) scale(var(--or-toggle-scale,1));
+  display:grid; place-items:center; width:22px; height:22px; padding:0; border:1px solid var(--or-line); border-radius:50%;
+  background:var(--or-surface); color:var(--or-text); font-size:17px!important; line-height:1; cursor:pointer; z-index:1; }
+.or-edge-toggle:hover { border-color:var(--or-accent); color:var(--or-accent); }
 .or-canvas-lines { position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none; }
 .or-canvas-lines path { fill:none; stroke:var(--or-line); stroke-width:1.5; stroke-linecap:round; }
 .or-canvas-internet { flex-direction:row!important; align-items:center; color:var(--or-text); }
@@ -127,10 +131,9 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .or-status i { width:7px; height:7px; border-radius:50%; background:currentColor; flex:none; }
 .or-status.ok { color:var(--or-good); } .or-status.bad { color:var(--or-bad); }
 .or-status.warn { color:var(--or-warn); }
-.or-fold,.or-drawer-head button { display:grid; place-items:center; width:26px; height:26px; padding:0;
+.or-drawer-head button { display:grid; place-items:center; width:26px; height:26px; padding:0;
   background:var(--or-raised); border:0; color:var(--or-muted); border-radius:8px; flex:none; }
-.or-fold .or-icon,.or-drawer-head .or-icon { width:16px; height:16px; }
-.or-fold[aria-expanded="false"] .or-icon { transform:rotate(-90deg); }
+.or-drawer-head .or-icon { width:16px; height:16px; }
 .or-chips { display:flex; flex-wrap:wrap; gap:5px; }
 .or-chip,.or-role { border-radius:6px; color:var(--or-muted); background:var(--or-raised); padding:3px 6px; font-size:11px; }
 .or-address,.or-service-meta,.or-muted,.or-wan span,.or-wan small { color:var(--or-muted); font-size:12px; line-height:1.45; }
@@ -155,11 +158,6 @@ body.orbit-ui.light, html.light body.orbit-ui, .orbit-embedded body.light {
 .or-metric:nth-child(3) .or-track i { background:#59bcae; }
 .or-rates { display:flex; flex-wrap:wrap; gap:5px 16px; border-top:1px solid var(--or-border); padding-top:8px; }
 .or-rates b { color:var(--or-text); font-weight:620; font-variant-numeric:tabular-nums; }
-.or-components { display:flex; flex-wrap:wrap; gap:5px 10px; color:var(--or-muted); font-size:11px; }
-.or-components span { display:inline-flex; align-items:center; gap:4px; }
-.or-components i { width:6px; height:6px; border-radius:50%; background:var(--or-faint); }
-.or-components i.ok { background:var(--or-good); } .or-components i.bad { background:var(--or-bad); }
-.or-components i.warn { background:var(--or-warn); }
 .or-gateway { gap:8px; }
 .or-wan-panel { display:flex; flex-direction:column; gap:7px; border-top:1px solid var(--or-border); padding-top:8px; }
 .or-wan-tabs { display:flex; gap:2px; padding:3px; border:1px solid var(--or-border); border-radius:8px; overflow-x:auto; }
