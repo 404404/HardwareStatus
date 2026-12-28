@@ -13,7 +13,7 @@ const results = {viewports:[],performance:[],checks:[]};
 const errors = [];
 const sizes = [[1280,720],[1440,900],[1920,1080],[2560,1440],[3440,1440],[820,850],[390,844]];
 async function screenshot(page,name,fullPage=false){
-  await page.screenshot({path:path.join(out,name+'.png'),fullPage});
+  await page.screenshot({path:path.join(out,name+'.png'),fullPage,animations:'disabled'});
 }
 async function open(name,viewport){
   const context=await browser.newContext({viewport});
