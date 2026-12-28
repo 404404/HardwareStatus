@@ -617,3 +617,10 @@ html.has-custom-background.orbit-embedded body.light {
 .or-caption { display:flex; flex-wrap:wrap; align-items:center; gap:5px 10px; }
 .or-heading .or-views { flex:none; margin-left:auto; }
 #orbitLanguageButton[hidden] { display:none!important; }
+
+.or-resource-rings.or-gateway-rings { grid-template-columns:repeat(3,minmax(0,1fr)); }
+
+.or-wan-stats { padding:2px 0; }
+.or-gateway-metrics { grid-template-columns:repeat(3,minmax(0,1fr)); }
+
+.or-card-layout .or-gateway-rings { margin-bottom:5px; }

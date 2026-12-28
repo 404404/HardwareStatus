@@ -40,6 +40,14 @@ function statsDocument(name, overrides = {}){
 }
 
 async function run(){
+  const disk = storage => app.unifiGatewayDiskUsage({storage});
+  assert.deepEqual(disk({hdd:{supported:'supported',present:'present',observed:true,usage_percent:50}}), {percent:50,unavailable:false});
+  assert.deepEqual(disk({nvme:{supported:'supported',present:'not_populated',observed:false}}), {percent:null,unavailable:true});
+  assert.deepEqual(disk({hdd:{supported:'unsupported',present:'unknown',observed:false}}), {percent:null,unavailable:true});
+  assert.deepEqual(disk({nvme:{supported:'unknown',present:'unknown',observed:false}}), {percent:null,unavailable:false});
+  assert.deepEqual(disk({}), {percent:null,unavailable:false});
+  assert.deepEqual(disk({hdd:{observed:true,usage_percent:25,used_bytes:25,filesystem_total_bytes:100},ssd:{observed:true,usage_percent:75,used_bytes:75,filesystem_total_bytes:100}}), {percent:50,unavailable:false});
+
   const normal = app.buildViewModel(statsDocument('normal'));
   const physicalMarkup = app.physicalOverviewMarkup(normal);
   const physicalLabels = [...physicalMarkup.matchAll(/<h2>(.*?)<\/h2>/g)].map(match => match[1]);
@@ -755,7 +763,7 @@ async function run(){
     identity: {model: 'UniFi Dream Machine PRO SE'}
   }}});
   assert.match(modelFallbackCards, /title="设备名称未观测">设备名称未观测<\/div>[\s\S]*<div class="card-subvalue" title="UniFi Dream Machine SE">UniFi Dream Machine SE<\/div>/);
-  assert.match(indexMarkup, /js\/app\.js\?v=orbit-9/);
+  assert.match(indexMarkup, /js\/app\.js\?v=orbit-10/);
   assert.match(systemCards, /<h2>内存<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>CPU 使用率<\/h2>/);
   assert.doesNotMatch(systemCards, /<h2>内存使用率<\/h2>/);
@@ -1357,9 +1365,9 @@ async function run(){
   assert.match(hardwareMarkup, /id="hardwareFilesystemsBody"/);
   assert.match(hardwareMarkup, /卷 \/ 文件系统/);
   assert.match(indexMarkup, /css\/app\.css\?v=20261228-2/);
-  assert.match(indexMarkup, /js\/app\.js\?v=orbit-9/);
-  assert.match(indexMarkup, /css\/orbit\.css\?v=25/);
-  assert.match(indexMarkup, /js\/orbit\.js\?v=20/);
+  assert.match(indexMarkup, /js\/app\.js\?v=orbit-10/);
+  assert.match(indexMarkup, /css\/orbit\.css\?v=28/);
+  assert.match(indexMarkup, /js\/orbit\.js\?v=23/);
   assert.match(cssSource, /--dashboard-content-max:1450px/);
   assert.match(cssSource, /max-width:var\(--dashboard-content-max\)/);
   assert.match(cssSource, /@container global-device-content \(min-width:894px\)/);

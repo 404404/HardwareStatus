@@ -27,7 +27,7 @@
       gateway:'网关',site:'站点',device:'物理机',service:'服务',internet:'互联网',direct:'直接挂接站点或网关',unassigned:'未归属',
       ip:'IP 地址',subnets:'网段',memory:'内存',disk:'磁盘',rx:'下载',tx:'上传',unknown:'未观测',details:'详情',full:'独立页面',
       source:'采集来源',components:'组件状态',wan:'WAN 链路',role:'角色',link:'链路',reach:'可达性',isp:'运营商',
-      interface:'接口',availability:'按已记录的在线与离线时长计算',expandNode:'展开下层节点',collapseNode:'收起下层节点',
+      ipv4:'IPv4 地址',monthly:'每月数据用量',diskUnavailable:'不支持或未安装',interface:'接口',availability:'按已记录的在线与离线时长计算',expandNode:'展开下层节点',collapseNode:'收起下层节点',
       active:'主用',backup:'备用',up:'连接',down:'断开',online:'在线',offline:'离线',running:'运行中',stopped:'已停止',
       stale:'数据过期',disabled:'未开启',failed:'采集失败',degraded:'部分异常',never_seen:'从未上线',identity_error:'身份异常',unsupported:'不适用',
       clients:'客户端',view:'视图',filters:'筛选',language:'切换语言',close:'关闭',peers:'连接',directPeers:'直连',relay:'中继',
@@ -39,7 +39,7 @@
       gateway:'Gateway',site:'Site',device:'Physical machine',service:'Service',internet:'Internet',direct:'Connected to site or gateway',unassigned:'Unassigned',
       ip:'IP addresses',subnets:'Subnets',memory:'Memory',disk:'Disk',rx:'Download',tx:'Upload',unknown:'Not observed',details:'Details',full:'Open in new tab',
       source:'Collection source',components:'Component status',wan:'WAN links',role:'Role',link:'Link',reach:'Reachability',isp:'ISP',
-      interface:'Interface',availability:'Calculated from recorded online and offline duration',expandNode:'Expand child nodes',collapseNode:'Collapse child nodes',
+      ipv4:'IPv4 address',monthly:'Monthly data usage',diskUnavailable:'Unsupported or not installed',interface:'Interface',availability:'Calculated from recorded online and offline duration',expandNode:'Expand child nodes',collapseNode:'Collapse child nodes',
       active:'Primary',backup:'Standby',up:'Up',down:'Down',online:'Online',offline:'Offline',running:'Running',stopped:'Stopped',
       stale:'Stale',disabled:'Disabled',failed:'Collection failed',degraded:'Degraded',never_seen:'Never seen',identity_error:'Identity error',unsupported:'Not applicable',
       clients:'Clients',view:'View',filters:'Filters',language:'Change language',close:'Close',peers:'Peers',directPeers:'Direct',relay:'Relay',
@@ -150,10 +150,11 @@
     if(index<0) index=links.findIndex(w=>w.active===true || w.role==='active');
     if(index<0) index=0;
     const w=links[index], percent=availability(w,stale);
-    const role=w.role==='backup'||w.standby===true?wds.backup:w.role==='active'||w.active===true?wds.active:'';
+    const roleOf=w=>w.role==='backup'||w.standby===true?wds.backup:w.role==='active'||w.active===true?wds.active:'';
     const label=(w,i)=>w.name||w.interface||'WAN '+(i+1);
+    const description=(w,i)=>[wds.interface,w.interface||label(w,i),roleOf(w)].filter(Boolean).join(' · ');
     const tabs=links.length>1 ? '<div class="or-wan-tabs" role="tablist" aria-label="'+esc(wds.wan)+'">'+
-      links.map((link,i)=>'<button type="button" role="tab" data-wan-index="'+i+'" aria-selected="'+(i===index)+'" tabindex="'+(i===index?0:-1)+'">'+
+      links.map((link,i)=>'<button type="button" role="tab" data-wan-index="'+i+'" title="'+esc(description(link,i))+'" aria-selected="'+(i===index)+'" tabindex="'+(i===index?0:-1)+'">'+
         esc(label(link,i))+'</button>').join('')+'</div>' : '';
     const quality=[];
     if(!stale){
@@ -163,12 +164,15 @@
         if(Number.isFinite(w.speedtest.upload_mbps)) quality.push('↑ '+w.speedtest.upload_mbps+' Mbps');
       }
     }
+    const ipv4=!stale && typeof w.ipv4_address==='string' && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(w.ipv4_address) && w.ipv4_address.split('.').every(part=>Number(part)<=255) ? w.ipv4_address : '—';
+    const monthly=!stale && Number.isSafeInteger(w.monthly_usage_bytes) && w.monthly_usage_bytes>=0 && typeof helpers.formatBytes==='function' ? helpers.formatBytes(w.monthly_usage_bytes) : '—';
     const toneClass=stale?'neutral':w.online===false?'bad':w.online===true?'ok':'neutral';
     return '<div class="or-wan-panel" data-wan-node="'+esc(n.id)+'">'+tabs+
-      '<div class="or-wan-detail"'+(tabs?' role="tabpanel" aria-label="'+esc(label(w,index))+'"':'')+'>'+
+      '<div class="or-wan-detail" title="'+esc(description(w,index))+'"'+(tabs?' role="tabpanel" aria-label="'+esc(label(w,index))+'"':'')+'>'+
       '<div class="or-isp"><span>'+esc(w.isp||wds.unknown)+'</span><b class="'+toneClass+'" title="'+esc(wds.availability)+'">'+
       (percent===null?'—':percent+'%')+'</b></div>'+
-      '<div class="or-wan-field"><span>'+esc(wds.interface)+'</span><span>'+esc(w.interface||label(w,index))+(role?' · '+esc(role):'')+'</span></div>'+
+      '<div class="or-service-stats or-wan-stats">'+[[wds.ipv4,ipv4],[wds.monthly,monthly]].map(([label,value])=>
+        '<div><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>').join('')+'</div>'+
       (quality.length?'<div class="or-wan-quality">'+esc(quality.join(' · '))+'</div>':'')+'</div></div>';
   }
   function serviceBody(n){
@@ -208,14 +212,16 @@
   function card(n, parentId='', site=null){
     const src=source(n), d=src.device, s=src.state||'unknown';
     let body='', titleExtra='', temperature=null;
-    if(site) body+='<div class="or-chips">'+chips(site.subnets)+'</div>';
+    if(site && n.type!=='gateway') body+='<div class="or-chips">'+chips(site.subnets)+'</div>';
     if(n.type==='gateway'){
       const system=['online','running','active'].includes(s) ? obj(src.domain?.system) : {};
       temperature=system.cpu_temperature_c ?? null;
+      const disk=['online','running','active'].includes(s) && typeof helpers.unifiGatewayDiskUsage==='function' ? helpers.unifiGatewayDiskUsage(src.domain) : {percent:null,unavailable:false};
       if(arr(n.addresses).length) body+='<div class="or-address">'+arr(n.addresses).map(esc).join(' · ')+'</div>';
-      body+=
-        '<div class="or-metrics or-gateway-metrics">'+metric('CPU',system.cpu_usage_percent)+
-        metric(t().memory,system.memory?.used_percent)+'</div>'+wan(n);
+      body+=(state.view==='cards' && typeof helpers.resourceRing==='function'
+        ? '<div class="or-resource-rings or-gateway-rings">'+helpers.resourceRing(system.cpu_usage_percent,'CPU')+helpers.resourceRing(system.memory?.used_percent,t().memory)+helpers.resourceRing(disk.percent,t().disk,disk.unavailable?'N/A':'—',disk.unavailable?t().diskUnavailable:'')+'</div>'
+        : '<div class="or-metrics or-gateway-metrics">'+metric('CPU',system.cpu_usage_percent)+metric(t().memory,system.memory?.used_percent)+
+          '<div class="or-metric"><div><span>'+esc(t().disk)+'</span><b title="'+esc(disk.unavailable?t().diskUnavailable:'')+'">'+(disk.percent!==null?Math.round(disk.percent)+'%':disk.unavailable?'N/A':'—')+'</b></div></div></div>')+wan(n);
     } else if(n.type==='site'){
       if(!site) body+='<div class="or-chips">'+chips(n.subnets)+'</div>';
     } else if(n.type==='device'){
@@ -229,16 +235,15 @@
         ? '<div class="or-resource-rings">'+helpers.resourceRing(r.cpuPercent,'CPU')+helpers.resourceRing(r.memoryPercent,t().memory)+helpers.resourceRing(r.diskPercent,t().disk)+'</div>'
         : '<div class="or-metrics">'+metric('CPU',r.cpuPercent)+metric(t().memory,r.memoryPercent)+metric(t().disk,r.diskPercent)+'</div>';
     } else if(n.type==='service') body+=serviceBody(n);
-    const siteName=site?.display_name?.replace(/^站点 · /,'');
-    const label=site && n.type==='gateway' ? (siteName===n.display_name?t().site:site.display_name)+' / UniFi' : kind(n);
+    const label=kind(n);
     const host=n.type==='service'?serviceHost(n):'';
     const heading=n.type==='service'?kind(n):n.display_name;
     return '<article class="or-card or-'+esc(n.type)+'" data-collector="'+esc(n.collector||'')+'" data-graph-id="'+esc(n.id)+'" data-parent="'+esc(parentId)+'" data-card-id="'+esc(n.id)+'"'+
       (site?' data-site-alias="'+esc(site.id)+'"':'')+'>'+
       '<div class="or-card-head"><div class="or-card-title">'+
-      (n.type==='device'||n.type==='service'?'':'<small>'+esc(label)+'</small>')+
+      (['device','service','gateway'].includes(n.type)?'':'<small>'+esc(label)+'</small>')+
       '<button type="button" class="or-name" data-open="'+esc(n.id)+'">'+esc(heading)+
-      (n.type==='device'?' <span class="or-name-kind">('+esc(t().device)+')</span>':
+      (n.type==='device'||n.type==='gateway'?' <span class="or-name-kind">('+esc(n.type==='gateway'?t().gateway:t().device)+')</span>':
         n.type==='service' && host?' <span class="or-name-kind">('+esc(host)+')</span>':'')+'</button>'+titleExtra+'</div>'+
       (n.type==='device'||n.type==='gateway'?healthBadge(s,temperature):n.type!=='site'?badge(s):'')+
       '</div>'+body+'</article>';

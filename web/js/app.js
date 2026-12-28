@@ -1395,12 +1395,14 @@ function topologyComponentEvidence(device){
     collection:collectorDataEvidence(device, name).state}));
 }
 
-function resourceRing(value, label){
+function resourceRing(value, label, emptyLabel = '—', hint = ''){
   const numeric = finiteNumber(value);
   const known = numeric !== null && numeric >= 0;
   const percent = known ? clamp(numeric, 0, 100) : null;
   const tone = usageBand(percent);
-  return `<div class="resource-ring" style="--ring-value:${known ? percent : 0}%;--ring-color:var(--${tone === 'unknown' ? 'neutral' : tone === 'low' ? 'ok' : tone === 'medium' ? 'warn' : 'danger'})" aria-label="${escapeHtml(label)} ${known ? `${Math.round(percent)}%` : '未知'}"><strong>${known ? `${Math.round(percent)}%` : '—'}</strong><span>${escapeHtml(label)}</span></div>`;
+  const display = known ? `${Math.round(percent)}%` : emptyLabel;
+  const description = !known && hint ? `${label} ${display}，${hint}` : `${label} ${known ? display : emptyLabel === '—' ? '未知' : display}`;
+  return `<div class="resource-ring" style="--ring-value:${known ? percent : 0}%;--ring-color:var(--${tone === 'unknown' ? 'neutral' : tone === 'low' ? 'ok' : tone === 'medium' ? 'warn' : 'danger'})" aria-label="${escapeHtml(description)}"${!known && hint ? ` title="${escapeHtml(hint)}"` : ''}><strong>${escapeHtml(display)}</strong><span>${escapeHtml(label)}</span></div>`;
 }
 
 function clientFunctionName(device){
@@ -1978,6 +1980,24 @@ function unifiStorageUsage(capability){
     usedText: used === null || total === null ? '未采集' : `${formatBytes(used)} / ${formatBytes(total)}`,
     percentMarkup: percent === null ? '未采集' : resourceBar(percent, '存储使用率')
   };
+}
+
+function unifiGatewayDiskUsage(unifi){
+  const storage = safeObject(unifi?.storage);
+  const media = ['hdd', 'ssd', 'nvme', 'sata_ssd', 'tf'].map(key => storage[key])
+    .filter(value => value && typeof value === 'object');
+  const unavailable = value => value.supported === 'unsupported' || value.supported === false ||
+    ['not_present', 'not_populated'].includes(value.present);
+  const observed = media.filter(value => !unavailable(value) && value.observed === true &&
+    finiteNumber(value.usage_percent) !== null && value.usage_percent >= 0 && value.usage_percent <= 100);
+  if(observed.length === 1) return {percent:observed[0].usage_percent, unavailable:false};
+  if(observed.length > 1 && observed.every(value => finiteNumber(value.used_bytes) !== null && value.used_bytes >= 0 &&
+    finiteNumber(value.filesystem_total_bytes) !== null && value.filesystem_total_bytes > 0)){
+    const used = observed.reduce((sum, value) => sum + value.used_bytes, 0);
+    const total = observed.reduce((sum, value) => sum + value.filesystem_total_bytes, 0);
+    if(used <= total) return {percent:used / total * 100, unavailable:false};
+  }
+  return {percent:null, unavailable:media.length > 0 && media.every(unavailable)};
 }
 
 function unifiStorageRows(unifi){
@@ -2715,7 +2735,7 @@ function renderDashboard(view){
     byId('dashboard').hidden = false;
     byId('pageState').hidden = true;
     renderGlobalOverview(view.devices || []);
-    if(window.HardwareOrbit) window.HardwareOrbit.render(view.document, {buildViewModel, resourceRing, topologyComponentEvidence, cpuTemperatureValue, formatCelsius});
+    if(window.HardwareOrbit) window.HardwareOrbit.render(view.document, {buildViewModel, resourceRing, topologyComponentEvidence, cpuTemperatureValue, formatCelsius, unifiGatewayDiskUsage, formatBytes});
     else window.HardwareTopology?.render(view.document, {buildViewModel, resourceRing, topologyComponentEvidence});
     applyPageVisibility();
     return;
@@ -3623,6 +3643,7 @@ const exported = {
   unifiRPSSectionVisible,
   unifiRPSMarkup,
   unifiStorageRows,
+  unifiGatewayDiskUsage,
   unifiStorageMarkup,
   fittedFontSize,
   formatBytes,
