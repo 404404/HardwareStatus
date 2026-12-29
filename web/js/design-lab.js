@@ -1,20 +1,24 @@
 /* Preview only. All designs use the existing dashboard projection and controls. */
 (function(){
   'use strict';
-  const designs=['classic','homelab','glass','fusion','liquid-glass'];
-  const labels={classic:'A · Classic',homelab:'B · HomeLab',glass:'C · Glass',fusion:'D · Fusion','liquid-glass':'E · Liquid Glass'};
+  const designs=['classic','homelab','glass','fusion','liquid-glass','neutral-glass','refractive-glass','optical-glass','web-liquid-glass'];
+  const labels={classic:'A · Classic',homelab:'B · HomeLab',glass:'C · Glass',fusion:'D · Fusion','liquid-glass':'E · Liquid Glass',
+    'neutral-glass':'F · Neutral Glass','refractive-glass':'G · Refractive Glass','optical-glass':'H · Optical Glass','web-liquid-glass':'Liquid Glass · Web'};
   const scenarios=['normal','offline','hot','memory','disk-na','long-name','multi-ip','dual-wan','same-service','wallpaper-dark','wallpaper-light','wallpaper-complex'];
   const storage='hardwarestatus.designLab.v1';
   const params=new URLSearchParams(location.search);
   let saved={};
   try { saved=JSON.parse(localStorage.getItem(storage)||'{}'); } catch(_e){}
   const choose=(value,allowed,fallback)=>allowed.includes(value)?value:fallback;
-  let design=choose(params.get('design'),designs,choose(saved.design,designs,'fusion'));
+  let productMode='auto';
+  try{productMode=choose(localStorage.getItem('hardwarestatus.materialMode'),['auto','classic','liquid'], 'auto');}catch(_e){}
+  productMode=choose(params.get('mode'),['auto','classic','liquid'],productMode);
+  let design=choose(params.get('design'),designs,productMode==='classic'?'classic':'web-liquid-glass');
   let view=choose(params.get('view'),['cards','topology'],null);
   let motion=typeof saved.motion==='boolean'?saved.motion: false;
   let shared=typeof saved.shared==='boolean'?saved.shared:true;
   let scenario=choose(params.get('scenario'),scenarios,'normal');
-  const presets=['subtle','balanced','crystal'], scenes=['original','lightfield'];
+  const presets=['subtle','balanced','crystal'], scenes=['original','lightfield','optics-grid'];
   let preset=choose(params.get('material'),presets,choose(saved.preset,presets,'balanced'));
   let scene=choose(params.get('scene'),scenes,choose(saved.scene,scenes,'original'));
   const html=document.documentElement;
@@ -31,6 +35,7 @@
   }
   function url(){
     const u=new URL(location.href);u.searchParams.set('design',design);
+    if(u.searchParams.has('mode'))u.searchParams.set('mode',productMode);
     if(view)u.searchParams.set('view',view);
     if(scenario!=='normal')u.searchParams.set('scenario',scenario);else u.searchParams.delete('scenario');
     if(design==='liquid-glass')u.searchParams.set('material',preset);else u.searchParams.delete('material');
@@ -39,7 +44,12 @@
   }
   function setView(v){view=v;url();}
   function setDesign(d){if(!designs.includes(d))return;design=d;paint();save();url();sync();}
-  window.HardwareDesign={initialView:view,setView};
+  window.HardwareDesign={initialView:view,setView,setProductMode(mode){
+    if(!['auto','classic','liquid'].includes(mode))return;
+    productMode=mode;try{localStorage.setItem('hardwarestatus.materialMode',mode);}catch(_e){}
+    setDesign(mode==='classic'?'classic':'web-liquid-glass');
+    window.dispatchEvent(new CustomEvent('hardware-material-mode',{detail:mode}));
+  },getProductMode:()=>productMode};
   paint();
   html.classList.toggle('lab-low-power',(navigator.deviceMemory>0 && navigator.deviceMemory<=2) || (navigator.hardwareConcurrency>0 && navigator.hardwareConcurrency<=2));
   document.addEventListener('visibilitychange',()=>html.classList.toggle('lab-paused',document.hidden));
@@ -102,7 +112,7 @@
       '<section class="lab-materials" hidden><strong data-zh="玻璃材质" data-en="Glass material"></strong><div class="lab-material-options">'+presets.map(p=>'<button type="button" data-preset="'+p+'">'+p[0].toUpperCase()+p.slice(1)+'</button>').join('')+'</div></section>'+
       '<label><input type="checkbox" data-motion> <span data-zh="动态连线" data-en="Animated links"></span></label>'+
       '<label><input type="checkbox" data-shared> <span data-zh="使用共享背景" data-en="Use shared background"></span></label>'+
-      '<label><span data-zh="对照背景" data-en="Comparison background"></span><select data-scene><option value="original" data-zh="原有背景" data-en="Original"></option><option value="lightfield" data-zh="光影背景" data-en="Light field"></option></select></label>'+
+      '<label><span data-zh="对照背景" data-en="Comparison background"></span><select data-scene><option value="original" data-zh="原有背景" data-en="Original"></option><option value="lightfield" data-zh="光影背景" data-en="Light field"></option><option value="optics-grid" data-zh="光学校验网格" data-en="Optical test grid"></option></select></label>'+
       '<label class="lab-scenario-label"><span data-zh="合成测试场景" data-en="Synthetic test scenario"></span><select data-scenario>'+scenarios.map(s=>'<option value="'+s+'">'+s+'</option>').join('')+'</select></label>'+
       '<div class="lab-dialog-actions"><button type="button" data-copy data-zh="复制方案链接" data-en="Copy link"></button><button type="button" data-reset data-zh="重置本机偏好" data-en="Reset local preferences"></button><button type="button" data-full data-zh="拓扑全屏" data-en="Fullscreen topology"></button></div><p class="lab-message" role="status"></p>';
     document.body.append(dialog);sync();
@@ -115,7 +125,7 @@
     dialog.querySelector('[data-motion]').onchange=e=>{motion=e.target.checked;paint();save();};
     dialog.querySelector('[data-shared]').onchange=e=>{shared=e.target.checked;paint();save();};
     dialog.querySelector('[data-scenario]').onchange=e=>{scenario=e.target.value;paint();url();document.getElementById('refreshButton')?.click();};
-    dialog.querySelector('[data-reset]').onclick=()=>{motion=false;shared=true;scenario='normal';preset='balanced';scene='original';setDesign('fusion');paint();save();url();document.getElementById('refreshButton')?.click();};
+    dialog.querySelector('[data-reset]').onclick=()=>{motion=false;shared=true;scenario='normal';preset='balanced';scene='original';window.HardwareDesign.setProductMode('auto');paint();save();url();document.getElementById('refreshButton')?.click();};
     dialog.querySelector('[data-copy]').onclick=async()=>{
       url();let ok=false;
       try{await navigator.clipboard.writeText(location.href);ok=true;}catch(_e){

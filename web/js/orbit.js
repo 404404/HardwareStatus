@@ -301,7 +301,7 @@
     canvasNodes=visibleNodes;
     const cards=visibleNodes.map((item,index)=>{
       const markup=item.n ? card(item.n,item.parent?.n?.id||'',item.site) :
-        '<div class="or-card or-canvas-internet">'+icon('internet')+'<strong>'+esc(t().internet)+'</strong></div>';
+        '<div class="or-card or-canvas-internet"><strong>'+esc(t().internet)+'</strong></div>';
       const toggle=item.fold?'<button type="button" class="or-edge-toggle" data-fold="'+esc(item.fold)+'" aria-expanded="'+
         (!folded.has(item.fold))+'" aria-label="'+esc(folded.has(item.fold)?t().expandNode:t().collapseNode)+'">'+
         icon(folded.has(item.fold)?'plus':'minus')+'</button>':'';
@@ -356,25 +356,13 @@
     stage.style.setProperty('--or-toggle-scale',Math.min(1.7,1/camera.scale));
     canvasViewport.querySelector('.or-zoom-value').textContent=Math.round(camera.scale*100)+'%';
   }
-  function fitCanvas(preferReadable = false){
+  function fitCanvas(){
     if(!canvasViewport || !canvasBounds.width || !canvasBounds.height) return;
     const w=canvasViewport.clientWidth, h=canvasViewport.clientHeight;
     if(!w || !h) return;
     camera.scale=Math.min(1,Math.max(.02,Math.min((w-32)/canvasBounds.width,(h-32)/canvasBounds.height)));
-    // Keep labels readable on entry; the fit control still shows the whole graph.
-      if (preferReadable && document.documentElement.dataset.design !== 'classic') {
-        camera.scale = Math.max(0.95, camera.scale);
-      }
-      camera.x=(w-canvasBounds.width*camera.scale)/2;
+    camera.x=(w-canvasBounds.width*camera.scale)/2;
     camera.y=(h-canvasBounds.height*camera.scale)/2;
-      if (preferReadable && document.documentElement.dataset.design !== 'classic') {
-        const viewport = document.querySelector('.or-canvas');
-        const firstGateway = viewport?.querySelector('.or-canvas-node[data-kind="gateway"]');
-        camera.y = Math.max(18, camera.y);
-        if (viewport?.clientWidth < 640 && firstGateway) {
-          camera.x = 16 - firstGateway.offsetLeft * camera.scale;
-        }
-      }
     camera.autoFit=true;
     applyCamera();
   }
@@ -450,7 +438,7 @@
       }
       foldAnchor=null;
     }
-    if(camera.autoFit) fitCanvas(true);
+    if(camera.autoFit) fitCanvas();
     else {
       camera.x+=(size.width-viewportSize.width)/2;
       camera.y+=(size.height-viewportSize.height)/2;
