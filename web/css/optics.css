@@ -64,6 +64,13 @@ html[data-optics-kind="webgl"] body.orbit-ui > .wrapper {
 }
 html[data-optics-kind="webgl"] .or-canvas .or-canvas-stage { z-index:1; }
 html[data-optics-kind="webgl"] .or-canvas .or-canvas-controls { z-index:2; }
+/* Classic and accessibility fallbacks must not retain the glass compositor cost. */
+html:is([data-design="classic"],[data-optics-kind="classic"]) .orbit-ui :is(.or-card,.or-stat) {
+  -webkit-backdrop-filter:none!important; backdrop-filter:none!important;
+}
+html:is([data-design="classic"],[data-optics-kind="classic"]) .orbit-ui .or-card {
+  background:var(--or-surface)!important;
+}
 html:not([data-optics-kind="webgl"]) .optics-shared-canvas { display:none; }
 body:has(#devicesPage[hidden]) .optics-shared-canvas { display:none; }
 html[data-optics-disabled] .opt-edge { display:none!important; }
