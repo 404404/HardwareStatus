@@ -987,5 +987,30 @@ class ServerStateSnapshotTests(unittest.TestCase):
                 self.create_snapshot([("data", self.data)], self.archive, True)
 
 
+
+class NilOrphanedDevicesTests(unittest.TestCase):
+    def test_go_nil_orphan_slice_is_valid_but_missing_or_malformed_is_rejected(self):
+        document = state_fixture(device_count=1, orphan_count=0)
+        document["orphaned_devices"] = None
+        self.assertTrue(MODULE._is_device_v2_state_document(document))
+        MODULE._validate_json_file("state-v2.json", json.dumps(document).encode(), allow_selected_device_v2=True)
+        for invalid in ("invalid", {}, 0):
+            document["orphaned_devices"] = invalid
+            self.assertFalse(MODULE._is_device_v2_state_document(document))
+            with self.assertRaises(MODULE.SnapshotError):
+                MODULE._validate_json_file("state-v2.json", json.dumps(document).encode(), allow_selected_device_v2=True)
+        del document["orphaned_devices"]
+        self.assertFalse(MODULE._is_device_v2_state_document(document))
+        with self.assertRaises(MODULE.SnapshotError):
+            MODULE._validate_json_file("state-v2.json", json.dumps(document).encode(), allow_selected_device_v2=True)
+
+    def test_nil_orphans_do_not_bypass_secret_checks(self):
+        document = state_fixture(device_count=1, orphan_count=0)
+        document["orphaned_devices"] = None
+        document["devices"][0]["password"] = "synthetic-test-value"
+        with self.assertRaises(MODULE.SnapshotError):
+            MODULE._validate_json_file("state-v2.json", json.dumps(document).encode(), allow_selected_device_v2=True)
+
+
 if __name__ == "__main__":
     unittest.main()
