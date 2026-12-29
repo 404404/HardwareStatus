@@ -15,11 +15,15 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	_ "golang.org/x/image/webp"
 )
 
 const maxBackgroundBytes = 20 << 20
 const maxBackgroundSide = 3840
 const maxBackgroundPixels = 16000000
+
+// Bound concurrent image decoding to limit peak memory during uploads.
+var backgroundUploadSlots = make(chan struct{}, 2)
 
 func backgroundDimensionsOK(width, height int) bool {
 	return width > 0 && height > 0 && width <= maxBackgroundSide && height <= maxBackgroundSide &&
@@ -156,14 +160,34 @@ func (a *App) getBackground(c *gin.Context) {
 	c.Data(http.StatusOK, mediaType, data)
 }
 
+func validBackgroundImage(data []byte) bool {
+	mediaType, ok := backgroundMediaType(data)
+	if !ok {
+		return false
+	}
+	decoded, format, err := image.Decode(bytes.NewReader(data))
+	if err != nil || !backgroundDimensionsOK(decoded.Bounds().Dx(), decoded.Bounds().Dy()) {
+		return false
+	}
+	return (mediaType == "image/png" && format == "png") ||
+		(mediaType == "image/jpeg" && format == "jpeg") ||
+		(mediaType == "image/webp" && format == "webp")
+}
+
 func (a *App) putBackground(c *gin.Context) {
+	select {
+	case backgroundUploadSlots <- struct{}{}:
+		defer func() { <-backgroundUploadSlots }()
+	case <-c.Request.Context().Done():
+		return
+	}
 	reader := http.MaxBytesReader(c.Writer, c.Request.Body, maxBackgroundBytes)
 	data, err := io.ReadAll(reader)
 	if err != nil {
 		c.Status(http.StatusRequestEntityTooLarge)
 		return
 	}
-	if _, ok := backgroundMediaType(data); !ok {
+	if !validBackgroundImage(data) {
 		c.Status(http.StatusBadRequest)
 		return
 	}

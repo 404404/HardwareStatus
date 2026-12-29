@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -109,5 +111,45 @@ func TestWebPBackgroundColorProfile(t *testing.T) {
 	}
 	if _, ok := backgroundMediaType(makeWebP(make([]byte, (1<<20)+1))); ok {
 		t.Fatal("oversized profile accepted")
+	}
+}
+
+// All images here are generated synthetic fixtures.
+func TestBackgroundRequiresCompleteImageDecode(t *testing.T) {
+	var pngData, jpegData bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 3, 3))
+	if err := png.Encode(&pngData, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := jpeg.Encode(&jpegData, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	webpData, err := base64.StdEncoding.DecodeString("UklGRh4AAABXRUJQVlA4TBEAAAAvAoAAAAdQraIUr/+BiOh/AAA=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"png": pngData.Bytes(), "jpeg": jpegData.Bytes(), "webp": webpData} {
+		t.Run(name, func(t *testing.T) {
+			if !validBackgroundImage(data) {
+				t.Fatal("valid image rejected")
+			}
+			truncated := append([]byte(nil), data...)
+			if name == "webp" {
+				for i := len(truncated) / 2; i < len(truncated); i++ {
+					truncated[i] = 0
+				}
+			} else {
+				truncated = truncated[:len(truncated)-2]
+			}
+			if validBackgroundImage(truncated) {
+				t.Fatal("corrupt image accepted")
+			}
+		})
+	}
+	if _, ok := backgroundMediaType(pngData.Bytes()[:33]); !ok {
+		t.Fatal("synthetic truncated PNG must pass the header check")
+	}
+	if validBackgroundImage(pngData.Bytes()[:33]) {
+		t.Fatal("truncated PNG header accepted")
 	}
 }
