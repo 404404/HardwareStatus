@@ -583,6 +583,7 @@
     const legacy=document.getElementById('legacyDeviceOverview'), warning=document.getElementById('topologyWarning');
     controls.hidden=true; old.hidden=true; legacy.hidden=active;
     warning.hidden=!data?.topology_error;
+    warning.textContent=state.lang==='en' ? 'Invalid topology. Showing the device list.' : '拓扑配置无效，已显示设备列表。';
     if(!active){lastBody='';return;}
     if(!root.firstElementChild) header();
     model=buildModel(); update();

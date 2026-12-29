@@ -2,6 +2,27 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const topology = require('./topology.js');
 
+test('collector priority selects a healthy source without hiding an observed outage', () => {
+  const node = {type:'gateway',collector:'unifi',target_id:'gateway-a',
+    bindings:[{device_id:'source-a'},{device_id:'source-b'}]};
+  const make = id => ({device_id:id,client_type:'virtual',status:'online',
+    collection_context:{collectors:{unifi:{target_id:'gateway-a'}}},
+    unifi:{configured:true,api:{telemetry:{identity:{status:'online'}}}}});
+  const primary=make('source-a'), secondary=make('source-b');
+  assert.equal(topology.sourceFor(node,[primary,secondary]).device.device_id,'source-a');
+  primary.unifi.error={code:'transport_error'};
+  assert.equal(topology.sourceFor(node,[primary,secondary]).device.device_id,'source-b');
+  delete primary.unifi.error;
+  primary.unifi.api.telemetry.identity.status='offline';
+  const outage=topology.sourceFor(node,[primary,secondary]);
+  assert.equal(outage.device.device_id,'source-a');
+  assert.equal(outage.state,'offline');
+  primary.stale=true;
+  assert.equal(topology.sourceFor(node,[primary,secondary]).device.device_id,'source-b');
+  secondary.collection_context.collectors.unifi.target_id='gateway-b';
+  assert.equal(topology.sourceFor(node,[primary,secondary]).state,'stale');
+});
+
 test('rates distinguish unknown and zero and use decimal bits', () => {
   assert.equal(topology.rate(null), '—');
   assert.equal(topology.rate(0), '0 bps');

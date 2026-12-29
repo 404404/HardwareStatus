@@ -52,7 +52,10 @@
       return target ? {domain:target, state:target.stale ? 'stale' : target.state} : {state:'unknown'};
     }
     const byID = new Map(array(servers).map(device => [device.device_id, device]));
-    let stale = null;
+    let fallback = null, fallbackRank = Infinity;
+    const remember = (candidate, rank) => {
+      if(rank < fallbackRank){ fallback = candidate; fallbackRank = rank; }
+    };
     for(const binding of array(node.bindings)){
       const device = byID.get(binding.device_id);
       if(!device) continue;
@@ -64,7 +67,7 @@
       }
       if(Array.isArray(device.configured_collectors) && !device.configured_collectors.includes(node.collector)){
         const candidate = {device, domain, state:'disabled'};
-        if(!stale) stale = candidate;
+        remember(candidate, 3);
         continue;
       }
       if(!Object.keys(domain).length) continue;
@@ -87,10 +90,13 @@
       const old = device.stale === true || ['stale','offline','never_seen','disabled','identity_error'].includes(device.status) ||
         domain.stale === true || status === 'stale';
       const candidate = {device, domain, state: old && !['disabled','unsupported'].includes(state) ? 'stale' : state};
-      if(!old) return candidate;
-      if(!stale) stale = candidate;
+      // A failed collector must not hide a healthy secondary source. An
+      // explicitly reported target outage remains a valid observation.
+      const unconfigured = domain.configured === false || status === 'not_configured' || error === 'not_configured';
+      if(!old && !unconfigured && !['failed','unknown'].includes(state)) return candidate;
+      remember(candidate, unconfigured ? 3 : old ? 2 : 1);
     }
-    return stale || {state:'unknown'};
+    return fallback || {state:'unknown'};
   }
 
   // Registry devices without an explicit physical node remain visible without

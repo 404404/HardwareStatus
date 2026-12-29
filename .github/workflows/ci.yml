@@ -193,7 +193,8 @@ jobs:
       - run: find web -type f -name '*.js' -print0 | xargs -0 -n1 node --check
       - run: node --check scripts/browser_dashboard_qualification.mjs
       - run: node --check scripts/browser_topology_qualification.mjs
-      - run: node --test web/js/app.test.js web/js/topology.test.js
+      - run: node --check scripts/browser_core_preview.mjs
+      - run: node --test web/js/app.test.js web/js/topology.test.js web/js/background.test.js web/js/multi-device-contract.test.js
       - name: Validate the isolated six-Physical/six-Virtual preview fixture
         run: python3 -m unittest scripts.tests.test_preview_dashboard_fixtures -v
       - name: Install pinned Playwright and Chromium outside the source tree

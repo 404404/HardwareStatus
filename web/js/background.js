@@ -29,9 +29,8 @@
   const status = document.getElementById('backgroundStatus');
   const preview = document.getElementById('backgroundPreview');
   const close = document.getElementById('backgroundClose');
-  const token = document.getElementById('backgroundToken');
   const migrate = document.getElementById('backgroundMigrate');
-  if(!button || !dialog || !input || !choose || !reset || !status || !preview || !close || !token || !migrate) return;
+  if(!button || !dialog || !input || !choose || !reset || !status || !preview || !close || !migrate) return;
 
   let objectUrl = null, busy = false, epoch = 0, etag = null, legacy = null;
   let channel;
@@ -129,15 +128,12 @@
   function notify(){ try { channel?.postMessage('updated'); } catch(_error){} }
   async function publish(blob){
     const headers = {'Content-Type':blob.type || 'application/octet-stream'};
-    if(token.value) headers['X-Admin-Token'] = token.value;
     const response = await fetch('/api/background', {method:'PUT', headers, body:blob});
     if(!response.ok) throw new Error(String(response.status));
     etag = null; apply(blob); migrate.hidden = true; notify();
   }
   function failure(error){
     if(error instanceof ImageError) return error.message;
-    if(error?.message === '401') return '请填写有效的管理令牌后重试。';
-    if(error?.message === '503') return '请先在服务端配置管理令牌。';
     return '背景保存失败，请检查服务端状态后重试。';
   }
   button.addEventListener('click', () => {
@@ -145,7 +141,6 @@
     dialog.showModal();
   });
   close.addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => { token.value = ''; });
   dialog.addEventListener('click', event => { if(event.target === dialog) dialog.close(); });
   choose.addEventListener('click', () => input.click());
   input.addEventListener('change', async () => {
@@ -171,8 +166,7 @@
     if(busy) return;
     ++epoch; setBusy(true);
     try {
-      const headers = token.value ? {'X-Admin-Token':token.value} : {};
-      const response = await fetch('/api/background', {method:'DELETE', headers});
+      const response = await fetch('/api/background', {method:'DELETE'});
       if(!response.ok) throw new Error(String(response.status));
       etag = null; apply(null); notify();
       status.textContent = '已为所有设备恢复默认背景。';

@@ -897,6 +897,7 @@ class ServerStateSnapshotTests(unittest.TestCase):
     def test_multiple_device_v2_state_files_are_rejected_as_ambiguous(self):
         custom_state_path = self.data / "configured-device-state"
         custom_state_path.write_bytes((self.data / "state-v2.json").read_bytes())
+        custom_state_path.chmod(0o600)
         with self.assertRaisesRegex(MODULE.SnapshotError, "multiple Device v2 persistence files"):
             self.create_snapshot([("data", self.data)], self.archive, True)
 

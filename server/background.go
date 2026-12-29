@@ -10,7 +10,9 @@ import (
 	_ "image/png"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -104,6 +106,26 @@ func backgroundMediaType(data []byte) (string, bool) {
 }
 
 func (a *App) backgroundPath() string { return a.opts.PersistencePath + ".background" }
+
+// Background changes require no administrator token. Reject cross-origin browser
+// writes so a page on another site cannot change the shared background.
+func backgroundWriteOrigin(c *gin.Context) {
+	if strings.EqualFold(c.GetHeader("Sec-Fetch-Site"), "cross-site") {
+		c.AbortWithStatus(http.StatusForbidden)
+		return
+	}
+	origins := c.Request.Header.Values("Origin")
+	if len(origins) > 0 {
+		origin, err := url.Parse(origins[0])
+		if len(origins) != 1 || err != nil || (origin.Scheme != "http" && origin.Scheme != "https") ||
+			origin.Host == "" || !strings.EqualFold(origin.Host, c.Request.Host) || origin.User != nil ||
+			origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+	}
+	c.Next()
+}
 
 func (a *App) getBackground(c *gin.Context) {
 	a.backgroundMu.RLock()

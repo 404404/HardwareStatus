@@ -16,16 +16,16 @@ import (
 
 func TestSharedBackground(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	a := &App{opts: Options{PersistencePath: filepath.Join(t.TempDir(), "state"), AdminToken: "synthetic-test-token"}}
+	a := &App{opts: Options{PersistencePath: filepath.Join(t.TempDir(), "state"), AdminToken: "example"}}
 	router := a.router()
 	var imageData bytes.Buffer
 	if err := png.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
-		t.Fatal("fixture")
+		t.Fatal("encode synthetic image")
 	}
-	request := func(method, path string, body []byte, token, etag string) *httptest.ResponseRecorder {
+	request := func(method, path string, body []byte, origin, etag string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, bytes.NewReader(body))
-		if token != "" {
-			req.Header.Set("X-Admin-Token", token)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
 		}
 		if etag != "" {
 			req.Header.Set("If-None-Match", etag)
@@ -35,37 +35,40 @@ func TestSharedBackground(t *testing.T) {
 		return res
 	}
 	if request("GET", "/json/background", nil, "", "").Code != http.StatusNotFound {
-		t.Fatal("missing background")
+		t.Fatal("initial background should be absent")
 	}
-	if request("PUT", "/api/background", imageData.Bytes(), "", "").Code != http.StatusUnauthorized {
-		t.Fatal("authentication")
+	if request("PUT", "/api/background", imageData.Bytes(), "https://other.example.invalid", "").Code != http.StatusForbidden {
+		t.Fatal("cross-origin writes should be rejected")
 	}
-	if request("PUT", "/api/background", []byte("<svg/>"), "synthetic-test-token", "").Code != http.StatusBadRequest {
-		t.Fatal("invalid image accepted")
+	if request("PUT", "/api/background", []byte("<svg/>"), "", "").Code != http.StatusBadRequest {
+		t.Fatal("invalid images should be rejected")
 	}
-	if request("PUT", "/api/background", imageData.Bytes(), "synthetic-test-token", "").Code != http.StatusNoContent {
-		t.Fatal("upload")
+	if request("PUT", "/api/background", imageData.Bytes(), "http://example.com", "").Code != http.StatusNoContent {
+		t.Fatal("same-origin upload without a token should succeed")
 	}
 	got := request("GET", "/json/background", nil, "", "")
 	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), imageData.Bytes()) || got.Header().Get("Content-Type") != "image/png" {
-		t.Fatal("read")
+		t.Fatal("shared image should be readable")
 	}
 	etag := got.Header().Get("ETag")
 	if etag == "" || request("GET", "/json/background", nil, "", etag).Code != http.StatusNotModified {
-		t.Fatal("conditional read")
+		t.Fatal("conditional read should use the image ETag")
 	}
 	info, err := os.Stat(a.backgroundPath())
 	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatal("file permissions")
+		t.Fatal("background file permissions")
 	}
-	if request("DELETE", "/api/background", nil, "", "").Code != http.StatusUnauthorized {
-		t.Fatal("delete authentication")
+	if request("DELETE", "/api/background", nil, "null", "").Code != http.StatusForbidden {
+		t.Fatal("opaque origin should be rejected")
 	}
-	if request("DELETE", "/api/background", nil, "synthetic-test-token", "").Code != http.StatusNoContent {
-		t.Fatal("delete")
+	if request("DELETE", "/api/background", nil, "", "").Code != http.StatusNoContent {
+		t.Fatal("local client reset without a token should succeed")
 	}
 	if request("GET", "/json/background", nil, "", "").Code != http.StatusNotFound {
-		t.Fatal("deleted background")
+		t.Fatal("background should be removed")
+	}
+	if request("GET", "/api/config", nil, "", "").Code != http.StatusUnauthorized {
+		t.Fatal("other administrative endpoints must remain protected")
 	}
 }
 
