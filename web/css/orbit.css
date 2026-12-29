@@ -604,7 +604,7 @@ html.has-custom-background.orbit-embedded body.light {
 .or-cpu-temp { color:var(--or-muted); font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 @media (min-width:601px) {
   .or-single-row-upstream .or-card-upstream > .or-gateway:only-child {
-    flex:none; height:calc(2 * var(--or-card-row-height, 130px)); min-height:0;
+    flex:none; height:auto; min-height:calc(2 * var(--or-card-row-height, 130px));
   }
 }
 

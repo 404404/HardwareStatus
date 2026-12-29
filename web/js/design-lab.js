@@ -114,7 +114,7 @@
       '<label><input type="checkbox" data-shared> <span data-zh="使用共享背景" data-en="Use shared background"></span></label>'+
       '<label><span data-zh="对照背景" data-en="Comparison background"></span><select data-scene><option value="original" data-zh="原有背景" data-en="Original"></option><option value="lightfield" data-zh="光影背景" data-en="Light field"></option><option value="optics-grid" data-zh="光学校验网格" data-en="Optical test grid"></option></select></label>'+
       '<label class="lab-scenario-label"><span data-zh="合成测试场景" data-en="Synthetic test scenario"></span><select data-scenario>'+scenarios.map(s=>'<option value="'+s+'">'+s+'</option>').join('')+'</select></label>'+
-      '<div class="lab-dialog-actions"><button type="button" data-copy data-zh="复制方案链接" data-en="Copy link"></button><button type="button" data-reset data-zh="重置本机偏好" data-en="Reset local preferences"></button><button type="button" data-full data-zh="拓扑全屏" data-en="Fullscreen topology"></button></div><p class="lab-message" role="status"></p>';
+      '<div class="lab-dialog-actions"><a href="material-lab.html" data-zh="第三方材质实验" data-en="Renderer lab"></a><button type="button" data-copy data-zh="复制方案链接" data-en="Copy link"></button><button type="button" data-reset data-zh="重置本机偏好" data-en="Reset local preferences"></button><button type="button" data-full data-zh="拓扑全屏" data-en="Fullscreen topology"></button></div><p class="lab-message" role="status"></p>';
     document.body.append(dialog);sync();
     openButton.addEventListener('click',()=>{sync();dialog.showModal();});
     dialog.querySelector('[data-close]').onclick=()=>dialog.close();

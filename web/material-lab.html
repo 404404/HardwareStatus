@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>HardwareStatus · 材质实验</title>
+  <link rel="stylesheet" href="css/app.css?v=20261228-2">
+  <link rel="stylesheet" href="css/orbit.css?v=34">
+  <link rel="stylesheet" href="material-lab/vendor/nordify-glass.css">
+  <link rel="stylesheet" href="material-lab/lab.css">
+</head>
+<body class="orbit-ui lab-page">
+  <header class="lab-header">
+    <a href="./?design=classic&amp;view=cards">← 返回 HardwareStatus</a>
+    <h1>玻璃材质实验</h1>
+    <p>相同背景、数据与 Classic 卡片布局。调整参数后，三个渲染器同步更新。</p>
+  </header>
+  <section class="lab-controls" aria-label="实验设置">
+    <div class="lab-control-row">
+      <label>背景 <select id="scene"><option value="light">蓝紫光影</option><option value="grid">折射网格</option><option value="solid">纯色</option><option value="shared">共享背景</option></select></label>
+      <label class="lab-upload">本地图片 <input id="upload" type="file" accept="image/*"></label>
+      <label><input id="light-theme" type="checkbox"> 浅色主题</label>
+      <button id="refresh-data" type="button">模拟数据刷新</button>
+      <button id="reset" type="button">重置参数</button>
+    </div>
+    <div class="lab-control-row"><span>高斯模糊</span><span id="blur-presets" class="lab-presets"><button type="button" data-blur="0">0</button><button type="button" data-blur="4">4</button><button type="button" data-blur="8">8</button><button type="button" data-blur="12">12 px</button></span></div>
+    <div id="sliders" class="lab-sliders"></div>
+    <p id="notice" role="status"></p>
+  </section>
+  <main id="panels" class="lab-panels" aria-label="材质对比"></main>
+  <svg id="lab-defs" width="0" height="0" aria-hidden="true" class="lab-defs"></svg>
+  <script type="module" src="material-lab/lab.js"></script>
+</body>
+</html>
