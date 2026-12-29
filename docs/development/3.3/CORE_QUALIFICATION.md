@@ -44,3 +44,5 @@ Background writes are intentionally available to any reachable client. Enforce p
 ## Separate review pass
 
 The implementation was reviewed separately for credential handling, source identity, fallback behavior, packaging and unchanged UI geometry. The review checked that the new standalone entry point cannot initialize physical host probes, that the client image includes its modules, that unavailable Keystone sources cannot manufacture counts, and that background access changes do not remove authentication from other API routes. Automated checks cover these boundaries. This is a self-review. An independent human review remains open on the Draft PR.
+
+The preview also checks card geometry and ensures the background painting area reaches the document bottom. The body establishes a formatting context to keep the footer margin inside that area.

@@ -1,5 +1,6 @@
 /* The experiment changes surfaces only. All content remains ordinary HTML. */
-body.orbit-ui { min-height:100vh; min-height:100dvh; }
+/* Keep the footer's bottom margin inside the background painting area. */
+body.orbit-ui { display:flow-root; min-height:100vh; min-height:100dvh; }
 html.has-custom-background:not(.lab-default-background) body.orbit-ui { background-attachment:fixed!important; }
 html[data-lab-scene="optics-grid"]:not(.has-custom-background) body.orbit-ui,
 html[data-lab-scene="optics-grid"].lab-default-background body.orbit-ui {
