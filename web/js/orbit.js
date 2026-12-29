@@ -119,7 +119,7 @@
       ['site',w.sites,model.sites.filter(s=>!s.unassignedGroup).length],['device',w.devices,model.entries.filter(e=>e.n.type==='device').length],
       ['service',w.services,model.entries.filter(e=>e.n.type==='service').length],
       ['alert',w.attention,model.entries.filter(e=>isAttention(e.s)).length]
-    ].map(([i,label,count])=>'<div class="or-stat '+(i==='alert'?'or-stat-warn':'')+'"><div><strong>'+count+'</strong><span>'+esc(label)+'</span></div></div>').join('');
+    ].map(([i,label,count])=>'<div class="or-stat '+(i==='alert'&&count>0?'or-stat-warn':'')+'"><div><strong>'+count+'</strong><span>'+esc(label)+'</span></div></div>').join('');
     const views=root.querySelector('.or-views');
     views.setAttribute('aria-label',w.view);
     const viewHTML=[['cards','grid'],['topology','topology']].map(([v,i])=>

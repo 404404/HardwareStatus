@@ -1,0 +1,283 @@
+{
+  "baseline": "b57bd074148cc365784a39ed40dd189a283c291d",
+  "browsers": {
+    "chromium": [
+      {
+        "theme": "dark",
+        "scene": "lightfield",
+        "selectedDistinct": true,
+        "gatewayAligned": true,
+        "gatewayHeights": [
+          204.45,
+          204.45,
+          204.45
+        ],
+        "zeroNeutral": true,
+        "contrast": [
+          7.36,
+          6.79,
+          7.44,
+          4.91
+        ],
+        "geometryMatches": true,
+        "classicHasNoLiquidTokens": true,
+        "errors": 0,
+        "topology": true,
+        "wanSwitch": true,
+        "languageSwitch": true,
+        "customBackground": true,
+        "alertWarning": true
+      },
+      {
+        "theme": "dark",
+        "scene": "original",
+        "selectedDistinct": true,
+        "gatewayAligned": true,
+        "gatewayHeights": [
+          204.45,
+          204.45,
+          204.45
+        ],
+        "zeroNeutral": true,
+        "contrast": [
+          7.36,
+          6.79,
+          7.44,
+          4.91
+        ],
+        "geometryMatches": true,
+        "classicHasNoLiquidTokens": true,
+        "errors": 0
+      },
+      {
+        "theme": "dark",
+        "scene": "optics-grid",
+        "selectedDistinct": true,
+        "gatewayAligned": true,
+        "gatewayHeights": [
+          204.45,
+          204.45,
+          204.45
+        ],
+        "zeroNeutral": true,
+        "contrast": [
+          7.36,
+          6.79,
+          7.44,
+          4.91
+        ],
+        "geometryMatches": true,
+        "classicHasNoLiquidTokens": true,
+        "errors": 0
+      },
+      {
+        "theme": "light",
+        "scene": "lightfield",
+        "selectedDistinct": true,
+        "gatewayAligned": true,
+        "gatewayHeights": [
+          204.45,
+          204.45,
+          204.45
+        ],
+        "zeroNeutral": true,
+        "contrast": [
+          5.47,
+          5.42,
+          5.1,
+          5.09
+        ],
+        "geometryMatches": true,
+        "classicHasNoLiquidTokens": true,
+        "errors": 0,
+        "topology": true,
+        "wanSwitch": true,
+        "languageSwitch": true,
+        "customBackground": true,
+        "alertWarning": true
+      },
+      {
+        "theme": "light",
+        "scene": "original",
+        "selectedDistinct": true,
+        "gatewayAligned": true,
+        "gatewayHeights": [
+          204.45,
+          204.45,
+          204.45
+        ],
+        "zeroNeutral": true,
+        "contrast": [
+          5.47,
+          5.42,
+          5.1,
+          5.09
+        ],
+        "geometryMatches": true,
+        "classicHasNoLiquidTokens": true,
+        "errors": 0
+      },
+      {
+        "theme": "light",
+        "scene": "optics-grid",
+        "selectedDistinct": true,
+        "gatewayAligned": true,
+        "gatewayHeights": [
+          204.45,
+          204.45,
+          204.45
+        ],
+        "zeroNeutral": true,
+        "contrast": [
+          5.47,
+          5.42,
+          5.1,
+          5.09
+        ],
+        "geometryMatches": true,
+        "classicHasNoLiquidTokens": true,
+        "errors": 0
+      }
+    ],
+    "webkit": [
+      {
+        "theme": "dark",
+        "scene": "lightfield",
+        "selectedDistinct": true,
+        "gatewayAligned": true,
+        "gatewayHeights": [
+          204.45,
+          204.45,
+          204.45
+        ],
+        "zeroNeutral": true,
+        "contrast": [
+          7.36,
+          6.79,
+          7.44,
+          4.91
+        ],
+        "geometryMatches": true,
+        "classicHasNoLiquidTokens": true,
+        "errors": 0,
+        "topology": true,
+        "wanSwitch": true,
+        "languageSwitch": true,
+        "customBackground": true,
+        "alertWarning": true
+      },
+      {
+        "theme": "dark",
+        "scene": "original",
+        "selectedDistinct": true,
+        "gatewayAligned": true,
+        "gatewayHeights": [
+          204.45,
+          204.45,
+          204.45
+        ],
+        "zeroNeutral": true,
+        "contrast": [
+          7.36,
+          6.79,
+          7.44,
+          4.91
+        ],
+        "geometryMatches": true,
+        "classicHasNoLiquidTokens": true,
+        "errors": 0
+      },
+      {
+        "theme": "dark",
+        "scene": "optics-grid",
+        "selectedDistinct": true,
+        "gatewayAligned": true,
+        "gatewayHeights": [
+          204.45,
+          204.45,
+          204.45
+        ],
+        "zeroNeutral": true,
+        "contrast": [
+          7.36,
+          6.79,
+          7.44,
+          4.91
+        ],
+        "geometryMatches": true,
+        "classicHasNoLiquidTokens": true,
+        "errors": 0
+      },
+      {
+        "theme": "light",
+        "scene": "lightfield",
+        "selectedDistinct": true,
+        "gatewayAligned": true,
+        "gatewayHeights": [
+          204.45,
+          204.45,
+          204.45
+        ],
+        "zeroNeutral": true,
+        "contrast": [
+          5.47,
+          5.42,
+          5.1,
+          5.09
+        ],
+        "geometryMatches": true,
+        "classicHasNoLiquidTokens": true,
+        "errors": 0,
+        "topology": true,
+        "wanSwitch": true,
+        "languageSwitch": true,
+        "customBackground": true,
+        "alertWarning": true
+      },
+      {
+        "theme": "light",
+        "scene": "original",
+        "selectedDistinct": true,
+        "gatewayAligned": true,
+        "gatewayHeights": [
+          204.45,
+          204.45,
+          204.45
+        ],
+        "zeroNeutral": true,
+        "contrast": [
+          5.47,
+          5.42,
+          5.1,
+          5.09
+        ],
+        "geometryMatches": true,
+        "classicHasNoLiquidTokens": true,
+        "errors": 0
+      },
+      {
+        "theme": "light",
+        "scene": "optics-grid",
+        "selectedDistinct": true,
+        "gatewayAligned": true,
+        "gatewayHeights": [
+          204.45,
+          204.45,
+          204.45
+        ],
+        "zeroNeutral": true,
+        "contrast": [
+          5.47,
+          5.42,
+          5.1,
+          5.09
+        ],
+        "geometryMatches": true,
+        "classicHasNoLiquidTokens": true,
+        "errors": 0
+      }
+    ]
+  },
+  "contrast_reference": "Representative light and dark card samples, not a guarantee for every custom image",
+  "real_device_qualification": "PENDING"
+}

@@ -1,5 +1,7 @@
 # UI Design Lab
 
+The approved Dashboard design is frozen. See [UI freeze and rollback](UI_FREEZE.md) for the final control styling and verification results.
+
 This preview uses synthetic data and the existing background storage API. It does not connect to collectors or production services. Every material shares the same Classic card structure, fixture and detail routes.
 
 ## Run locally
