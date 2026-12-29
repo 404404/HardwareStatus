@@ -62,6 +62,8 @@ COPY clients/client_config_v1.py /app/client_config_v1.py
 COPY clients/secure_file.py /app/secure_file.py
 COPY clients/device_client_config.py /app/device_client_config.py
 COPY clients/device_client_transport.py /app/device_client_transport.py
+COPY clients/collector_runtime.py /app/collector_runtime.py
+COPY clients/collector_client.py /app/collector_client.py
 COPY clients/host_collector.py /app/host_collector.py
 COPY clients/lucky_collector.py /app/lucky_collector.py
 COPY clients/easytier_collector.py /app/easytier_collector.py

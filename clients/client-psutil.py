@@ -428,6 +428,9 @@ def _run_device_v2(config, extension_collector):
 
 
 def _device_v2_extension_collector(config, arguments):
+    if config.mode == "virtual" and config.unified_collectors is not None:
+        from collector_runtime import build_virtual_collector
+        return build_virtual_collector(config)
     smart_devices = None
     if config.smart_devices is not None:
         smart_devices = [

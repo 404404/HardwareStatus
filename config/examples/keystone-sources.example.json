@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "targets": [
+    {
+      "target_id": "example-keystone",
+      "urls": [
+        "https://keystone-primary.example.invalid/api/status",
+        "https://keystone-backup.example.invalid/api/status"
+      ]
+    }
+  ]
+}

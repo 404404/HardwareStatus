@@ -6,7 +6,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from scripts.collect_keystone_status import collect, validate, project_status, fetch_status
+from scripts.collect_keystone_status import collect, collect_sources, read_sources, validate, project_status, fetch_status
 
 
 class KeystoneStatusTests(unittest.TestCase):
@@ -15,6 +15,55 @@ class KeystoneStatusTests(unittest.TestCase):
         self.doc = {"version": 1, "targets": [{"target_id": "site-a",
             "observed_at": self.now.isoformat(), "state": "running",
             "cameras": {"online": 2, "total": 3}, "components": {"reader": "running"}}]}
+
+    def test_ordered_sources_deduplicate_and_report_unavailable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, output = Path(directory) / "sources", Path(directory) / "output"
+            source.write_text(json.dumps({"version": 1, "targets": [
+                {"target_id": "site-a", "urls": ["https://primary.invalid/api/status", "https://secondary.invalid/api/status"]},
+                {"target_id": "site-b", "urls": ["https://other.invalid/api/status"]}]}))
+            source.chmod(0o600)
+            calls = []
+            def fetch(url, ident, ca):
+                calls.append((url, ident))
+                if "primary" in url or ident == "site-b":
+                    raise OSError("unavailable")
+                return self.doc
+            self.assertEqual(collect_sources(source, output, fetch=fetch), 1)
+            result = json.loads(output.read_text())["targets"]
+            self.assertEqual([t["target_id"] for t in result], ["site-a", "site-b"])
+            self.assertEqual([t["state"] for t in result], ["running", "unknown"])
+            self.assertNotIn("cameras", result[1])
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+            with self.assertRaises(ValueError):
+                collect_sources(source, source, fetch=fetch)
+
+    def test_sources_are_validated_before_any_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, output = Path(directory) / "sources", Path(directory) / "output"
+            source.write_text(json.dumps({"version": 1, "targets": [
+                {"target_id": "site-a", "urls": ["https://first.example.invalid/status"]},
+                {"target_id": "site-a", "urls": ["https://second.example.invalid/status"]}]}))
+            source.chmod(0o600)
+            calls = []
+            with self.assertRaises(ValueError):
+                collect_sources(source, output, fetch=lambda *args: calls.append(args))
+            self.assertEqual(calls, [])
+            self.assertFalse(output.exists())
+            source.write_text('{"version":1,"version":1,"targets":[]}')
+            with self.assertRaises(ValueError):
+                read_sources(source)
+            source.write_text(json.dumps({"version": 1, "targets": [
+                {"target_id": "site-a", "urls": ["https://primary.invalid/api/status"]}]}))
+            source.chmod(0o666)
+            with self.assertRaises(ValueError):
+                read_sources(source)
+            source.chmod(0o600)
+            link = Path(directory) / "link"
+            link.symlink_to(source)
+            with self.assertRaises(OSError):
+                read_sources(link)
 
     def test_export_and_permissions(self):
         with tempfile.TemporaryDirectory() as directory:
