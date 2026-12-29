@@ -4,7 +4,7 @@
 
 候选版本使用 `3.3.0-rc.1-<完整提交 SHA>` 标记成对的 Server 和 Client 镜像。两个镜像必须来自同一提交，且版本、平台和 UniFi Catalog 锁定信息必须匹配。
 
-在 GitHub Actions 手动运行 **Qualify HardwareStatus 3.3 RC**，选择要验证的开发分支。工作流只构建本地镜像，校验镜像标签、配置及镜像层，上传压缩镜像和清单作为短期构建产物。工作流不会推送镜像、创建发行标签或部署生产环境。正式发行仍需单独授权。
+相关变更的 PR 会自动执行资格构建。工作流进入默认分支后，也可在 GitHub Actions 手动运行 **Qualify HardwareStatus 3.3 RC**，选择要验证的开发分支。工作流只构建本地镜像，校验镜像标签、配置及镜像层，上传压缩镜像和清单作为短期构建产物。工作流不会推送镜像、创建发行标签或部署生产环境。正式发行仍需单独授权。
 
 使用清单校验归档 SHA256 后导入镜像。先在隔离环境验证健康接口、客户端身份、数据新鲜度及来源切换。真实采集需使用已核验身份和授权的目标及 TLS 信任材料。合成测试、历史结果和真实现场证据分别记录。
 
@@ -16,7 +16,7 @@
 
 The paired Server and Client images use the tag `3.3.0-rc.1-<full commit SHA>`. Both images must share the same source revision, platform, product version and locked UniFi Catalog identity.
 
-Run **Qualify HardwareStatus 3.3 RC** manually in GitHub Actions for the desired development branch. The workflow builds local images, verifies their labels, configuration and layers, and uploads a compressed image archive and manifest as short-lived artifacts. It does not push images, create release tags or deploy production. Formal publication requires separate authorization.
+Pull requests that change relevant files run qualification automatically. Once the workflow is on the default branch, **Qualify HardwareStatus 3.3 RC** can also be run manually in GitHub Actions for the desired development branch. The workflow builds local images, verifies their labels, configuration and layers, and uploads a compressed image archive and manifest as short-lived artifacts. It does not push images, create release tags or deploy production. Formal publication requires separate authorization.
 
 Verify the archive SHA256 against the manifest before importing. Qualify health, client identity, freshness and source failover in isolation. Live collection requires authorized targets with verified identities and TLS trust. Record synthetic, historical and live evidence separately.
 
