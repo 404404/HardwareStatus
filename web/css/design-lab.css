@@ -1,9 +1,10 @@
-/* Classic inherits the original stylesheet. All visual changes are scoped to the lab designs. */
-.lab-glyph,.lab-stat-glyph,.lab-flow,.lab-fullscreen { display:none; }
+/* Classic supplies the layout and typography for every design. */
+.lab-flow,.lab-fullscreen { display:none; }
 .lab-entry { white-space:nowrap; }
 .lab-dialog {
   color:#edf3fa; background:#202630; border:1px solid #435062; border-radius:16px;
-  width:min(390px,calc(100vw - 24px)); padding:18px; box-shadow:0 16px 55px #0007;
+  width:min(390px,calc(100vw - 24px)); max-height:calc(100dvh - 24px);
+  overflow:auto; padding:18px; box-shadow:0 16px 55px #0007;
 }
 .lab-dialog::backdrop { background:#080d1670; }
 .lab-dialog-head,.lab-dialog-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; }
@@ -14,273 +15,75 @@
 }
 .lab-dialog button:focus-visible,.lab-dialog select:focus-visible { outline:2px solid #79adff; outline-offset:2px; }
 .lab-designs { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
-.lab-designs button[aria-pressed=true] { background:#294565; border-color:#6aa6ff; color:#c9e0ff; }
+.lab-designs button[aria-pressed=true],.lab-materials button[aria-pressed=true] { background:#294565; border-color:#6aa6ff; color:#c9e0ff; }
 .lab-dialog label { display:flex; align-items:center; gap:9px; margin:11px 0; }
 .lab-dialog input { accent-color:#69a4ff; width:18px; height:18px; }
 .lab-dialog .lab-scenario-label { flex-direction:column; align-items:stretch; }
 .lab-current,.lab-message { color:#a9b8cb; font-size:13px; }
 .lab-dialog-actions { flex-wrap:wrap; justify-content:flex-start; }
-.lab-message:empty { display:none; }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) body.orbit-ui {
-  --or-text:#edf3fa; --or-muted:#a7b4c7; --or-faint:#8291a5; --or-accent:#579dff;
-  --or-good:#2cc99a; --or-warn:#f5ad42; --or-bad:#f06a76; --or-line:#43566c;
-  --lab-radius:15px; --lab-icon:#91b6e8; --lab-glass:blur(12px);
+.lab-message:empty,.lab-materials[hidden] { display:none; }
+.lab-materials { margin:12px 0; }
+.lab-material-options { display:flex; gap:6px; margin-top:6px; }
+.lab-material-options button { flex:1; }
+
+/* These values affect only the card surface. All geometry comes from orbit.css. */
+html[data-design="homelab"] body.orbit-ui {
+  --card-fill:#20242b; --card-edge:#363d48; --card-radius:11px;
+  --card-shadow:0 2px 7px rgba(0,0,0,.16); --card-filter:none;
+  --card-inset:inset 0 1px 0 rgba(255,255,255,.05);
 }
-html[data-design=homelab] body.orbit-ui {
-  --or-text:#edf1f7; --or-muted:#a2acbb; --or-faint:#8490a0; --or-accent:#5298ff;
-  --or-good:#27c88c; --or-warn:#f5a524; --or-bad:#f06464; --or-line:#415165;
-  --or-surface:#20242b; --or-raised:#272c34; --or-border:rgba(255,255,255,.065);
-  --lab-bg:#15171b; --lab-nav:#1a1d22; --lab-card:#20242b; --lab-radius:11px;
-  --lab-icon:#80a9db; --lab-glass:none;
-  background:#15171b!important;
+html[data-design="glass"] body.orbit-ui {
+  --card-fill:linear-gradient(145deg,rgba(101,137,184,.17),rgba(24,34,52,.51));
+  --card-edge:rgba(174,201,241,.24); --card-radius:19px;
+  --card-shadow:0 6px 18px rgba(0,0,0,.19); --card-filter:blur(18px) saturate(135%);
+  --card-inset:inset 0 1px 0 rgba(224,239,255,.15);
 }
-html[data-design=glass] body.orbit-ui {
-  --or-surface:#1c232f; --or-raised:#283344; --or-border:rgba(255,255,255,.10);
-  --lab-bg:#0d1117; --lab-nav:rgba(18,24,34,.76); --lab-card:rgba(28,35,47,.72);
-  --lab-radius:19px; --lab-glass:blur(18px); --or-accent:#68a8ff;
-  background:radial-gradient(ellipse at 18% 0%,#23364c 0%,transparent 48%),linear-gradient(145deg,#141d29,#0d1117 75%)!important;
+html[data-design="fusion"] body.orbit-ui {
+  --card-fill:linear-gradient(155deg,rgba(60,82,112,.24),rgba(25,33,45,.72));
+  --card-edge:rgba(155,180,215,.17); --card-radius:15px;
+  --card-shadow:0 5px 16px rgba(0,0,0,.17); --card-filter:blur(12px) saturate(120%);
+  --card-inset:inset 0 1px 0 rgba(224,239,255,.12);
 }
-html[data-design=fusion] body.orbit-ui {
-  --or-surface:#19212d; --or-raised:#263345; --or-border:rgba(155,180,215,.13);
-  --lab-bg:#0f141c; --lab-nav:rgba(18,25,35,.90); --lab-card:rgba(25,33,45,.86);
-  --lab-radius:15px; --lab-glass:blur(12px);
-  background:radial-gradient(ellipse at 85% 0%,#1a293a 0%,transparent 44%),#0f141c!important;
+html:is([data-design="homelab"],[data-design="glass"],[data-design="fusion"]) body.orbit-ui.light {
+  --card-fill:linear-gradient(145deg,rgba(255,255,255,.81),rgba(220,231,247,.64));
+  --card-edge:rgba(65,91,133,.22); --card-shadow:0 5px 16px rgba(37,62,102,.13);
+  --card-inset:inset 0 1px 0 rgba(255,255,255,.85);
 }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]).has-custom-background:not(.lab-default-background) body.orbit-ui {
-  background-image:linear-gradient(145deg,rgba(12,18,28,.76),rgba(13,19,28,.66)),var(--or-user-background)!important;
-  background-size:cover!important; background-position:center!important; background-attachment:fixed;
+html:is([data-design="homelab"],[data-design="glass"],[data-design="fusion"]) .orbit-ui .or-card {
+  background:var(--card-fill)!important; border-color:var(--card-edge)!important;
+  border-radius:var(--card-radius)!important; box-shadow:var(--card-shadow),var(--card-inset)!important;
+  -webkit-backdrop-filter:var(--card-filter); backdrop-filter:var(--card-filter);
 }
-html.lab-default-background.has-custom-background[data-design=classic] body.orbit-ui {
-  background-image:linear-gradient(140deg,#172431,#111821)!important;
+html:is([data-design="homelab"],[data-design="glass"],[data-design="fusion"]) .orbit-ui .or-card::before { box-shadow:none; }
+
+/* The optional comparison backdrop applies equally to every design. Shared uploads take priority. */
+html[data-lab-scene="lightfield"]:not(.has-custom-background) body.orbit-ui,
+html[data-lab-scene="lightfield"].lab-default-background body.orbit-ui {
+  background-image:linear-gradient(rgba(9,17,39,.20),rgba(9,17,39,.20)),url('../assets/liquid-glass.webp')!important;
+  background-size:cover!important; background-position:center!important; background-repeat:no-repeat!important;
+  background-attachment:fixed;
 }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .lab-glyph,
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .lab-stat-glyph {
-  display:grid; place-items:center; flex:none; color:var(--lab-icon);
+html[data-lab-scene="lightfield"]:not(.has-custom-background) body.orbit-ui.light,
+html[data-lab-scene="lightfield"].lab-default-background body.orbit-ui.light {
+  background-image:linear-gradient(rgba(241,246,255,.67),rgba(241,246,255,.67)),url('../assets/liquid-glass.webp')!important;
 }
-.lab-glyph svg,.lab-stat-glyph svg { display:block; width:100%; height:100%; }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .lab-glyph {
-  width:34px; height:34px; margin-top:-3px;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .lab-stat-glyph {
-  width:28px; height:28px;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .topbar {
-  background:var(--lab-nav)!important; border-bottom:1px solid var(--or-border)!important;
-  backdrop-filter:var(--lab-glass); -webkit-backdrop-filter:var(--lab-glass);
-  box-shadow:none!important;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .logo-mark {
-  color:var(--or-accent); background:color-mix(in srgb,var(--or-accent) 12%,transparent)!important;
-  border:1px solid color-mix(in srgb,var(--or-accent) 24%,transparent)!important; box-shadow:none!important;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui :is(.nav button,.tool-button) {
-  background:transparent!important; border-color:transparent!important; box-shadow:none!important;
-  color:var(--or-muted); border-radius:9px!important;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .nav button.active {
-  color:var(--or-accent)!important; background:color-mix(in srgb,var(--or-accent) 13%,transparent)!important;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui :is(.nav button,.tool-button):hover {
-  color:var(--or-text); background:color-mix(in srgb,var(--or-accent) 9%,transparent)!important;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-heading {
-  margin:0 0 16px; align-items:center;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-heading h1 {
-  font-size:clamp(25px,2.4vw,35px); font-weight:680; letter-spacing:-.025em;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-card {
-  background:var(--lab-card)!important; border:1px solid var(--or-border)!important;
-  border-radius:var(--lab-radius)!important; box-shadow:0 4px 14px #0002!important;
-  backdrop-filter:var(--lab-glass); -webkit-backdrop-filter:var(--lab-glass);
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-card::before { display:none!important; }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-card-head {
-  align-items:flex-start; gap:9px;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-name {
-  font-size:15px; font-weight:650; line-height:1.35; overflow-wrap:anywhere; max-width:100%;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui :is(.or-address,.or-metric b,.or-service-stats b,.or-isp b,.or-zoom-value) {
-  font-variant-numeric:tabular-nums;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-address {
-  font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11.5px; overflow-wrap:anywhere;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-metric .or-track {
-  height:5px; background:color-mix(in srgb,var(--or-muted) 17%,transparent)!important; border:0!important;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-wan-tabs {
-  padding:2px; border:0!important; background:var(--or-raised)!important; border-radius:8px!important;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-wan-tabs button[aria-selected=true],
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-views button[aria-pressed=true] {
-  color:var(--or-accent)!important; background:color-mix(in srgb,var(--or-accent) 13%,var(--or-surface))!important;
-  box-shadow:none!important;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-site-section {
-  margin:0 0 18px; min-width:0;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-group-heading {
-  border:0!important; padding:7px 0!important; margin:0 0 6px; color:var(--or-text);
-}
-html[data-design=homelab] .orbit-ui .or-summary {
-  background:#20242b!important; border:1px solid var(--or-border)!important; border-radius:11px!important;
-  padding:10px 4px; box-shadow:none!important;
-}
-html[data-design=homelab] .orbit-ui .or-stat { padding:2px 14px; }
-html[data-design=glass] .orbit-ui .or-summary {
-  background:transparent!important; border:0!important; box-shadow:none!important; padding:0; gap:10px;
-}
-html[data-design=glass] .orbit-ui .or-stat {
-  background:var(--lab-card); border:1px solid var(--or-border)!important; border-radius:17px;
-  padding:12px 15px; backdrop-filter:var(--lab-glass); -webkit-backdrop-filter:var(--lab-glass);
-}
-html[data-design=fusion] .orbit-ui .or-summary {
-  background:var(--lab-card)!important; border:1px solid var(--or-border)!important;
-  border-radius:15px!important; padding:11px 4px; backdrop-filter:var(--lab-glass);
-}
-html[data-design=fusion] .orbit-ui .or-stat { padding:3px 16px; }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-stat strong {
-  font-size:26px; font-weight:680;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-stat-warn strong {
-  color:var(--or-text);
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-canvas {
-  border:1px solid var(--or-border)!important; border-radius:var(--lab-radius)!important;
-  background-color:color-mix(in srgb,var(--lab-bg) 86%,transparent)!important;
-  background-image:radial-gradient(circle,rgba(146,168,200,.16) 1px,transparent 1.2px)!important;
-  background-size:22px 22px!important; box-shadow:none!important;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .or-canvas-node { width:270px; }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .or-canvas-node[data-kind=internet] { width:92px; }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .or-canvas-node[data-kind=gateway] { width:292px; }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .or-canvas-node[data-kind=service] { width:246px; }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-canvas-internet {
-  flex-direction:column!important; justify-content:center; align-items:center; padding:4px!important;
-  background:transparent!important; border:0!important; box-shadow:none!important; backdrop-filter:none;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .or-canvas-internet .or-icon {
-  width:48px; height:48px; padding:9px; border:1px solid var(--or-border);
-  background:var(--or-surface); border-radius:50%;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .or-canvas-internet strong { font-size:12px; }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .or-canvas-lines path { stroke:var(--or-line); stroke-width:1.5; }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .or-canvas-lines .lab-flow {
-  display:block; stroke:var(--or-accent); stroke-width:1.8; stroke-dasharray:4 18; opacity:.48;
-  animation:lab-link-flow 12s linear infinite; pointer-events:none;
+html[data-scenario="wallpaper-dark"] body.orbit-ui { background-image:linear-gradient(135deg,#101924,#26384e 58%,#111820)!important; }
+html[data-scenario="wallpaper-light"] body.orbit-ui { background-image:linear-gradient(135deg,#e6edf5,#f9f5e9 58%,#d5e3ed)!important; }
+html[data-scenario="wallpaper-complex"] body.orbit-ui { background-image:repeating-linear-gradient(135deg,#354d68 0px,#a0b5c5 28px,#516479 52px,#d1a78d 80px)!important; }
+html:not(.lab-motion-off):not(.lab-paused):not(.lab-low-power) .lab-flow {
+  display:block; stroke:var(--or-accent); stroke-width:1.8; stroke-dasharray:4 18;
+  opacity:.48; animation:lab-link-flow 12s linear infinite; pointer-events:none;
 }
 @keyframes lab-link-flow { to { stroke-dashoffset:-88; } }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .lab-fullscreen { display:grid; }
-html .lab-motion-off .lab-flow,html.lab-motion-off .lab-flow,
-html.lab-paused .lab-flow,html.lab-low-power .lab-flow { animation:none!important; stroke-dasharray:none!important; opacity:0!important; }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .lab-node-dim { opacity:.55; }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .lab-related > .or-card {
-  border-color:color-mix(in srgb,var(--or-accent) 45%,var(--or-border))!important;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .or-canvas-lines .lab-path-focus {
-  stroke:var(--or-accent); opacity:1;
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .or-canvas-lines .lab-path-dim { opacity:.38; }
-.or-canvas:fullscreen { width:100vw!important; height:100vh!important; max-height:none!important; background-color:#151b24!important; }
+.or-canvas.lab-pseudo-fullscreen { position:fixed!important; inset:0!important; width:100vw!important; height:100dvh!important; z-index:10000!important; border-radius:0!important; }
+body:has(.lab-pseudo-fullscreen) { overflow:hidden; }
+.or-canvas:fullscreen,.or-canvas.lab-pseudo-fullscreen { background:#101820 radial-gradient(#344353 1px,transparent 1px) 0 0 / 22px 22px!important; }
+.or-canvas:fullscreen::backdrop { background:#101820; }
 .or-canvas:fullscreen .or-canvas-hint { display:none; }
-html[data-design=classic] .lab-fullscreen { display:none!important; }
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .or-card-layout {
-  grid-template-columns:repeat(auto-fill,minmax(min(265px,100%),1fr));
-}
-html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .or-card-layout { gap:10px; }
-html[data-design=glass] .or-card-layout { gap:14px; }
-html[data-design=glass] .or-card-row { gap:14px; }
-html[data-design=fusion] .orbit-ui .or-card { box-shadow:0 5px 18px #0003!important; }
-html[data-design=homelab] .orbit-ui .or-card { box-shadow:none!important; }
-html[data-design=homelab] .orbit-ui .or-canvas { background-size:26px 26px!important; }
-@supports not (backdrop-filter:blur(1px)) {
-  html:is([data-design=glass],[data-design=fusion]) body.orbit-ui { --lab-card:#222c39; --lab-nav:#1b2430; }
-}
-@media (prefers-reduced-motion:reduce) {
-  .lab-flow { animation:none!important; opacity:0!important; }
-}
-@media (update:slow), (prefers-reduced-transparency:reduce) {
-  html:is([data-design=glass],[data-design=fusion]) body.orbit-ui { --lab-card:#222c39; --lab-nav:#1b2430; --lab-glass:none; }
-  .lab-flow { animation:none!important; opacity:0!important; }
-}
-@media (max-width:700px) {
-  html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-stat {
-    padding:8px 10px; min-height:48px; gap:8px;
-  }
-  html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .lab-stat-glyph { width:22px; height:22px; }
-  html:is([data-design=homelab],[data-design=glass],[data-design=fusion]) .orbit-ui .or-stat strong { font-size:21px; }
-  .lab-entry { font-size:12px!important; padding-inline:6px!important; }
-}
-@media (pointer:coarse) {
-  .lab-dialog button,.lab-dialog select { min-height:42px; }
-  .or-canvas-controls button { min-width:40px; min-height:40px; }
-}
-
-html:is([data-design=homelab],[data-design=fusion]) .orbit-ui .or-stat {
-  background:transparent!important; border:0!important; border-radius:0!important; box-shadow:none!important;
-}
-html:is([data-design=homelab],[data-design=fusion]) .orbit-ui .or-stat + .or-stat {
-  border-left:1px solid var(--or-border)!important;
-}
-html[data-design=glass] .orbit-ui .or-stat { box-shadow:0 5px 16px #0002!important; }
-
-/* Keep multiple addresses readable in compact nodes. */
-html:not([data-design="classic"]) .or-device-address { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
-/* Synthetic wallpaper stress cases for the design lab. */
-html[data-scenario="wallpaper-dark"] body.orbit-ui { background-image: linear-gradient(135deg,#101924,#26384e 58%,#111820) !important; }
-html[data-scenario="wallpaper-light"] body.orbit-ui { background-image: linear-gradient(135deg,#e6edf5,#f9f5e9 58%,#d5e3ed) !important; }
-html[data-scenario="wallpaper-complex"] body.orbit-ui { background-image: repeating-linear-gradient(135deg,#354d68 0px,#a0b5c5 28px,#516479 52px,#d1a78d 80px) !important; }
-
-.or-canvas.lab-pseudo-fullscreen { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100dvh !important; z-index: 10000 !important; border-radius: 0 !important; }
-body:has(.lab-pseudo-fullscreen) { overflow: hidden; }
-
-/* Native and fallback fullscreen surfaces must cover the dashboard beneath. */
-.or-canvas:fullscreen, .or-canvas.lab-pseudo-fullscreen {
-  background-color: #101820 !important;
-  background-image: radial-gradient(#344353 1px, transparent 1px) !important;
-  background-size: 22px 22px !important;
-}
-.or-canvas:fullscreen::backdrop { background: #101820; }
-@media (max-width: 640px) {
-  .or-canvas-controls { top: 8px !important; bottom: auto !important; right: 8px !important; }
-}
-
-html[data-design] body .or-canvas.lab-pseudo-fullscreen,
-html[data-design] body .or-canvas:fullscreen {
-  background: #101820 radial-gradient(#344353 1px, transparent 1px) 0 0 / 22px 22px !important;
-}
-
-
-/* On tablets, flatten the desktop lanes into a compact two-column grid. */
-@media (min-width: 641px) and (max-width: 900px) {
-  html:not([data-design="classic"]) .or-card-layout.or-span-upstream {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    grid-template-rows: none !important;
-    grid-auto-rows: auto !important;
-    align-items: start !important;
-  }
-  html:not([data-design="classic"]) .or-card-layout.or-span-upstream .or-card-rows,
-  html:not([data-design="classic"]) .or-card-layout.or-span-upstream .or-card-row {
-    display: contents !important;
-  }
-  html:not([data-design="classic"]) .or-card-layout.or-span-upstream .or-card-upstream,
-  html:not([data-design="classic"]) .or-card-layout.or-span-upstream .or-card {
-    grid-row: auto !important;
-    grid-column: auto !important;
-    height: auto !important;
-    align-self: start !important;
+@media (prefers-reduced-motion:reduce) { .lab-flow { animation:none!important; opacity:0!important; } }
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more), (update:slow) {
+  html:is([data-design="homelab"],[data-design="glass"],[data-design="fusion"]) .orbit-ui .or-card {
+    background:var(--or-surface)!important; -webkit-backdrop-filter:none; backdrop-filter:none;
   }
 }
-
-@media (min-width: 641px) and (max-width: 900px) {
-  html:not([data-design="classic"]) .or-card-layout.or-span-upstream .or-card {
-    min-height: 104px !important;
-  }
-  html:not([data-design="classic"]) .or-card-layout.or-span-upstream .or-card-upstream,
-  html:not([data-design="classic"]) .or-card-layout.or-span-upstream .or-card-upstream > .or-card {
-    width: 100% !important;
-    max-width: none !important;
-  }
-}
+@media (pointer:coarse) { .lab-dialog button,.lab-dialog select { min-height:42px; } }

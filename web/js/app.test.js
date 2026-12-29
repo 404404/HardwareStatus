@@ -1367,7 +1367,7 @@ async function run(){
   assert.match(indexMarkup, /css\/app\.css\?v=20261228-2/);
   assert.match(indexMarkup, /js\/app\.js\?v=orbit-11/);
   assert.match(indexMarkup, /css\/orbit\.css\?v=33/);
-  assert.match(indexMarkup, /js\/orbit\.js\?v=30/);
+  assert.match(indexMarkup, /js\/orbit\.js\?v=32/);
   assert.match(cssSource, /--dashboard-content-max:1450px/);
   assert.match(cssSource, /max-width:var\(--dashboard-content-max\)/);
   assert.match(cssSource, /@container global-device-content \(min-width:894px\)/);

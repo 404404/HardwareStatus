@@ -119,7 +119,7 @@
       ['site',w.sites,model.sites.filter(s=>!s.unassignedGroup).length],['device',w.devices,model.entries.filter(e=>e.n.type==='device').length],
       ['service',w.services,model.entries.filter(e=>e.n.type==='service').length],
       ['alert',w.attention,model.entries.filter(e=>isAttention(e.s)).length]
-    ].map(([i,label,count])=>'<div class="or-stat '+(i==='alert'?'or-stat-warn':'')+'">'+(window.HardwareDesign?.statGlyph(i)||'')+'<div><strong>'+count+'</strong><span>'+esc(label)+'</span></div></div>').join('');
+    ].map(([i,label,count])=>'<div class="or-stat '+(i==='alert'?'or-stat-warn':'')+'"><div><strong>'+count+'</strong><span>'+esc(label)+'</span></div></div>').join('');
     const views=root.querySelector('.or-views');
     views.setAttribute('aria-label',w.view);
     const viewHTML=[['cards','grid'],['topology','topology']].map(([v,i])=>
@@ -242,7 +242,7 @@
     const heading=n.type==='service'?kind(n):n.display_name;
     return '<article class="or-card or-'+esc(n.type)+'" data-collector="'+esc(n.collector||'')+'" data-graph-id="'+esc(n.id)+'" data-parent="'+esc(parentId)+'" data-card-id="'+esc(n.id)+'"'+
       (site?' data-site-alias="'+esc(site.id)+'"':'')+'>'+
-      '<div class="or-card-head">'+(window.HardwareDesign?.glyph(n)||'')+'<div class="or-card-title">'+
+      '<div class="or-card-head"><div class="or-card-title">'+
       (['device','service','gateway'].includes(n.type)?'':'<small>'+esc(label)+'</small>')+
       '<button type="button" class="or-name" data-open="'+esc(n.id)+'">'+esc(heading)+
       (n.type==='device'||n.type==='gateway'?' <span class="or-name-kind">('+esc(n.type==='gateway'?t().gateway:t().device)+')</span>':
@@ -396,7 +396,7 @@
     const elements=[...stage.querySelectorAll('.or-canvas-node')];
     if(elements.length!==canvasNodes.length || !elements.length) return;
     const heights=elements.map(e=>e.offsetHeight), widths=elements.map(e=>e.offsetWidth), spans=[], positions=[], levelWidths=[];
-    const gap=window.HardwareDesign?.isClassic()?levelGap:44;
+    const gap=levelGap;
     function measure(node,depth){
       const childHeight=node.children.map(c=>measure(c,depth+1)).reduce((a,b)=>a+b,0)+
         Math.max(0,node.children.length-1)*nodeGap;
