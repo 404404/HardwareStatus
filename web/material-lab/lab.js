@@ -1,5 +1,5 @@
 import {SURFACE_FNS, calculateRefractionProfile, generateDisplacementMap, generateSpecularMap} from './vendor/archisvaze-svg.js';
-import {vertex, fragment} from './vendor/archisvaze-shaders.js';
+import {vertex, fragment} from '../vendor/archisvaze/shaders.js';
 import {createLiquidGlass, supportsRefraction} from './vendor/nordify-glass.js';
 
 const $ = s => document.querySelector(s);

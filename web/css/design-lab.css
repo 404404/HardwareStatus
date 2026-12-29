@@ -20,6 +20,8 @@
 .lab-dialog input { accent-color:#69a4ff; width:18px; height:18px; }
 .lab-dialog .lab-scenario-label { flex-direction:column; align-items:stretch; }
 .lab-current,.lab-message { color:#a9b8cb; font-size:13px; }
+.lab-developer { margin-top:12px; border-top:1px solid #435062; padding-top:10px; }
+.lab-developer summary { cursor:pointer; color:#a9b8cb; font-size:13px; }
 .lab-dialog-actions { flex-wrap:wrap; justify-content:flex-start; }
 .lab-dialog-actions a { color:var(--or-accent,#60a5fa); padding:6px; }
 .lab-message:empty,.lab-materials[hidden] { display:none; }

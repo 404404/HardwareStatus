@@ -1,61 +1,30 @@
-/* Only the surface of the shared Classic card changes. No card geometry or text rules. */
-html[data-design="liquid-glass"] body.orbit-ui {
-  --lg-radius:20px; --lg-blur:18px; --lg-saturation:160%; --lg-rim-width:1px;
-  --lg-fill-top:rgba(105,143,198,.23); --lg-fill-bottom:rgba(21,36,66,.38);
-  --lg-edge-top:rgba(221,239,255,.62); --lg-edge-mid:rgba(157,194,244,.18);
-  --lg-edge-bottom:rgba(181,209,255,.32); --lg-shine:rgba(226,242,255,.20);
-  --lg-inner:rgba(193,222,255,.12); --lg-shadow:rgba(3,10,30,.32);
+/* The A2 surface sits behind the same HTML cards used by Classic. */
+.liquid-glass-canvas {
+  position:fixed; inset:0; width:100vw; height:100vh; height:100dvh;
+  z-index:0; pointer-events:none;
 }
-html[data-design="liquid-glass"][data-lg-preset="subtle"] body.orbit-ui {
-  --lg-blur:10px; --lg-saturation:125%; --lg-rim-width:1px;
-  --lg-fill-top:rgba(64,89,130,.42); --lg-fill-bottom:rgba(20,34,60,.57);
-  --lg-edge-top:rgba(212,231,255,.36); --lg-edge-mid:rgba(154,184,227,.14);
-  --lg-edge-bottom:rgba(168,196,238,.22); --lg-shine:rgba(221,237,255,.12);
-  --lg-inner:rgba(183,213,250,.08); --lg-shadow:rgba(3,10,30,.24);
+.liquid-glass-canvas[hidden] { display:none!important; }
+html[data-glass-mode] body.orbit-ui { background-attachment:fixed!important; }
+html[data-glass-state="liquid"] body.orbit-ui > .wrapper { position:relative; z-index:1; }
+html[data-glass-state="liquid"] .orbit-ui .orbit-dashboard :is(.or-card,.or-stat) {
+  background:transparent!important;
+  border-color:rgba(232,234,233,.16)!important;
+  box-shadow:none!important; -webkit-backdrop-filter:none!important; backdrop-filter:none!important;
 }
-html[data-design="liquid-glass"][data-lg-preset="crystal"] body.orbit-ui {
-  --lg-blur:24px; --lg-saturation:190%; --lg-rim-width:2px;
-  --lg-fill-top:rgba(125,169,229,.19); --lg-fill-bottom:rgba(20,35,69,.24);
-  --lg-edge-top:rgba(239,249,255,.88); --lg-edge-mid:rgba(157,201,255,.28);
-  --lg-edge-bottom:rgba(187,219,255,.54); --lg-shine:rgba(237,249,255,.32);
-  --lg-inner:rgba(181,219,255,.20); --lg-shadow:rgba(3,10,30,.38);
+html[data-glass-state="liquid"] .orbit-ui.light .orbit-dashboard :is(.or-card,.or-stat) {
+  background:transparent!important; border-color:rgba(255,255,255,.62)!important;
 }
-html[data-design="liquid-glass"] body.orbit-ui.light {
-  --lg-fill-top:rgba(255,255,255,.56); --lg-fill-bottom:rgba(223,234,251,.35);
-  --lg-edge-top:rgba(255,255,255,.96); --lg-edge-mid:rgba(111,145,196,.30);
-  --lg-edge-bottom:rgba(101,132,184,.38); --lg-shine:rgba(255,255,255,.88);
-  --lg-inner:rgba(255,255,255,.45); --lg-shadow:rgba(33,57,102,.19);
+html[data-glass-state="liquid"] .orbit-ui .orbit-dashboard .or-card::before {
+  content:none!important; box-shadow:none!important;
 }
-html[data-design="liquid-glass"][data-lg-preset="subtle"] body.orbit-ui.light {
-  --lg-fill-top:rgba(255,255,255,.78); --lg-fill-bottom:rgba(224,233,247,.67);
+html[data-glass-state="liquid"] .orbit-ui .orbit-dashboard .or-summary,
+html[data-glass-state="liquid"] .orbit-ui .orbit-dashboard .or-canvas {
+  background:transparent!important; box-shadow:none!important;
 }
-html[data-design="liquid-glass"][data-lg-preset="crystal"] body.orbit-ui.light {
-  --lg-fill-top:rgba(255,255,255,.43); --lg-fill-bottom:rgba(215,230,254,.24);
-  --lg-edge-top:#fff; --lg-edge-bottom:rgba(91,124,181,.56);
-}
-html[data-design="liquid-glass"] .orbit-ui .or-card {
-  border-color:transparent!important; border-radius:var(--lg-radius)!important;
-  background:radial-gradient(ellipse at 4% 0%,var(--lg-shine),transparent 48%),
-    linear-gradient(155deg,var(--lg-fill-top),var(--lg-fill-bottom))!important;
-  box-shadow:0 10px 26px var(--lg-shadow),0 2px 6px rgba(4,12,32,.13),
-    inset 0 1px 0 var(--lg-shine),inset 1px 0 0 var(--lg-inner),
-    inset 0 -2px 2px var(--lg-inner)!important;
-  -webkit-backdrop-filter:blur(var(--lg-blur)) saturate(var(--lg-saturation));
-  backdrop-filter:blur(var(--lg-blur)) saturate(var(--lg-saturation));
-}
-html[data-design="liquid-glass"] .orbit-ui .or-card::before {
-  content:""; display:block; position:absolute; inset:0; padding:var(--lg-rim-width); border-radius:inherit;
-  background:linear-gradient(135deg,var(--lg-edge-top),var(--lg-edge-mid) 34%,transparent 55%,var(--lg-edge-bottom));
-  box-shadow:none!important; pointer-events:none;
-  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
-  -webkit-mask-composite:xor; mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
-  mask-composite:exclude;
-}
-@supports not (backdrop-filter:blur(1px)) {
-  html[data-design="liquid-glass"] .orbit-ui .or-card { background:var(--or-surface)!important; }
-}
-@media (prefers-reduced-transparency:reduce), (prefers-contrast:more), (update:slow) {
-  html[data-design="liquid-glass"] .orbit-ui .or-card {
-    background:var(--or-surface)!important; -webkit-backdrop-filter:none; backdrop-filter:none;
-  }
+html[data-glass-state="liquid"] .orbit-ui .orbit-dashboard .or-stat { border-radius:12px; }
+html[data-glass-state="liquid"] .or-canvas:fullscreen .or-canvas-stage { z-index:1; }
+html[data-glass-state="liquid"] .or-canvas:fullscreen :is(.or-canvas-controls,.or-canvas-hint) { z-index:2; }
+html[data-glass-state="liquid"] body:has(.lab-pseudo-fullscreen) .topbar { z-index:0; }
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more), (prefers-reduced-motion:reduce), (forced-colors:active), (update:slow) {
+  .liquid-glass-canvas { display:none!important; }
 }

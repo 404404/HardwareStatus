@@ -1,6 +1,6 @@
 # HardwareStatus 第三方玻璃材质实验
 
-入口为 `material-lab.html`，也可从「设计实验 → 第三方材质实验」进入。页面同时展示 Classic、A1、A2、B，使用同一组 Classic 卡片 HTML、尺寸、字体、样式和背景。卡片来自现有预览中的 UDM SE、RS820+、EasyTier；模拟刷新只更新各方案相同的合成 CPU 数值。该页面不修改监控数据或服务端。
+入口为 `material-lab.html`，也可从「显示设置 → 开发预览 → 材质实验」进入。页面同时展示 Classic、A1、A2、B，使用同一组 Classic 卡片 HTML、尺寸、字体、样式和背景。卡片来自现有预览中的 UDM SE、RS820+、EasyTier；模拟刷新只更新各方案相同的合成 CPU 数值。该页面不修改监控数据或服务端。
 
 ## 渲染器来源
 
@@ -9,7 +9,7 @@
 | A1 / A2 | [archisvaze/liquid-glass](https://github.com/archisvaze/liquid-glass/tree/dd9e4acdbd614fa4335e51da0540f3b5e5811296) | MIT | A1 直接提取原始位移与反光贴图函数和 SVG 滤镜顺序；A2 使用原始顶点、片元着色器，去掉 Three.js 包装，改用单个原生 WebGL 上下文绘制三张卡片。加入可选 RGB 色散。 |
 | B | [nordify/css-liquid-glass](https://github.com/nordify/css-liquid-glass/tree/25217b2231bcfdedf9e9ea3a08d2cb74b464ab5e) | MIT | 原 TypeScript 渲染器与贴图模块转译为本地 ES 模块，使用原 CSS；只调整模块导入、背景滤镜能力入口及实验参数。合并滤镜可选增加 RGB 色散。 |
 
-版权及许可证保存在 `vendor/*-LICENSE.txt`。运行时不需要 CDN、Three.js 或新框架。此前审阅的 [zeroCoder1/LiquidGlass](https://github.com/zeroCoder1/LiquidGlass/tree/c49a4038eecfe9f14ac26a778018964882ef0fab) 与 [shuding/liquid-glass](https://github.com/shuding/liquid-glass/tree/a2d2e847f793430e3409a52927af815a23f4d372) 也为 MIT；用户已选定 A/B，本轮未将这两项集成或重新评为最终方案。
+版权及许可证保存在 `vendor/*-LICENSE.txt` 和 `../vendor/archisvaze/LICENSE.txt`。A2 着色器由 Dashboard 与实验页共用。运行时不需要 CDN、Three.js 或新框架。此前审阅的 [zeroCoder1/LiquidGlass](https://github.com/zeroCoder1/LiquidGlass/tree/c49a4038eecfe9f14ac26a778018964882ef0fab) 与 [shuding/liquid-glass](https://github.com/shuding/liquid-glass/tree/a2d2e847f793430e3409a52927af815a23f4d372) 也为 MIT；这两项未进入正式材质选项。
 
 ## 操作
 
@@ -29,3 +29,5 @@ python3 web/material-lab/pixel-diff.py /tmp/hardwarestatus-material-lab-qualific
 ```
 
 如 Playwright 或 Chrome 位于其他位置，可设置 `PLAYWRIGHT_MODULE`、`CHROME_PATH` 和 `PLAYWRIGHT_BROWSERS_PATH`。脚本记录 Chromium / Linux WebKit 的着色器状态、布局、截图、网格像素、禁用 WebGL 回退和 Chromium 分方案空闲、滚动、合成数据刷新指标。GPU 进程 CPU 时间不是硬件 GPU 利用率；真实 macOS Safari、Windows、Android 和物理 GPU 仍需实机验收。
+
+完整 Dashboard 的验收可运行 `node web/material-lab/qualify-dashboard.cjs`。使用 `LAB_URL` 指定合成数据预览地址，`OUT_DIR` 指定结果目录。脚本比较卡片内部几何，验证拓扑交互、全屏、背景切换和回退，并保存截图及性能指标。
