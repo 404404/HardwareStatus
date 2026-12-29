@@ -1,0 +1,56 @@
+name: Qualify HardwareStatus 3.3 RC
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paired-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - name: Build and verify the paired RC images locally
+        env:
+          PRODUCT_VERSION: 3.3.0-rc.1
+        run: |
+          set -euo pipefail
+          source_sha="$(git rev-parse HEAD)"
+          build_date="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          readarray -t catalog < <(python3 - <<'PY'
+          import json
+          from pathlib import Path
+          lock = json.loads(Path("unifi-catalog.lock.json").read_text())
+          assert lock["schema_version"] == 2
+          print(lock["revision"])
+          print(lock["schema_version"])
+          print(lock["catalog_sha256"])
+          PY
+          )
+          test "${#catalog[@]}" -eq 3
+          for component in server client; do
+            docker build --platform linux/amd64 -f "Dockerfile.$component" \
+              --build-arg "VERSION=$PRODUCT_VERSION" \
+              --build-arg "VCS_REF=$source_sha" \
+              --build-arg "BUILD_DATE=$build_date" \
+              --build-arg "SOURCE_URL=https://github.com/404404/HardwareStatus" \
+              --build-arg "CATALOG_REVISION=${catalog[0]}" \
+              --build-arg "CATALOG_SCHEMA_VERSION=${catalog[1]}" \
+              --build-arg "CATALOG_SHA256=${catalog[2]}" \
+              --build-arg "GO_TOOLCHAIN_VERSION=1.27.5" \
+              -t "hardwarestatus-$component:$PRODUCT_VERSION-$source_sha" .
+          done
+          python3 scripts/export_preview_images.py \
+            --product-version "$PRODUCT_VERSION" --source-sha "$source_sha" \
+            --catalog-revision "${catalog[0]}" --catalog-schema-version "${catalog[1]}" \
+            --catalog-sha256 "${catalog[2]}" --output-dir "$RUNNER_TEMP/hardwarestatus-3.3-rc"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: hardwarestatus-3.3-rc-paired-images
+          path: ${{ runner.temp }}/hardwarestatus-3.3-rc/
+          if-no-files-found: error
+          retention-days: 7
