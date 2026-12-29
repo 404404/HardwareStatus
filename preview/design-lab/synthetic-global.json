@@ -1,0 +1,1624 @@
+{
+  "build": {
+    "version": "3.3-preview",
+    "revision": "unknown",
+    "build_time": null,
+    "deployment": "unknown"
+  },
+  "default_device_id": "host-a",
+  "generated_at": "2026-12-29T00:04:03Z",
+  "keystone": {
+    "status": "available",
+    "targets": [
+      {
+        "target_id": "preview-keystone",
+        "observed_at": "2026-12-29T00:04:03Z",
+        "state": "running",
+        "cameras": {
+          "paired": 6,
+          "relay_running": 6
+        },
+        "components": {
+          "ai": "running",
+          "reader": "running"
+        },
+        "stale": false
+      }
+    ]
+  },
+  "reload": true,
+  "schema_version": 2,
+  "servers": [
+    {
+      "client_build": null,
+      "client_type": "physical",
+      "collected_at": "2026-12-29T00:04:03Z",
+      "collection_diagnostics": [
+        {
+          "domain": "hardware",
+          "component": "hardware",
+          "status": "not_reported",
+          "code": "not_reported",
+          "field": "hardware.error",
+          "reason": "Extension data was not reported",
+          "source": "hardware"
+        },
+        {
+          "domain": "hardware",
+          "component": "storage",
+          "status": "not_reported"
+        },
+        {
+          "domain": "docker",
+          "component": "docker",
+          "status": "not_reported",
+          "code": "not_reported",
+          "field": "docker.error",
+          "reason": "Extension data was not reported",
+          "source": "docker"
+        },
+        {
+          "domain": "hermes",
+          "component": "hermes",
+          "status": "not_reported",
+          "code": "not_reported",
+          "field": "hermes.error",
+          "reason": "Extension data was not reported",
+          "source": "hermes"
+        },
+        {
+          "domain": "lucky",
+          "component": "lucky",
+          "status": "not_reported",
+          "code": "not_reported",
+          "field": "lucky.error",
+          "reason": "Extension data was not reported",
+          "source": "lucky"
+        },
+        {
+          "domain": "easytier",
+          "component": "easytier",
+          "status": "not_reported",
+          "code": "not_reported",
+          "field": "easytier.error",
+          "reason": "Extension data was not reported",
+          "source": "easytier"
+        },
+        {
+          "domain": "unifi",
+          "component": "unifi",
+          "status": "available"
+        },
+        {
+          "domain": "unifi",
+          "component": "transport",
+          "status": "available"
+        },
+        {
+          "domain": "unifi",
+          "component": "api",
+          "status": "available"
+        },
+        {
+          "domain": "unifi",
+          "component": "rps",
+          "status": "not_observed",
+          "field": "unifi.rps",
+          "source": "legacy_stat_device"
+        },
+        {
+          "domain": "client_build",
+          "component": "client_build",
+          "status": "not_reported"
+        }
+      ],
+      "configured_collectors": [
+        "unifi",
+        "easytier",
+        "lucky"
+      ],
+      "cpu": 23,
+      "cpu_cores": 0,
+      "cpu_model": "",
+      "custom": "",
+      "device_id": "host-a",
+      "display_name": "RS820+",
+      "docker": {
+        "running": 0,
+        "total": 0,
+        "limit": 0,
+        "truncated": false,
+        "containers": [],
+        "updated_at": null,
+        "stale": true,
+        "error": {
+          "code": "not_reported",
+          "message": "Extension data was not reported",
+          "source": "docker",
+          "retryable": false,
+          "http_status": null
+        }
+      },
+      "easytier": {
+        "status": "healthy",
+        "source": "easytier_reporter",
+        "node": {
+          "state": "running",
+          "instance_name": "Preview mesh",
+          "network_name": null,
+          "version": null,
+          "peer_id": null,
+          "overlay_ipv4": "10.250.250.2",
+          "stun_info": {}
+        },
+        "peers": {
+          "total": 2,
+          "direct": 1,
+          "relay": 1,
+          "unknown_path": 0,
+          "ipv6_udp_direct": null
+        },
+        "routes": {
+          "total": 1
+        },
+        "connectors": {
+          "total": 0,
+          "tcp_configured": false,
+          "tcp_active": false
+        },
+        "traffic": {
+          "bytes_rx": 10,
+          "bytes_tx": 20,
+          "bytes_forwarded": 5
+        },
+        "command_status": {
+          "node_info": {
+            "status": "healthy",
+            "error": null
+          },
+          "peer_list": {
+            "status": "healthy",
+            "error": null
+          },
+          "route_list": {
+            "status": "healthy",
+            "error": null
+          },
+          "connector_list": {
+            "status": "healthy",
+            "error": null
+          },
+          "stats_show": {
+            "status": "healthy",
+            "error": null
+          }
+        },
+        "updated_at": "2026-12-29T00:04:03Z",
+        "stale": false,
+        "error": null
+      },
+      "easytier_expectation": {
+        "configured": false,
+        "result": "not_configured"
+      },
+      "enabled": true,
+      "expected_fqdn": null,
+      "extension_version": "1.0-draft",
+      "hardware": {
+        "cpu_model": null,
+        "cpu_temperature": {
+          "name": "CPU",
+          "label": "CPU",
+          "value": 37,
+          "temperature_c": 37
+        },
+        "disk_temperature": null,
+        "disk_smart_status": "unknown",
+        "disk_power_on_hours": null,
+        "disk_written_bytes": null,
+        "disk_read_bytes": null,
+        "disk_device": null,
+        "disk_smart_source": null,
+        "updated_at": null,
+        "stale": true,
+        "error": {
+          "code": "not_reported",
+          "message": "Extension data was not reported",
+          "source": "hardware",
+          "retryable": false,
+          "http_status": null
+        }
+      },
+      "hdd_total": 1000000000000,
+      "hdd_used": 370000000000,
+      "hermes": {
+        "profiles": [],
+        "updated_at": null,
+        "stale": true,
+        "error": {
+          "code": "not_reported",
+          "message": "Extension data was not reported",
+          "source": "hermes",
+          "retryable": false,
+          "http_status": null
+        }
+      },
+      "host": "192.168.88.11",
+      "identity_status": "unknown",
+      "ingestion_mode": "device_v2",
+      "io_read": 0,
+      "io_write": 0,
+      "last_network_in": 0,
+      "last_network_out": 0,
+      "last_seen": "2026-12-29T00:04:03Z",
+      "load_1": 0,
+      "load_15": 0,
+      "load_5": 0,
+      "location": "",
+      "lucky": {
+        "status": "ok",
+        "source": "local_api",
+        "service": {
+          "state": "running",
+          "process_running": true,
+          "process_pid": null,
+          "uptime_seconds": null,
+          "api_reachable": false,
+          "web_reachable": false,
+          "error": null
+        },
+        "version": {
+          "current": null,
+          "latest": null,
+          "update_available": null,
+          "build_info": null,
+          "checked_at": null,
+          "stale": true,
+          "error": null
+        },
+        "ip_resolution": {
+          "mode": null,
+          "resolved_ip_count": 0,
+          "ipv4_count": 0,
+          "ipv6_count": 0,
+          "status": "",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "dynamic_dns": {
+          "total": 0,
+          "enabled": 0,
+          "disabled": 0,
+          "healthy": 0,
+          "error_count": 0,
+          "records": [],
+          "status": "",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "web_services": {
+          "total": 3,
+          "enabled": 0,
+          "disabled": 0,
+          "healthy": 0,
+          "error_count": 0,
+          "services": [],
+          "status": "ok",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "port_forwards": {
+          "total": 0,
+          "enabled": 0,
+          "disabled": 0,
+          "healthy": 0,
+          "error_count": 0,
+          "rules": [],
+          "status": "",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "certificates": {
+          "total": 0,
+          "valid": 0,
+          "expiring": 0,
+          "expired": 0,
+          "not_yet_valid": 0,
+          "invalid": 0,
+          "unknown": 0,
+          "items": [],
+          "status": "",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "updated_at": "2026-12-29T00:04:03Z",
+        "stale": false,
+        "error": null
+      },
+      "memory_total": 16000000000,
+      "memory_used": 7500000000,
+      "name": "RS820+",
+      "network_in": 0,
+      "network_out": 0,
+      "network_rx": 18000000,
+      "network_tx": 2200000,
+      "online4": false,
+      "online6": false,
+      "os": "",
+      "process_count": 0,
+      "protocol_mode": "device_v2",
+      "received_at": "2026-12-29T00:02:08.991202372Z",
+      "reported_fqdn": null,
+      "stale": false,
+      "status": "online",
+      "swap_total": 0,
+      "swap_used": 0,
+      "tcp_count": 0,
+      "thread_count": 0,
+      "type": "device",
+      "udp_count": 0,
+      "unifi": {
+        "configured": true,
+        "profile": "unknown",
+        "transport": {
+          "status": "available",
+          "last_attempt": "2026-12-29T00:04:03Z",
+          "last_success": "2026-12-29T00:04:03Z"
+        },
+        "api": {
+          "enabled": true,
+          "status": "available",
+          "last_attempt": "2026-12-29T00:04:03Z",
+          "last_success": "2026-12-29T00:04:03Z",
+          "endpoints": [],
+          "summary": null,
+          "telemetry": {
+            "identity": {
+              "status": "online"
+            },
+            "controller": null,
+            "wans": [
+              {
+                "role": "active",
+                "name": "WAN 1",
+                "interface": "eth8",
+                "isp": "China Telecom",
+                "link_state": "up",
+                "online": true,
+                "ipv4_address": "100.64.183.80",
+                "monthly_usage_bytes": 716000000000,
+                "uptime_seconds": 10000,
+                "downtime_seconds": 0
+              },
+              {
+                "role": "backup",
+                "name": "WAN 2",
+                "interface": "eth9",
+                "link_state": "up",
+                "online": true,
+                "uptime_seconds": 10000,
+                "downtime_seconds": 0
+              }
+            ],
+            "uplinks": [],
+            "temperatures": [],
+            "clients": null,
+            "devices": null,
+            "networks": null,
+            "ports": [],
+            "port_summary": null,
+            "lags": [],
+            "topology": null,
+            "anomalies": null
+          },
+          "error": null
+        },
+        "system": {
+          "cpu_model": null,
+          "cpu_usage_percent": 12,
+          "cpu_usage_reason": "insufficient_delta",
+          "cpu_temperature_c": 67.1,
+          "memory": {
+            "total_bytes": 4096,
+            "available_bytes": 1024,
+            "free_bytes": 512,
+            "buffers_bytes": 128,
+            "cached_bytes": 384,
+            "swap_total_bytes": 0,
+            "swap_free_bytes": 0,
+            "used_bytes": 3072,
+            "used_percent": 44,
+            "available_source": "mem_available"
+          },
+          "uptime_seconds": 1234.5,
+          "load_average": {
+            "one_minute": 0.1,
+            "five_minutes": 0.2,
+            "fifteen_minutes": 0.3
+          }
+        },
+        "fans": [
+          {
+            "id": "fan1",
+            "supported": "supported",
+            "present": "present",
+            "observed": true,
+            "rpm": 0,
+            "state": "observed_zero_rpm",
+            "error": null
+          }
+        ],
+        "power": {
+          "supported": false,
+          "psu_slots": 0,
+          "psu_unit_capacity_w": null,
+          "controller_reference_capacity_w": null,
+          "max_device_consumption_w": null,
+          "absolute_max_poe_budget_w": null,
+          "power_profiles": []
+        },
+        "poe": {
+          "supported": false,
+          "absolute_max_poe_budget_w": null,
+          "port_max_power_w": {}
+        },
+        "power_supplies": [],
+        "storage": {
+          "nvme": {
+            "supported": "unknown",
+            "present": "unknown",
+            "observed": false
+          }
+        },
+        "diagnostics": {
+          "collection_status": "not_collected",
+          "ignored_observations": []
+        },
+        "updated_at": "2026-12-29T00:04:03Z",
+        "stale": false,
+        "error": null
+      },
+      "uptime": "00:00:00",
+      "uptime_seconds": 0
+    },
+    {
+      "client_build": null,
+      "client_type": "physical",
+      "collected_at": "2026-12-29T00:04:03Z",
+      "collection_diagnostics": [
+        {
+          "domain": "hardware",
+          "component": "hardware",
+          "status": "not_reported",
+          "code": "not_reported",
+          "field": "hardware.error",
+          "reason": "Extension data was not reported",
+          "source": "hardware"
+        },
+        {
+          "domain": "hardware",
+          "component": "storage",
+          "status": "not_reported"
+        },
+        {
+          "domain": "docker",
+          "component": "docker",
+          "status": "not_reported",
+          "code": "not_reported",
+          "field": "docker.error",
+          "reason": "Extension data was not reported",
+          "source": "docker"
+        },
+        {
+          "domain": "hermes",
+          "component": "hermes",
+          "status": "not_reported",
+          "code": "not_reported",
+          "field": "hermes.error",
+          "reason": "Extension data was not reported",
+          "source": "hermes"
+        },
+        {
+          "domain": "lucky",
+          "component": "lucky",
+          "status": "not_reported",
+          "code": "not_reported",
+          "field": "lucky.error",
+          "reason": "Extension data was not reported",
+          "source": "lucky"
+        },
+        {
+          "domain": "easytier",
+          "component": "easytier",
+          "status": "available"
+        },
+        {
+          "domain": "unifi",
+          "component": "unifi",
+          "status": "available"
+        },
+        {
+          "domain": "unifi",
+          "component": "transport",
+          "status": "available"
+        },
+        {
+          "domain": "unifi",
+          "component": "api",
+          "status": "available"
+        },
+        {
+          "domain": "unifi",
+          "component": "rps",
+          "status": "not_observed",
+          "field": "unifi.rps",
+          "source": "legacy_stat_device"
+        },
+        {
+          "domain": "client_build",
+          "component": "client_build",
+          "status": "not_reported"
+        }
+      ],
+      "configured_collectors": [
+        "unifi",
+        "easytier",
+        "lucky"
+      ],
+      "cpu": 23,
+      "cpu_cores": 0,
+      "cpu_model": "",
+      "custom": "",
+      "device_id": "host-b",
+      "display_name": "GK50",
+      "docker": {
+        "running": 0,
+        "total": 0,
+        "limit": 0,
+        "truncated": false,
+        "containers": [],
+        "updated_at": null,
+        "stale": true,
+        "error": {
+          "code": "not_reported",
+          "message": "Extension data was not reported",
+          "source": "docker",
+          "retryable": false,
+          "http_status": null
+        }
+      },
+      "easytier": {
+        "status": "healthy",
+        "source": "easytier_reporter",
+        "node": {
+          "state": "running",
+          "instance_name": "Preview mesh B",
+          "network_name": null,
+          "version": null,
+          "peer_id": null,
+          "overlay_ipv4": "10.250.250.1",
+          "stun_info": {}
+        },
+        "peers": {
+          "total": 2,
+          "direct": 1,
+          "relay": 1,
+          "unknown_path": 0,
+          "ipv6_udp_direct": null
+        },
+        "routes": {
+          "total": 1
+        },
+        "connectors": {
+          "total": 0,
+          "tcp_configured": false,
+          "tcp_active": false
+        },
+        "traffic": {
+          "bytes_rx": 10,
+          "bytes_tx": 20,
+          "bytes_forwarded": 5
+        },
+        "command_status": {
+          "node_info": {
+            "status": "healthy",
+            "error": null
+          },
+          "peer_list": {
+            "status": "healthy",
+            "error": null
+          },
+          "route_list": {
+            "status": "healthy",
+            "error": null
+          },
+          "connector_list": {
+            "status": "healthy",
+            "error": null
+          },
+          "stats_show": {
+            "status": "healthy",
+            "error": null
+          }
+        },
+        "updated_at": "2026-12-29T00:04:03Z",
+        "stale": false,
+        "error": null
+      },
+      "easytier_expectation": {
+        "configured": false,
+        "result": "not_configured"
+      },
+      "enabled": true,
+      "expected_fqdn": null,
+      "extension_version": "1.0-draft",
+      "hardware": {
+        "cpu_model": null,
+        "cpu_temperature": {
+          "name": "CPU",
+          "label": "CPU",
+          "value": 42,
+          "temperature_c": 42
+        },
+        "disk_temperature": null,
+        "disk_smart_status": "unknown",
+        "disk_power_on_hours": null,
+        "disk_written_bytes": null,
+        "disk_read_bytes": null,
+        "disk_device": null,
+        "disk_smart_source": null,
+        "updated_at": null,
+        "stale": true,
+        "error": {
+          "code": "not_reported",
+          "message": "Extension data was not reported",
+          "source": "hardware",
+          "retryable": false,
+          "http_status": null
+        }
+      },
+      "hdd_total": 1000000000000,
+      "hdd_used": 370000000000,
+      "hermes": {
+        "profiles": [],
+        "updated_at": null,
+        "stale": true,
+        "error": {
+          "code": "not_reported",
+          "message": "Extension data was not reported",
+          "source": "hermes",
+          "retryable": false,
+          "http_status": null
+        }
+      },
+      "host": "192.168.68.11",
+      "identity_status": "unknown",
+      "ingestion_mode": "device_v2",
+      "io_read": 0,
+      "io_write": 0,
+      "last_network_in": 0,
+      "last_network_out": 0,
+      "last_seen": "2026-12-29T00:04:03Z",
+      "load_1": 0,
+      "load_15": 0,
+      "load_5": 0,
+      "location": "",
+      "lucky": {
+        "status": "ok",
+        "source": "local_api",
+        "service": {
+          "state": "running",
+          "process_running": true,
+          "process_pid": null,
+          "uptime_seconds": null,
+          "api_reachable": false,
+          "web_reachable": false,
+          "error": null
+        },
+        "version": {
+          "current": null,
+          "latest": null,
+          "update_available": null,
+          "build_info": null,
+          "checked_at": null,
+          "stale": true,
+          "error": null
+        },
+        "ip_resolution": {
+          "mode": null,
+          "resolved_ip_count": 0,
+          "ipv4_count": 0,
+          "ipv6_count": 0,
+          "status": "",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "dynamic_dns": {
+          "total": 0,
+          "enabled": 0,
+          "disabled": 0,
+          "healthy": 0,
+          "error_count": 0,
+          "records": [],
+          "status": "",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "web_services": {
+          "total": 3,
+          "enabled": 0,
+          "disabled": 0,
+          "healthy": 0,
+          "error_count": 0,
+          "services": [],
+          "status": "ok",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "port_forwards": {
+          "total": 0,
+          "enabled": 0,
+          "disabled": 0,
+          "healthy": 0,
+          "error_count": 0,
+          "rules": [],
+          "status": "",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "certificates": {
+          "total": 0,
+          "valid": 0,
+          "expiring": 0,
+          "expired": 0,
+          "not_yet_valid": 0,
+          "invalid": 0,
+          "unknown": 0,
+          "items": [],
+          "status": "",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "updated_at": "2026-12-29T00:04:03Z",
+        "stale": false,
+        "error": null
+      },
+      "memory_total": 16000000000,
+      "memory_used": 7500000000,
+      "name": "GK50",
+      "network_in": 0,
+      "network_out": 0,
+      "network_rx": 18000000,
+      "network_tx": 2200000,
+      "online4": false,
+      "online6": false,
+      "os": "",
+      "process_count": 0,
+      "protocol_mode": "device_v2",
+      "received_at": "2026-12-29T00:02:08.991202372Z",
+      "reported_fqdn": null,
+      "stale": false,
+      "status": "online",
+      "swap_total": 0,
+      "swap_used": 0,
+      "tcp_count": 0,
+      "thread_count": 0,
+      "type": "device",
+      "udp_count": 0,
+      "unifi": {
+        "configured": true,
+        "profile": "unknown",
+        "transport": {
+          "status": "available",
+          "last_attempt": "2026-12-29T00:04:03Z",
+          "last_success": "2026-12-29T00:04:03Z"
+        },
+        "api": {
+          "enabled": true,
+          "status": "available",
+          "last_attempt": "2026-12-29T00:04:03Z",
+          "last_success": "2026-12-29T00:04:03Z",
+          "endpoints": [],
+          "summary": null,
+          "telemetry": {
+            "identity": {
+              "status": "online"
+            },
+            "controller": null,
+            "wans": [
+              {
+                "role": "active",
+                "name": "WAN 1",
+                "interface": "eth8",
+                "isp": "China Mobile",
+                "link_state": "up",
+                "online": true,
+                "ipv4_address": "172.16.72.252",
+                "monthly_usage_bytes": 309000000000,
+                "uptime_seconds": 10000,
+                "downtime_seconds": 0
+              },
+              {
+                "role": "backup",
+                "name": "WAN 2",
+                "interface": "eth9",
+                "link_state": "up",
+                "online": true,
+                "uptime_seconds": 10000,
+                "downtime_seconds": 0
+              }
+            ],
+            "uplinks": [],
+            "temperatures": [],
+            "clients": null,
+            "devices": null,
+            "networks": null,
+            "ports": [],
+            "port_summary": null,
+            "lags": [],
+            "topology": null,
+            "anomalies": null
+          },
+          "error": null
+        },
+        "system": {
+          "cpu_model": null,
+          "cpu_usage_percent": 8,
+          "cpu_usage_reason": "insufficient_delta",
+          "cpu_temperature_c": 67.1,
+          "memory": {
+            "total_bytes": 4096,
+            "available_bytes": 1024,
+            "free_bytes": 512,
+            "buffers_bytes": 128,
+            "cached_bytes": 384,
+            "swap_total_bytes": 0,
+            "swap_free_bytes": 0,
+            "used_bytes": 3072,
+            "used_percent": 37,
+            "available_source": "mem_available"
+          },
+          "uptime_seconds": 1234.5,
+          "load_average": {
+            "one_minute": 0.1,
+            "five_minutes": 0.2,
+            "fifteen_minutes": 0.3
+          }
+        },
+        "fans": [
+          {
+            "id": "fan1",
+            "supported": "supported",
+            "present": "present",
+            "observed": true,
+            "rpm": 0,
+            "state": "observed_zero_rpm",
+            "error": null
+          }
+        ],
+        "power": {
+          "supported": false,
+          "psu_slots": 0,
+          "psu_unit_capacity_w": null,
+          "controller_reference_capacity_w": null,
+          "max_device_consumption_w": null,
+          "absolute_max_poe_budget_w": null,
+          "power_profiles": []
+        },
+        "poe": {
+          "supported": false,
+          "absolute_max_poe_budget_w": null,
+          "port_max_power_w": {}
+        },
+        "power_supplies": [],
+        "storage": {
+          "nvme": {
+            "supported": "unknown",
+            "present": "unknown",
+            "observed": false
+          }
+        },
+        "diagnostics": {
+          "collection_status": "not_collected",
+          "ignored_observations": []
+        },
+        "updated_at": "2026-12-29T00:04:03Z",
+        "stale": false,
+        "error": null
+      },
+      "uptime": "00:00:00",
+      "uptime_seconds": 0
+    },
+    {
+      "client_build": null,
+      "client_type": "physical",
+      "collected_at": "2026-12-29T00:04:03Z",
+      "collection_diagnostics": [
+        {
+          "domain": "hardware",
+          "component": "hardware",
+          "status": "not_reported",
+          "code": "not_reported",
+          "field": "hardware.error",
+          "reason": "Extension data was not reported",
+          "source": "hardware"
+        },
+        {
+          "domain": "hardware",
+          "component": "storage",
+          "status": "not_reported"
+        },
+        {
+          "domain": "docker",
+          "component": "docker",
+          "status": "not_reported",
+          "code": "not_reported",
+          "field": "docker.error",
+          "reason": "Extension data was not reported",
+          "source": "docker"
+        },
+        {
+          "domain": "hermes",
+          "component": "hermes",
+          "status": "not_reported",
+          "code": "not_reported",
+          "field": "hermes.error",
+          "reason": "Extension data was not reported",
+          "source": "hermes"
+        },
+        {
+          "domain": "lucky",
+          "component": "lucky",
+          "status": "available"
+        },
+        {
+          "domain": "easytier",
+          "component": "easytier",
+          "status": "not_reported",
+          "code": "not_reported",
+          "field": "easytier.error",
+          "reason": "Extension data was not reported",
+          "source": "easytier"
+        },
+        {
+          "domain": "unifi",
+          "component": "unifi",
+          "status": "available"
+        },
+        {
+          "domain": "unifi",
+          "component": "transport",
+          "status": "available"
+        },
+        {
+          "domain": "unifi",
+          "component": "api",
+          "status": "available"
+        },
+        {
+          "domain": "unifi",
+          "component": "rps",
+          "status": "not_observed",
+          "field": "unifi.rps",
+          "source": "legacy_stat_device"
+        },
+        {
+          "domain": "client_build",
+          "component": "client_build",
+          "status": "not_reported"
+        }
+      ],
+      "configured_collectors": [
+        "unifi",
+        "easytier",
+        "lucky"
+      ],
+      "cpu": 23,
+      "cpu_cores": 0,
+      "cpu_model": "",
+      "custom": "",
+      "device_id": "host-c",
+      "display_name": "MQi12",
+      "docker": {
+        "running": 0,
+        "total": 0,
+        "limit": 0,
+        "truncated": false,
+        "containers": [],
+        "updated_at": null,
+        "stale": true,
+        "error": {
+          "code": "not_reported",
+          "message": "Extension data was not reported",
+          "source": "docker",
+          "retryable": false,
+          "http_status": null
+        }
+      },
+      "easytier": {
+        "status": "healthy",
+        "source": "easytier_reporter",
+        "node": {
+          "state": "running",
+          "instance_name": "Preview mesh B",
+          "network_name": null,
+          "version": null,
+          "peer_id": null,
+          "overlay_ipv4": "10.250.250.3",
+          "stun_info": {}
+        },
+        "peers": {
+          "total": 2,
+          "direct": 1,
+          "relay": 1,
+          "unknown_path": 0,
+          "ipv6_udp_direct": null
+        },
+        "routes": {
+          "total": 1
+        },
+        "connectors": {
+          "total": 0,
+          "tcp_configured": false,
+          "tcp_active": false
+        },
+        "traffic": {
+          "bytes_rx": 10,
+          "bytes_tx": 20,
+          "bytes_forwarded": 5
+        },
+        "command_status": {
+          "node_info": {
+            "status": "healthy",
+            "error": null
+          },
+          "peer_list": {
+            "status": "healthy",
+            "error": null
+          },
+          "route_list": {
+            "status": "healthy",
+            "error": null
+          },
+          "connector_list": {
+            "status": "healthy",
+            "error": null
+          },
+          "stats_show": {
+            "status": "healthy",
+            "error": null
+          }
+        },
+        "updated_at": "2026-12-29T00:04:03Z",
+        "stale": false,
+        "error": null
+      },
+      "easytier_expectation": {
+        "configured": false,
+        "result": "not_configured"
+      },
+      "enabled": true,
+      "expected_fqdn": null,
+      "extension_version": "1.0-draft",
+      "hardware": {
+        "cpu_model": null,
+        "cpu_temperature": {
+          "name": "CPU",
+          "label": "CPU",
+          "value": 39,
+          "temperature_c": 39
+        },
+        "disk_temperature": null,
+        "disk_smart_status": "unknown",
+        "disk_power_on_hours": null,
+        "disk_written_bytes": null,
+        "disk_read_bytes": null,
+        "disk_device": null,
+        "disk_smart_source": null,
+        "updated_at": null,
+        "stale": true,
+        "error": {
+          "code": "not_reported",
+          "message": "Extension data was not reported",
+          "source": "hardware",
+          "retryable": false,
+          "http_status": null
+        }
+      },
+      "hdd_total": 1000000000000,
+      "hdd_used": 370000000000,
+      "hermes": {
+        "profiles": [],
+        "updated_at": null,
+        "stale": true,
+        "error": {
+          "code": "not_reported",
+          "message": "Extension data was not reported",
+          "source": "hermes",
+          "retryable": false,
+          "http_status": null
+        }
+      },
+      "host": "192.168.88.13",
+      "identity_status": "unknown",
+      "ingestion_mode": "device_v2",
+      "io_read": 0,
+      "io_write": 0,
+      "last_network_in": 0,
+      "last_network_out": 0,
+      "last_seen": "2026-12-29T00:04:03Z",
+      "load_1": 0,
+      "load_15": 0,
+      "load_5": 0,
+      "location": "",
+      "lucky": {
+        "status": "ok",
+        "source": "local_api",
+        "service": {
+          "state": "running",
+          "process_running": true,
+          "process_pid": null,
+          "uptime_seconds": null,
+          "api_reachable": false,
+          "web_reachable": false,
+          "error": null
+        },
+        "version": {
+          "current": null,
+          "latest": null,
+          "update_available": null,
+          "build_info": null,
+          "checked_at": null,
+          "stale": true,
+          "error": null
+        },
+        "ip_resolution": {
+          "mode": null,
+          "resolved_ip_count": 0,
+          "ipv4_count": 0,
+          "ipv6_count": 0,
+          "status": "",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "dynamic_dns": {
+          "total": 0,
+          "enabled": 0,
+          "disabled": 0,
+          "healthy": 0,
+          "error_count": 0,
+          "records": [],
+          "status": "",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "web_services": {
+          "total": 3,
+          "enabled": 0,
+          "disabled": 0,
+          "healthy": 0,
+          "error_count": 0,
+          "services": [],
+          "status": "ok",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "port_forwards": {
+          "total": 0,
+          "enabled": 0,
+          "disabled": 0,
+          "healthy": 0,
+          "error_count": 0,
+          "rules": [],
+          "status": "",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "certificates": {
+          "total": 0,
+          "valid": 0,
+          "expiring": 0,
+          "expired": 0,
+          "not_yet_valid": 0,
+          "invalid": 0,
+          "unknown": 0,
+          "items": [],
+          "status": "",
+          "updated_at": null,
+          "stale": true,
+          "error": null
+        },
+        "updated_at": "2026-12-29T00:04:03Z",
+        "stale": false,
+        "error": null
+      },
+      "memory_total": 16000000000,
+      "memory_used": 7500000000,
+      "name": "MQi12",
+      "network_in": 0,
+      "network_out": 0,
+      "network_rx": 18000000,
+      "network_tx": 2200000,
+      "online4": false,
+      "online6": false,
+      "os": "",
+      "process_count": 0,
+      "protocol_mode": "device_v2",
+      "received_at": "2026-12-29T00:02:08.991202372Z",
+      "reported_fqdn": null,
+      "stale": false,
+      "status": "online",
+      "swap_total": 0,
+      "swap_used": 0,
+      "tcp_count": 0,
+      "thread_count": 0,
+      "type": "device",
+      "udp_count": 0,
+      "unifi": {
+        "configured": true,
+        "profile": "unknown",
+        "transport": {
+          "status": "available",
+          "last_attempt": "2026-12-29T00:04:03Z",
+          "last_success": "2026-12-29T00:04:03Z"
+        },
+        "api": {
+          "enabled": true,
+          "status": "available",
+          "last_attempt": "2026-12-29T00:04:03Z",
+          "last_success": "2026-12-29T00:04:03Z",
+          "endpoints": [],
+          "summary": null,
+          "telemetry": {
+            "identity": {
+              "status": "online"
+            },
+            "controller": null,
+            "wans": [
+              {
+                "role": "active",
+                "name": "WAN 1",
+                "interface": "eth8",
+                "isp": "China Mobile",
+                "link_state": "up",
+                "online": true,
+                "ipv4_address": "192.0.2.3",
+                "monthly_usage_bytes": 120000000000,
+                "uptime_seconds": 10000,
+                "downtime_seconds": 0
+              },
+              {
+                "role": "backup",
+                "name": "WAN 2",
+                "interface": "eth9",
+                "link_state": "up",
+                "online": true,
+                "uptime_seconds": 10000,
+                "downtime_seconds": 0
+              }
+            ],
+            "uplinks": [],
+            "temperatures": [],
+            "clients": null,
+            "devices": null,
+            "networks": null,
+            "ports": [],
+            "port_summary": null,
+            "lags": [],
+            "topology": null,
+            "anomalies": null
+          },
+          "error": null
+        },
+        "system": {
+          "cpu_model": null,
+          "cpu_usage_percent": 6,
+          "cpu_usage_reason": "insufficient_delta",
+          "cpu_temperature_c": 67.1,
+          "memory": {
+            "total_bytes": 4096,
+            "available_bytes": 1024,
+            "free_bytes": 512,
+            "buffers_bytes": 128,
+            "cached_bytes": 384,
+            "swap_total_bytes": 0,
+            "swap_free_bytes": 0,
+            "used_bytes": 3072,
+            "used_percent": 31,
+            "available_source": "mem_available"
+          },
+          "uptime_seconds": 1234.5,
+          "load_average": {
+            "one_minute": 0.1,
+            "five_minutes": 0.2,
+            "fifteen_minutes": 0.3
+          }
+        },
+        "fans": [
+          {
+            "id": "fan1",
+            "supported": "supported",
+            "present": "present",
+            "observed": true,
+            "rpm": 0,
+            "state": "observed_zero_rpm",
+            "error": null
+          }
+        ],
+        "power": {
+          "supported": false,
+          "psu_slots": 0,
+          "psu_unit_capacity_w": null,
+          "controller_reference_capacity_w": null,
+          "max_device_consumption_w": null,
+          "absolute_max_poe_budget_w": null,
+          "power_profiles": []
+        },
+        "poe": {
+          "supported": false,
+          "absolute_max_poe_budget_w": null,
+          "port_max_power_w": {}
+        },
+        "power_supplies": [],
+        "storage": {
+          "nvme": {
+            "supported": "unknown",
+            "present": "unknown",
+            "observed": false
+          }
+        },
+        "diagnostics": {
+          "collection_status": "not_collected",
+          "ignored_observations": []
+        },
+        "updated_at": "2026-12-29T00:04:03Z",
+        "stale": false,
+        "error": null
+      },
+      "uptime": "00:00:00",
+      "uptime_seconds": 0
+    }
+  ],
+  "sslcerts": [],
+  "topology": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "internet",
+        "type": "internet",
+        "display_name": "Internet",
+        "order": 0
+      },
+      {
+        "id": "site-a",
+        "type": "site",
+        "display_name": "UDM SE",
+        "parent": "internet",
+        "subnets": [
+          "192.168.88.0/24",
+          "192.168.22.0/24"
+        ],
+        "order": 1
+      },
+      {
+        "id": "gateway-a",
+        "type": "gateway",
+        "display_name": "UDM SE",
+        "parent": "site-a",
+        "addresses": [
+          "192.168.88.1"
+        ],
+        "collector": "unifi",
+        "target_id": "gateway-a",
+        "bindings": [
+          {
+            "device_id": "host-a"
+          },
+          {
+            "device_id": "host-a"
+          }
+        ],
+        "order": 2
+      },
+      {
+        "id": "host-a",
+        "type": "device",
+        "display_name": "RS820+",
+        "parent": "gateway-a",
+        "addresses": [
+          "192.168.88.11",
+          "192.168.88.12",
+          "192.168.22.11"
+        ],
+        "bindings": [
+          {
+            "device_id": "host-a"
+          }
+        ],
+        "order": 3
+      },
+      {
+        "id": "mesh-a",
+        "type": "service",
+        "display_name": "Preview EasyTier A",
+        "parent": "host-a",
+        "collector": "easytier",
+        "target_id": "mesh-a",
+        "bindings": [
+          {
+            "device_id": "host-a"
+          },
+          {
+            "device_id": "host-a"
+          }
+        ],
+        "order": 4
+      },
+      {
+        "id": "keystone",
+        "type": "service",
+        "display_name": "Preview Keystone",
+        "parent": "host-c",
+        "collector": "keystone",
+        "target_id": "preview-keystone",
+        "order": 5
+      },
+      {
+        "id": "site-b",
+        "type": "site",
+        "display_name": "UCG Max",
+        "parent": "internet",
+        "subnets": [
+          "192.168.68.0/24",
+          "192.168.110.0/24"
+        ],
+        "order": 10
+      },
+      {
+        "id": "gateway-b",
+        "type": "gateway",
+        "display_name": "UCG Max",
+        "parent": "site-b",
+        "addresses": [
+          "192.168.68.1"
+        ],
+        "collector": "unifi",
+        "target_id": "gateway-b",
+        "bindings": [
+          {
+            "device_id": "host-b"
+          }
+        ],
+        "order": 11
+      },
+      {
+        "id": "host-b",
+        "type": "device",
+        "display_name": "GK50",
+        "parent": "gateway-b",
+        "addresses": [
+          "192.168.68.11"
+        ],
+        "bindings": [
+          {
+            "device_id": "host-b"
+          }
+        ],
+        "order": 12
+      },
+      {
+        "id": "mesh-b",
+        "type": "service",
+        "display_name": "Preview EasyTier B",
+        "parent": "host-b",
+        "collector": "easytier",
+        "target_id": "mesh-b",
+        "bindings": [
+          {
+            "device_id": "host-b"
+          }
+        ],
+        "order": 13
+      },
+      {
+        "id": "lab-lucky-gk50",
+        "type": "service",
+        "display_name": "Preview Lucky",
+        "parent": "host-b",
+        "collector": "lucky",
+        "target_id": "lab-lucky-gk50-target",
+        "bindings": [
+          {
+            "device_id": "host-b"
+          }
+        ],
+        "order": 32
+      },
+      {
+        "id": "site-c",
+        "type": "site",
+        "display_name": "UDM",
+        "parent": "internet",
+        "subnets": [
+          "192.168.8.0/24"
+        ],
+        "order": 20
+      },
+      {
+        "id": "gateway-c",
+        "type": "gateway",
+        "display_name": "UDM",
+        "parent": "site-c",
+        "addresses": [
+          "192.168.8.1"
+        ],
+        "collector": "unifi",
+        "target_id": "gateway-c",
+        "bindings": [
+          {
+            "device_id": "host-c"
+          }
+        ],
+        "order": 21
+      },
+      {
+        "id": "host-c",
+        "type": "device",
+        "display_name": "MQi12",
+        "parent": "gateway-a",
+        "addresses": [
+          "192.168.88.13"
+        ],
+        "bindings": [
+          {
+            "device_id": "host-c"
+          }
+        ],
+        "order": 22
+      },
+      {
+        "id": "lucky",
+        "type": "service",
+        "display_name": "Preview Lucky",
+        "parent": "host-a",
+        "collector": "lucky",
+        "target_id": "lucky-d",
+        "bindings": [
+          {
+            "device_id": "host-a"
+          }
+        ],
+        "order": 31
+      },
+      {
+        "id": "lab-easytier-udm",
+        "type": "service",
+        "display_name": "Preview EasyTier B",
+        "parent": "gateway-c",
+        "collector": "easytier",
+        "target_id": "lab-easytier-udm-target",
+        "bindings": [
+          {
+            "device_id": "host-c"
+          }
+        ],
+        "order": 2
+      }
+    ]
+  },
+  "updated": "1798502643"
+}

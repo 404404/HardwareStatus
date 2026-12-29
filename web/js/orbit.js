@@ -53,6 +53,7 @@
     if(['topology','cards'].includes(saved.view)) state.view=saved.view;
     if(saved.lang==='en') state.lang='en';
   } catch(_e){}
+  if(window.HardwareDesign?.initialView) state.view=window.HardwareDesign.initialView;
   const folded = new Set();
   const wanSelections = new Map();
   let foldAnchor=null;
@@ -118,7 +119,7 @@
       ['site',w.sites,model.sites.filter(s=>!s.unassignedGroup).length],['device',w.devices,model.entries.filter(e=>e.n.type==='device').length],
       ['service',w.services,model.entries.filter(e=>e.n.type==='service').length],
       ['alert',w.attention,model.entries.filter(e=>isAttention(e.s)).length]
-    ].map(([i,label,count])=>'<div class="or-stat '+(i==='alert'?'or-stat-warn':'')+'"><div><strong>'+count+'</strong><span>'+esc(label)+'</span></div></div>').join('');
+    ].map(([i,label,count])=>'<div class="or-stat '+(i==='alert'?'or-stat-warn':'')+'">'+(window.HardwareDesign?.statGlyph(i)||'')+'<div><strong>'+count+'</strong><span>'+esc(label)+'</span></div></div>').join('');
     const views=root.querySelector('.or-views');
     views.setAttribute('aria-label',w.view);
     const viewHTML=[['cards','grid'],['topology','topology']].map(([v,i])=>
@@ -241,7 +242,7 @@
     const heading=n.type==='service'?kind(n):n.display_name;
     return '<article class="or-card or-'+esc(n.type)+'" data-collector="'+esc(n.collector||'')+'" data-graph-id="'+esc(n.id)+'" data-parent="'+esc(parentId)+'" data-card-id="'+esc(n.id)+'"'+
       (site?' data-site-alias="'+esc(site.id)+'"':'')+'>'+
-      '<div class="or-card-head"><div class="or-card-title">'+
+      '<div class="or-card-head">'+(window.HardwareDesign?.glyph(n)||'')+'<div class="or-card-title">'+
       (['device','service','gateway'].includes(n.type)?'':'<small>'+esc(label)+'</small>')+
       '<button type="button" class="or-name" data-open="'+esc(n.id)+'">'+esc(heading)+
       (n.type==='device'||n.type==='gateway'?' <span class="or-name-kind">('+esc(n.type==='gateway'?t().gateway:t().device)+')</span>':
@@ -304,7 +305,7 @@
       const toggle=item.fold?'<button type="button" class="or-edge-toggle" data-fold="'+esc(item.fold)+'" aria-expanded="'+
         (!folded.has(item.fold))+'" aria-label="'+esc(folded.has(item.fold)?t().expandNode:t().collapseNode)+'">'+
         icon(folded.has(item.fold)?'plus':'minus')+'</button>':'';
-      return '<div class="or-canvas-node" data-layout-index="'+index+'">'+markup+toggle+'</div>';
+      return '<div class="or-canvas-node" data-kind="'+esc(item.n?.type||'internet')+'" data-layout-index="'+index+'">'+markup+toggle+'</div>';
     }).join('');
     const control=(action,label,graphic)=>'<button type="button" data-camera="'+action+'" aria-label="'+esc(label)+'" title="'+esc(label)+'">'+icon(graphic)+'</button>';
     return '<div class="or-canvas" tabindex="0" role="region" aria-label="'+esc(t().canvas)+'">'+
@@ -312,7 +313,7 @@
       '<div class="or-canvas-hint" aria-hidden="true"><span>'+esc(t().canvasHint)+'</span><span>'+esc(t().touchHint)+'</span></div>'+
       '<div class="or-canvas-controls">'+control('out',t().zoomOut,'minus')+
       '<span class="or-zoom-value" aria-live="polite">100%</span>'+control('in',t().zoomIn,'plus')+
-      control('fit',t().fit,'fit')+'</div></div>';
+      control('fit',t().fit,'fit')+'<button type="button" class="lab-fullscreen" data-lab-fullscreen aria-label="Fullscreen" title="Fullscreen">'+icon('fit')+'</button></div></div>';
   }
   function cardGroup(site, entries){
     const gateways=model.entries.filter(e=>e.site?.id===site.id && e.n.type==='gateway');
@@ -355,13 +356,25 @@
     stage.style.setProperty('--or-toggle-scale',Math.min(1.7,1/camera.scale));
     canvasViewport.querySelector('.or-zoom-value').textContent=Math.round(camera.scale*100)+'%';
   }
-  function fitCanvas(){
+  function fitCanvas(preferReadable = false){
     if(!canvasViewport || !canvasBounds.width || !canvasBounds.height) return;
     const w=canvasViewport.clientWidth, h=canvasViewport.clientHeight;
     if(!w || !h) return;
     camera.scale=Math.min(1,Math.max(.02,Math.min((w-32)/canvasBounds.width,(h-32)/canvasBounds.height)));
-    camera.x=(w-canvasBounds.width*camera.scale)/2;
+    // Keep labels readable on entry; the fit control still shows the whole graph.
+      if (preferReadable && document.documentElement.dataset.design !== 'classic') {
+        camera.scale = Math.max(0.95, camera.scale);
+      }
+      camera.x=(w-canvasBounds.width*camera.scale)/2;
     camera.y=(h-canvasBounds.height*camera.scale)/2;
+      if (preferReadable && document.documentElement.dataset.design !== 'classic') {
+        const viewport = document.querySelector('.or-canvas');
+        const firstGateway = viewport?.querySelector('.or-canvas-node[data-kind="gateway"]');
+        camera.y = Math.max(18, camera.y);
+        if (viewport?.clientWidth < 640 && firstGateway) {
+          camera.x = 16 - firstGateway.offsetLeft * camera.scale;
+        }
+      }
     camera.autoFit=true;
     applyCamera();
   }
@@ -382,20 +395,22 @@
     const stage=viewport.querySelector('.or-canvas-stage'), svg=stage.querySelector('svg');
     const elements=[...stage.querySelectorAll('.or-canvas-node')];
     if(elements.length!==canvasNodes.length || !elements.length) return;
-    const heights=elements.map(e=>e.offsetHeight), spans=[], positions=[];
+    const heights=elements.map(e=>e.offsetHeight), widths=elements.map(e=>e.offsetWidth), spans=[], positions=[], levelWidths=[];
+    const gap=window.HardwareDesign?.isClassic()?levelGap:44;
     function measure(node,depth){
       const childHeight=node.children.map(c=>measure(c,depth+1)).reduce((a,b)=>a+b,0)+
         Math.max(0,node.children.length-1)*nodeGap;
       const height=Math.max(heights[node.index],childHeight);
       spans[node.index]={height,childHeight,depth};
+      levelWidths[depth]=Math.max(levelWidths[depth]||0,widths[node.index]);
       return height;
     }
     measure(canvasNodes[0],0);
     let maxDepth=0;
     function place(node,top){
-      const span=spans[node.index], x=canvasPadding+span.depth*(nodeWidth+levelGap);
+      const span=spans[node.index], x=canvasPadding+levelWidths.slice(0,span.depth).reduce((a,b)=>a+b+gap,0);
       const y=top+(span.height-heights[node.index])/2;
-      positions[node.index]={x,y,mid:y+heights[node.index]/2};
+      positions[node.index]={x,y,width:widths[node.index],mid:y+heights[node.index]/2};
       maxDepth=Math.max(maxDepth,span.depth);
       elements[node.index].style.left=x+'px';
       elements[node.index].style.top=y+'px';
@@ -406,20 +421,22 @@
       }
     }
     place(canvasNodes[0],canvasPadding);
-    canvasBounds={width:canvasPadding*2+nodeWidth+maxDepth*(nodeWidth+levelGap),
+    canvasBounds={width:canvasPadding*2+levelWidths.reduce((a,b)=>a+b,0)+maxDepth*gap,
       height:canvasPadding*2+spans[0].height};
     stage.style.width=canvasBounds.width+'px';
     stage.style.height=canvasBounds.height+'px';
     svg.setAttribute('viewBox','0 0 '+canvasBounds.width+' '+canvasBounds.height);
     const trunks=canvasNodes.filter(n=>n.fold).map(n=>{
       const p=positions[n.index];
-      return '<path d="M '+(p.x+nodeWidth)+' '+p.mid+' h 28"/>';
+      return '<path d="M '+(p.x+p.width)+' '+p.mid+' h 28"/>';
     }).join('');
     const branches=canvasNodes.filter(n=>n.parent).map(n=>{
       const a=positions[n.parent.index], b=positions[n.index];
       if(!a || !b) return '';
-      const start=a.x+nodeWidth+(n.parent.fold?28:0), mid=(start+b.x)/2;
-      return '<path d="M '+start+' '+a.mid+' C '+mid+' '+a.mid+' '+mid+' '+b.mid+' '+b.x+' '+b.mid+'"/>';
+      const start=a.x+a.width+(n.parent.fold?28:0), mid=(start+b.x)/2;
+      const path='M '+start+' '+a.mid+' C '+mid+' '+a.mid+' '+mid+' '+b.mid+' '+b.x+' '+b.mid;
+      const attrs=' data-from="'+n.parent.index+'" data-to="'+n.index+'"';
+      return '<path'+attrs+' d="'+path+'"/><path class="lab-flow"'+attrs+' d="'+path+'"/>';
     }).join('');
     svg.innerHTML=trunks+branches;
     const size={width:viewport.clientWidth,height:viewport.clientHeight};
@@ -427,13 +444,13 @@
       const item=canvasNodes.find(n=>n.fold===foldAnchor.id);
       if(item && positions[item.index]){
         const p=positions[item.index];
-        camera.x=foldAnchor.x-(p.x+nodeWidth/2)*camera.scale;
+        camera.x=foldAnchor.x-(p.x+p.width/2)*camera.scale;
         camera.y=foldAnchor.y-p.mid*camera.scale;
         camera.autoFit=false;
       }
       foldAnchor=null;
     }
-    if(camera.autoFit) fitCanvas();
+    if(camera.autoFit) fitCanvas(true);
     else {
       camera.x+=(size.width-viewportSize.width)/2;
       camera.y+=(size.height-viewportSize.height)/2;
@@ -564,6 +581,8 @@
     inner.querySelector('[data-close]').focus();
   }
   function render(documentValue, h){
+    document.documentElement.lang = state.lang === 'en' ? 'en' : 'zh-CN';
+    syncOrbitNavigationLanguage();
     root=document.getElementById('orbitDashboard'); if(!root) return;
     data=documentValue; helpers=h;
     const available=data?.topology?.version===1 && arr(data.topology.nodes).length>0;
@@ -585,6 +604,8 @@
     document.getElementById('orbitLanguageButton')?.addEventListener('click',()=>{
       if(!active) return;
       state.lang=state.lang==='zh'?'en':'zh';save();model=buildModel();update();
+    document.documentElement.lang = state.lang === 'en' ? 'en' : 'zh-CN';
+    syncOrbitNavigationLanguage();
     });
     root.addEventListener('wheel',e=>{
       const viewport=e.target.closest('.or-canvas');
@@ -679,7 +700,7 @@
           zoomAt(camera.scale*(b.dataset.camera==='in'?1.25:1/1.25),w/2,h/2);
         }
       }
-      else if(b.dataset.view){const v=b.dataset.view;state.view=v;save();update();root.querySelector('[data-view="'+v+'"]')?.focus();}
+      else if(b.dataset.view){const v=b.dataset.view;state.view=v;window.HardwareDesign?.setView(v);save();update();root.querySelector('[data-view="'+v+'"]')?.focus();}
       else if(b.dataset.fold){
         const id=b.dataset.fold;
         if(state.view==='topology' && canvasViewport){
@@ -696,3 +717,18 @@
   }
   window.HardwareOrbit={render,bind,isActive:()=>active};
 })();
+
+function syncOrbitNavigationLanguage() {
+  const english = document.documentElement.lang === 'en';
+  const labels = {
+    devicesTab: english ? 'Devices' : '设备总览',
+    tokensTab: 'Tokens',
+    diagnosticsTab: english ? 'Component diagnostics' : '组件诊断'
+  };
+  for (const [id, label] of Object.entries(labels)) {
+    const button = document.getElementById(id);
+    if (button) button.textContent = label;
+  }
+  const background = document.querySelector('#backgroundButton span');
+  if (background) background.textContent = english ? 'Background' : '背景';
+}
