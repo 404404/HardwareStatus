@@ -28,6 +28,10 @@ type Options struct {
 	TokensConfigPath        string
 	TokensStatePath         string
 	RegistryPath            string
+	TopologyPath            string
+	KeystoneStatusPath      string
+	KeystoneAPIURL          string
+	KeystoneTargetID        string
 	LegacyMappingPath       string
 	DeviceCredentialsDir    string
 	DeviceEndpointEnabled   bool
@@ -103,6 +107,10 @@ type App struct {
 	deviceIngestLocks     sync.Map
 	nodes                 map[string]*NodeState
 	registry              *contracts.DeviceRegistry
+	topology              *Topology
+	topologyError         string
+	keystone              keystoneCache
+	backgroundMu          sync.RWMutex
 	legacyMap             map[string]string
 	deviceUsers           map[string]string
 	orphans               []contracts.OrphanedDevice
@@ -139,6 +147,9 @@ const (
 )
 
 func NewApp(opts Options) (*App, error) {
+	if err := validateKeystoneAPIOptions(opts); err != nil {
+		return nil, err
+	}
 	var err error
 	opts, err = resolveOptionsPaths(opts)
 	if err != nil {
@@ -170,6 +181,7 @@ func NewApp(opts Options) (*App, error) {
 		cancel()
 		return nil, err
 	}
+	app.loadTopology()
 	if app.registry != nil {
 		paths, pathErr := openPersistencePaths(
 			app.opts.PersistencePath,
@@ -531,7 +543,9 @@ func (a *App) snapshotStatsAt(consumeReload bool, now time.Time) map[string]any 
 			base["load_1"], base["load_5"], base["load_15"] = round2(s.Load1), round2(s.Load5), round2(s.Load15)
 			base["tcp_count"], base["udp_count"] = s.TCPCount, s.UDPCount
 			base["process_count"], base["thread_count"] = s.ProcessCount, s.ThreadCount
-			base["network_rx"], base["network_tx"] = s.NetworkRX, s.NetworkTX
+			if s.NetworkRatesObserved {
+				base["network_rx"], base["network_tx"] = s.NetworkRX, s.NetworkTX
+			}
 			base["network_in"], base["network_out"] = s.NetworkIn, s.NetworkOut
 			base["cpu"], base["cpu_cores"], base["cpu_model"] = int(s.CPU), s.CPUCores, s.CPUModel
 			base["memory_total"], base["memory_used"] = s.MemoryTotal, s.MemoryUsed
@@ -561,6 +575,14 @@ func (a *App) snapshotStatsAt(consumeReload bool, now time.Time) map[string]any 
 		result["schema_version"] = 2
 		result["generated_at"] = now.UTC().Format(time.RFC3339)
 		result["default_device_id"] = a.registry.Defaults.DefaultDeviceID
+	}
+	if keystone := a.keystoneSnapshot(now); keystone != nil {
+		result["keystone"] = keystone
+	}
+	if a.topology != nil {
+		result["topology"] = a.topology
+	} else if a.topologyError != "" {
+		result["topology_error"] = a.topologyError
 	}
 	if a.reloadWrites.Load() > 0 {
 		result["reload"] = true

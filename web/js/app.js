@@ -517,6 +517,10 @@ function maximumTemperature(entries){
   return valid.reduce((highest, entry) => entry.value > highest.value ? entry : highest);
 }
 
+function cpuTemperatureValue(hardware){
+  return maximumTemperature(temperatureSensorEntries(hardware))?.value ?? null;
+}
+
 function maxDiskBy(disks, metric){
   const candidates = disks
     .map(disk => ({disk, value: metric(disk)}))
@@ -749,11 +753,11 @@ function buildViewModel(documentValue, selectedDeviceId = null){
   };
 }
 
-function collectWarnings(view){
+function collectWarnings(view, physicalOverview = false){
 	if(!view.host) return [];
-	const domains = [view.hardware, view.docker, view.hermes, ...view.profiles];
-	if(luckyIsConfigured(view.lucky)) domains.push(view.lucky);
-	if(easytierIsConfigured(view.easytier)) domains.push(view.easytier);
+	const domains = physicalOverview ? [view.hardware, view.docker] : [view.hardware, view.docker, view.hermes, ...view.profiles];
+	if(!physicalOverview && luckyIsConfigured(view.lucky)) domains.push(view.lucky);
+	if(!physicalOverview && easytierIsConfigured(view.easytier)) domains.push(view.easytier);
 	return domains
     .map(domain => domain?.error)
     .filter(error => error && typeof error === 'object' && error.code !== 'not_installed')
@@ -919,7 +923,7 @@ function unifiCollectionStatus(unifi){
   return {ssh, api: apiText};
 }
 
-function dashboardCondition(view, refreshError = null){
+function dashboardCondition(view, refreshError = null, physicalOverview = false){
   if(refreshError) return {kind: 'error', title: '刷新失败', message: textOrDash(refreshError.message || refreshError)};
   if(!view.host) return {kind: 'empty', title: '暂无主机数据', message: 'stats.json 暂无可显示的主机。'};
   const deviceStatus = String(view.host.status ?? '').toLowerCase();
@@ -945,20 +949,20 @@ function dashboardCondition(view, refreshError = null){
   if(!isDeviceV2 && view.host.online4 === false && view.host.online6 === false){
     return {kind: 'offline', title: '主机离线', message: '当前显示最后一次可用的状态数据。'};
   }
-  const warnings = collectWarnings(view);
+  const warnings = collectWarnings(view, physicalOverview);
   if(warnings.length){
     return {kind: 'error', title: '部分数据不可用', message: warnings.join('；')};
   }
 	const staleDomains = [
-		['硬件', view.hardware], ['Docker', view.docker], ['Hermes', view.hermes]
+		['硬件', view.hardware], ['Docker', view.docker], ...(physicalOverview ? [] : [['Hermes', view.hermes]])
 	].filter(([, domain]) => domain?.stale === true).map(([name]) => name);
-	if(luckyIsConfigured(view.lucky) && view.lucky?.stale === true) staleDomains.push('Lucky');
-	if(easytierIsConfigured(view.easytier) && view.easytier?.stale === true) staleDomains.push('EasyTier');
-  if(view.profiles.some(profile => profile?.stale === true)) staleDomains.push('Profile');
+	if(!physicalOverview && luckyIsConfigured(view.lucky) && view.lucky?.stale === true) staleDomains.push('Lucky');
+	if(!physicalOverview && easytierIsConfigured(view.easytier) && view.easytier?.stale === true) staleDomains.push('EasyTier');
+  if(!physicalOverview && view.profiles.some(profile => profile?.stale === true)) staleDomains.push('Profile');
   if(staleDomains.length){
     return {kind: 'stale', title: '数据已陈旧', message: `${[...new Set(staleDomains)].join('、')} 数据超过刷新时限。`};
   }
-  if([view.hardware, view.docker, view.hermes].some(domainIsUnknown)){
+  if((physicalOverview ? [view.hardware, view.docker] : [view.hardware, view.docker, view.hermes]).some(domainIsUnknown)){
     return {kind: 'unknown', title: '状态未知', message: 'stats.json 未包含完整扩展状态。'};
   }
   return {kind: 'ready', title: '', message: ''};
@@ -1030,6 +1034,22 @@ function collectionDiagnosticsMarkup(value, unifi = null, collectionContext = nu
     return '<tr><td class="strong-cell">' + escapeHtml(domainLabels[diagnostic.domain] || textOrDash(diagnostic.domain)) + '</td><td class="wide-cell mono">' + escapeHtml(textOrDash(component)) + '</td><td class="mono">' + escapeHtml(textOrDash(resource)) + '</td><td><span class="badge ' + statusTone(status) + '">' + escapeHtml(statusLabel) + '</span></td><td>' + escapeHtml(required) + '</td><td>' + escapeHtml(httpStatus) + '</td><td class="mono">' + escapeHtml(textOrDash(code)) + '</td><td class="wide-cell mono">' + escapeHtml(textOrDash(diagnostic.field)) + '</td><td class="wide-cell">' + escapeHtml(textOrDash(reason)) + '</td><td class="diagnostic-information-source"><strong>' + escapeHtml(informationSource.label) + '</strong><small>' + escapeHtml(informationSource.target) + '</small></td><td class="mono">' + escapeHtml(textOrDash(source)) + '</td></tr>';
   }).join('');
   return '<div class="table-wrap"><table class="data collection-diagnostics-table"><thead><tr><th>对应标签页</th><th>组件</th><th>资源</th><th>采集状态</th><th>必需</th><th>HTTP</th><th>代码</th><th>字段</th><th>原因</th><th>信息来源 / 观测对象</th><th>诊断来源</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
+function renderDiagnosticsDeviceTabs(view){
+  const tabs = byId('diagnosticsDeviceTabs');
+  if(!tabs) return;
+  const html = (view.devices || []).map(device => {
+    const selected = device.device_id === view.host?.device_id;
+    return '<button type="button" role="tab" data-diagnostic-device="' + escapeHtml(device.device_id) +
+      '" aria-selected="' + selected + '" tabindex="' + (selected ? '0' : '-1') + '">' +
+      escapeHtml(deviceDisplayName(device)) + '</button>';
+  }).join('');
+  // Compare the serialized source to avoid replacing focused tabs on each refresh.
+  if(tabs.dataset.markup !== html){
+    tabs.innerHTML = html;
+    tabs.dataset.markup = html;
+  }
 }
 
 function renderCollectionDiagnostics(view){
@@ -1119,7 +1139,42 @@ function easytierOverviewText(easytier){
   };
 }
 
+function physicalOverviewMarkup(view){
+  const resources = view.resources;
+  const hardware = view.hardware;
+  const disks = physicalDisksForView(hardware);
+  const ioDisk = diskIoCandidate(disks);
+  const powerDisk = maxDiskBy(disks, diskPowerOnHours);
+  const hotDisk = maxDiskBy(disks, diskTemperatureC);
+  const hotCpu = maximumTemperature(temperatureSensorEntries(hardware));
+  const card = (label, value) => '<article class="summary-card physical-overview-card"><h2>' +
+    escapeHtml(label) + '</h2><div class="physical-overview-value">' + value + '</div></article>';
+  const resource = (label, value, percent, usageLabel, meta = '') =>
+    '<article class="summary-card resource-card physical-overview-card"><h2>' + escapeHtml(label) +
+    '</h2><div class="card-detail resource-value">' + escapeHtml(value) + meta + '</div>' +
+    resourceBar(percent, usageLabel) + '</article>';
+  const io = ioDisk ? formatBytes(diskWrittenBytes(ioDisk)) + ' / ' + formatBytes(diskReadBytes(ioDisk)) : '-';
+  return [
+    resource('CPU', resources.cpuModel, resources.cpuPercent, 'CPU 使用率'),
+    resource('内存', resources.memoryText, resources.memoryPercent, '内存使用率'),
+    resource('硬盘', resources.diskValueText, resources.diskPercent, '硬盘使用率', parenthesizedMeta(resources.diskLabel)),
+    card('系统已运行时间', escapeHtml(formatUptime(view.host?.uptime_seconds ?? view.host?.uptime))),
+    card('操作系统版本', escapeHtml(conciseOsVersion(view.host, hardware))),
+    card('CPU温度', hotCpu ? escapeHtml(formatCelsius(hotCpu.value)) + parenthesizedMeta(hotCpu.label) : '-'),
+    card('硬盘温度', hotDisk ? escapeHtml(formatCelsius(diskTemperatureC(hotDisk))) + parenthesizedMeta(diskName(hotDisk)) : '-'),
+    card('硬盘 SMART 状态', smartHomeMarkup(disks, hardware)),
+    card('硬盘写入/读取量', escapeHtml(io) + parenthesizedMeta(ioDisk ? diskName(ioDisk) : null)),
+    card('硬盘通电时间', powerDisk ? escapeHtml(diskPowerOnText(powerDisk)) + parenthesizedMeta(diskName(powerDisk)) : '-'),
+    card('运行中/容器总数', escapeHtml(formatPair(view.docker?.running, view.docker?.total)))
+  ].join('');
+}
+
 function renderOverview(view){
+  if(document.documentElement.classList.contains('orbit-embedded-physical')){
+    byId('overviewCards').innerHTML = physicalOverviewMarkup(view);
+    requestAnimationFrame(fitOverviewSingleLineValues);
+    return;
+  }
   const resources = view.resources;
   const easytierOverview = easytierOverviewText(view.easytier);
   const peerText = easytierOverview.peers;
@@ -1332,12 +1387,29 @@ function globalComponentRows(device){
   }).join('')}</div>`;
 }
 
-function resourceRing(value, label){
+function topologyComponentEvidence(device){
+  const names = deviceConfiguredCollectors(device);
+  if(device?.client_type !== 'virtual' && Array.isArray(device?.configured_collectors) &&
+    !device.configured_collectors.includes('hermes') && !names.includes('hermes')) names.push('hermes');
+  return names.map(name => ({name, runtime:collectorRuntimeState(device, name),
+    collection:collectorDataEvidence(device, name).state}));
+}
+
+function resourceRing(value, label, emptyLabel = '—', hint = ''){
   const numeric = finiteNumber(value);
   const known = numeric !== null && numeric >= 0;
   const percent = known ? clamp(numeric, 0, 100) : null;
   const tone = usageBand(percent);
-  return `<div class="resource-ring" style="--ring-value:${known ? percent : 0}%;--ring-color:var(--${tone === 'unknown' ? 'neutral' : tone === 'low' ? 'ok' : tone === 'medium' ? 'warn' : 'danger'})" aria-label="${escapeHtml(label)} ${known ? `${Math.round(percent)}%` : '未知'}"><strong>${known ? `${Math.round(percent)}%` : '—'}</strong><span>${escapeHtml(label)}</span></div>`;
+  const display = known ? `${Math.round(percent)}%` : emptyLabel;
+  const description = !known && hint ? `${label} ${display}，${hint}` : `${label} ${known ? display : emptyLabel === '—' ? '未知' : display}`;
+  return `<div class="resource-ring" style="--ring-value:${known ? percent : 0}%;--ring-color:var(--${tone === 'unknown' ? 'neutral' : tone === 'low' ? 'ok' : tone === 'medium' ? 'warn' : 'danger'})" aria-label="${escapeHtml(description)}"${!known && hint ? ` title="${escapeHtml(hint)}"` : ''}><strong>${escapeHtml(display)}</strong><span>${escapeHtml(label)}</span></div>`;
+}
+
+function clientFunctionName(device){
+  if(device?.client_type !== 'virtual') return '物理机';
+  const names = {unifi:'UniFi', easytier:'EasyTier', lucky:'Lucky', keystone:'Keystone'};
+  const collectors = Array.isArray(device.configured_collectors) ? device.configured_collectors : [];
+  return collectors.map(name => names[name]).filter(Boolean).join(' / ') + (collectors.some(name => names[name]) ? ' 采集客户端' : '采集客户端');
 }
 
 function globalDeviceCardMarkup(device){
@@ -1351,6 +1423,7 @@ function globalDeviceCardMarkup(device){
   const icon = type === 'virtual' ? '◉' : '▣';
   return `<article class="global-device-card" role="button" tabindex="0" data-device-id="${escapeHtml(device.device_id)}" aria-label="打开 ${escapeHtml(label)}">
     <div class="global-device-card-head"><span class="global-device-icon" aria-hidden="true">${icon}</span><strong title="${escapeHtml(label)}">${escapeHtml(label)}</strong><span class="device-status ${statusTone(status)}"><i class="status-light ${statusTone(status)}" aria-hidden="true"></i>${escapeHtml(statusText(status))}</span></div>
+    <span class="global-client-kind">${escapeHtml(clientFunctionName(device))}</span>
     ${rings}${globalComponentRows(device)}
   </article>`;
 }
@@ -1400,13 +1473,15 @@ function renderGlobalOverview(devices){
       : '';
   }
   const tokens = byId('globalTokensSummary');
-  tokens.hidden = !dashboardState.globalTokensEnabled;
-  tokens.innerHTML = dashboardState.globalTokensEnabled
-    ? tokensOverviewMarkup(dashboardState.globalTokensState, dashboardState.globalModulesError || dashboardState.globalTokensError)
-    : '';
+  tokens.hidden = true;
+  tokens.innerHTML = '';
 }
 
 function renderHardware(view){
+  if(document.documentElement.classList.contains('orbit-embedded-physical')){
+    byId('hardwareHealth').replaceChildren();
+    return;
+  }
   const hardware = view.hardware;
   const docker = view.docker;
   const physicalDisks = physicalDisksForView(hardware);
@@ -1905,6 +1980,24 @@ function unifiStorageUsage(capability){
     usedText: used === null || total === null ? '未采集' : `${formatBytes(used)} / ${formatBytes(total)}`,
     percentMarkup: percent === null ? '未采集' : resourceBar(percent, '存储使用率')
   };
+}
+
+function unifiGatewayDiskUsage(unifi){
+  const storage = safeObject(unifi?.storage);
+  const media = ['hdd', 'ssd', 'nvme', 'sata_ssd', 'tf'].map(key => storage[key])
+    .filter(value => value && typeof value === 'object');
+  const unavailable = value => value.supported === 'unsupported' || value.supported === false ||
+    ['not_present', 'not_populated'].includes(value.present);
+  const observed = media.filter(value => !unavailable(value) && value.observed === true &&
+    finiteNumber(value.usage_percent) !== null && value.usage_percent >= 0 && value.usage_percent <= 100);
+  if(observed.length === 1) return {percent:observed[0].usage_percent, unavailable:false};
+  if(observed.length > 1 && observed.every(value => finiteNumber(value.used_bytes) !== null && value.used_bytes >= 0 &&
+    finiteNumber(value.filesystem_total_bytes) !== null && value.filesystem_total_bytes > 0)){
+    const used = observed.reduce((sum, value) => sum + value.used_bytes, 0);
+    const total = observed.reduce((sum, value) => sum + value.filesystem_total_bytes, 0);
+    if(used <= total) return {percent:used / total * 100, unavailable:false};
+  }
+  return {percent:null, unavailable:media.length > 0 && media.every(unavailable)};
 }
 
 function unifiStorageRows(unifi){
@@ -2571,7 +2664,7 @@ function renderDeviceSelector(view){
   applySidebarLayout(layout);
   const compactIds = sidebarCompactIds(devices);
   for(const [deviceIndex, device] of devices.entries()){
-    const active = device.device_id === dashboardState.selectedDeviceId && !['devices', 'tokens'].includes(dashboardState.activePage);
+    const active = device.device_id === dashboardState.selectedDeviceId && !['devices', 'tokens', 'diagnostics'].includes(dashboardState.activePage);
     const label = deviceDisplayName(device);
     const status = normalizedDeviceStatus(device);
     const button = document.createElement('button');
@@ -2598,7 +2691,7 @@ function renderDeviceSelector(view){
     option.selected = device.device_id === dashboardState.selectedDeviceId;
     select.append(option);
   }
-  byId('allDevicesButton').setAttribute('aria-current', ['devices', 'tokens'].includes(dashboardState.activePage) ? 'page' : 'false');
+  byId('allDevicesButton').setAttribute('aria-current', ['devices', 'tokens', 'diagnostics'].includes(dashboardState.activePage) ? 'page' : 'false');
   byId('virtualDeviceHeading').hidden = !devices.some(device => device.client_type === 'virtual');
   select.disabled = devices.length < 2;
   notice.textContent = dashboardState.deviceSelectionNotice;
@@ -2606,12 +2699,27 @@ function renderDeviceSelector(view){
 }
 
 function renderDashboard(view){
+  if(!document.documentElement.classList.contains('orbit-embedded')){
+    const topology = view.document?.topology;
+    document.body.classList.toggle('orbit-ui', topology?.version === 1 && Array.isArray(topology.nodes) && topology.nodes.length > 0);
+  }
   dashboardState.view = view;
   dashboardState.activePage = dashboardPageForDocument(
     view.document, dashboardState.activePage, dashboardState.globalModulesStatus
   );
   renderDeviceSelector(view);
-  const globalScope = ['devices', 'tokens'].includes(dashboardState.activePage);
+  if(dashboardState.activePage === 'diagnostics'){
+    byId('dashboard').hidden = false;
+    byId('pageState').hidden = true;
+    byId('deviceHeader').hidden = true;
+    renderDiagnosticsDeviceTabs(view);
+    renderCollectionDiagnostics(view);
+    if(!view.host) byId('collectionDiagnostics').textContent = '暂无可诊断设备';
+    applyPageVisibility();
+    return;
+  }
+  if(dashboardState.activePage !== 'devices') window.HardwareTopology?.suspend();
+  const globalScope = ['devices', 'tokens', 'diagnostics'].includes(dashboardState.activePage);
   byId('deviceHeader').hidden = globalScope || !view.host;
   if(view.host){
     const label = deviceDisplayName(view.host);
@@ -2627,6 +2735,8 @@ function renderDashboard(view){
     byId('dashboard').hidden = false;
     byId('pageState').hidden = true;
     renderGlobalOverview(view.devices || []);
+    if(window.HardwareOrbit) window.HardwareOrbit.render(view.document, {buildViewModel, resourceRing, topologyComponentEvidence, cpuTemperatureValue, formatCelsius, unifiGatewayDiskUsage, formatBytes, usageBand});
+    else window.HardwareTopology?.render(view.document, {buildViewModel, resourceRing, topologyComponentEvidence});
     applyPageVisibility();
     return;
   }
@@ -2659,7 +2769,8 @@ function renderDashboard(view){
   if(!byId('deviceDiagnosticsModal').hidden) renderDeviceDiagnostics(view);
   applyComponentAvailability(view);
   applyPageVisibility();
-  setPageState(dashboardCondition(view));
+  setPageState(dashboardCondition(view, null,
+    dashboardState.activePage === 'home' && document.documentElement.classList.contains('orbit-embedded-physical')));
   if(dashboardState.selectedProfileIndex !== null){
     if(view.profiles[dashboardState.selectedProfileIndex]) renderProfileModal(view.profiles[dashboardState.selectedProfileIndex]);
     else closeProfileModal();
@@ -2709,7 +2820,7 @@ function replaceDashboardHash(){
 function selectDevice(deviceId, options = {}){
   const devices = selectableDevices(dashboardState.currentStats);
   if(!devices.some(device => device.device_id === deviceId)) return false;
-  const wasGlobal = ['devices', 'tokens'].includes(dashboardState.activePage);
+  const wasGlobal = ['devices', 'tokens', 'diagnostics'].includes(dashboardState.activePage);
   dashboardState.selectedDeviceId = deviceId;
   if(wasGlobal) dashboardState.activePage = 'home';
   dashboardState.deviceSelectionNotice = options.notice || '';
@@ -2732,12 +2843,17 @@ function applyPageVisibility(){
 	const pageChanged = activePage !== dashboardState.activePage;
 	dashboardState.activePage = activePage;
 	if(pageChanged) replaceDashboardHash();
-	const globalScope = ['devices', 'tokens'].includes(activePage);
+	const globalScope = ['devices', 'tokens', 'diagnostics'].includes(activePage);
 	const selector = byId('deviceSelector');
-	if(selector) selector.hidden = activePage === 'tokens' || !dashboardState.view?.devices?.length;
+	if(selector) selector.hidden = ['tokens', 'diagnostics'].includes(activePage) || !dashboardState.view?.devices?.length ||
+    (activePage === 'devices' && Boolean(window.HardwareOrbit?.isActive() || window.HardwareTopology?.isActive()));
+  document.querySelector('.dashboard-layout')?.classList.toggle('has-topology', activePage === 'devices' && Boolean(window.HardwareOrbit?.isActive() || window.HardwareTopology?.isActive()));
+  const physicalDetail = document.documentElement.classList.contains('orbit-embedded-physical');
+  if(physicalDetail) byId('homeTab').textContent = '概览';
 	for(const tab of document.querySelectorAll('[data-page-target]')){
 		const page = tab.dataset.pageTarget;
-		tab.hidden = globalScope ? !['devices', 'tokens'].includes(page) : ['devices', 'tokens'].includes(page);
+		tab.hidden = physicalDetail ? !['home', 'hardware', 'docker'].includes(page) :
+      globalScope ? !['devices', 'tokens', 'diagnostics'].includes(page) : false;
 		if(page === 'tokens' && !dashboardState.globalTokensEnabled && dashboardState.globalModulesStatus !== 'unavailable') tab.hidden = true;
 	}
 	byId('deviceHeader').hidden = globalScope || !dashboardState.view?.host;
@@ -2764,7 +2880,7 @@ function setActivePage(page, options = {}){
   dashboardState.activePage = nextPage;
   if(nextPage !== 'home') closeProfileModal();
   applyPageVisibility();
-	if(['devices', 'tokens'].includes(nextPage)){
+	if(['devices', 'tokens', 'diagnostics'].includes(nextPage)){
 		if(dashboardState.currentStats) renderDashboard(buildViewModel(dashboardState.currentStats, dashboardState.selectedDeviceId));
 		if(nextPage === 'tokens') void fetchGlobalTokens();
   }else if(dashboardState.currentStats){
@@ -2834,7 +2950,8 @@ function deviceDiagnosticsMarkup(view){
     ['状态', statusText(normalizedDeviceStatus(host))],
     ['身份状态', statusText(host.identity_status)],
     ['协议模式', textOrDash(host.protocol_mode)],
-    ['客户端类型', host.client_type === 'virtual' ? 'Virtual' : host.client_type === 'physical' ? 'Physical' : 'Physical（旧客户端默认）'],
+    ['客户端类型', clientFunctionName(host)],
+    ['协议隔离类型', host.client_type === 'virtual' ? 'Virtual' : host.client_type === 'physical' ? 'Physical' : 'Physical（旧客户端默认）'],
     ['采集执行位置', textOrDash(host.execution_location)],
     ['客户端版本', textOrDash(clientBuild.version)],
     ['已启用', host.enabled === false || host.disabled === true ? '否' : '是'],
@@ -3183,7 +3300,7 @@ function applySuccessfulDocument(documentValue){
   const activePage = dashboardPageForDocument(
     currentStats, route.page, dashboardState.globalModulesStatus
   );
-  const globalRoute = ['devices', 'tokens'].includes(activePage);
+  const globalRoute = ['devices', 'tokens', 'diagnostics'].includes(activePage);
   const devices = selectableDevices(currentStats);
   const retainedSelection = route.deviceId || dashboardState.selectedDeviceId || storedDeviceId;
   const selection = globalRoute
@@ -3217,6 +3334,16 @@ function applyRefreshError(error){
 }
 
 function bindInteractions(){
+  let light = false;
+  try { light = window.localStorage.getItem('hardwarestatus.theme') === 'light'; } catch(_error){}
+  document.body.classList.toggle('light', light);
+  window.HardwareTopology?.bind({
+    refresh: () => { if(dashboardState.view) renderDashboard(dashboardState.view); },
+    open: (id, page) => { if(selectDevice(id) && page !== 'home') setActivePage(page); }
+  });
+  window.HardwareOrbit?.bind({
+    open: (id, page) => { if(selectDevice(id) && page && page !== 'home') setActivePage(page); }
+  });
   byId('refreshButton').addEventListener('click', () => {
     dashboardState.controller?.refresh('manual');
     if(dashboardState.activePage === 'tokens') void fetchGlobalTokens();
@@ -3237,6 +3364,27 @@ function bindInteractions(){
       selectDevice(card.dataset.deviceId);
     });
   }
+  const diagnosticTabs = byId('diagnosticsDeviceTabs');
+  const selectDiagnosticTab = button => {
+    const id = button?.dataset.diagnosticDevice;
+    if(!selectableDevices(dashboardState.currentStats).some(device => device.device_id === id)) return;
+    dashboardState.selectedDeviceId = id;
+    writeStoredDeviceId(browserStorage(), id);
+    renderDashboard(buildViewModel(dashboardState.currentStats, id));
+    replaceDashboardHash();
+    diagnosticTabs.querySelector('[aria-selected="true"]')?.focus();
+  };
+  diagnosticTabs.addEventListener('click', event => selectDiagnosticTab(event.target.closest('[data-diagnostic-device]')));
+  diagnosticTabs.addEventListener('keydown', event => {
+    if(!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const tabs = [...diagnosticTabs.querySelectorAll('[data-diagnostic-device]')];
+    if(!tabs.length) return;
+    event.preventDefault();
+    const current = tabs.indexOf(document.activeElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+      (current + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length;
+    selectDiagnosticTab(tabs[next]);
+  });
   byId('globalTokensSummary').addEventListener('click', () => setActivePage('tokens'));
   byId('globalTokensSummary').addEventListener('keydown', event => {
     if(event.key === 'Enter' || event.key === ' '){ event.preventDefault(); setActivePage('tokens'); }
@@ -3445,6 +3593,7 @@ const exported = {
   MAX_UI_DEVICES,
   approximateDays,
   buildViewModel,
+  physicalOverviewMarkup,
 	globalDeviceCardMarkup,
 	globalComponentRows,
 	deviceConfiguredCollectors,
@@ -3494,6 +3643,7 @@ const exported = {
   unifiRPSSectionVisible,
   unifiRPSMarkup,
   unifiStorageRows,
+  unifiGatewayDiskUsage,
   unifiStorageMarkup,
   fittedFontSize,
   formatBytes,

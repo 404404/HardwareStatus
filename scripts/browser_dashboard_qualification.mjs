@@ -100,7 +100,8 @@ async function openDashboard(physical = 6, virtual = 6, hash = '#devices'){
     console.error('BROWSER_DEBUG=' + JSON.stringify({url: page.url(), cards: await page.locator('.global-device-card').count(), dashboardHidden: await page.locator('#dashboard').getAttribute('hidden'), error: await page.locator('#pageState').innerText(), browserErrors, apiResponses}));
     throw error;
   }
-  await page.waitForFunction(() => !document.querySelector('#tokensTab').hidden && document.querySelector('#globalTokensSummary').textContent.includes('Tokens.ci'));
+  await page.waitForFunction(() => !document.querySelector('#tokensTab').hidden);
+  assert.ok(await page.locator('#globalTokensSummary').evaluate(e => e.hidden), 'Tokens is available from the navigation without a duplicate summary');
 }
 
 async function measureLayout(width, height, physical, virtual){
@@ -256,14 +257,13 @@ try{
   await page.screenshot({path: path.join(artifacts, 'device-detail-max-width-3840.png'), fullPage: true});
   measurements.push({kind: 'detail-content-width', maxWidth: 1450, pages: detailWidths});
 
-  // Tokens global navigation, scope, fresh-state semantics, and disabled/unavailable distinction.
+  // Tokens remains available in the top navigation. The duplicate overview card is intentionally hidden.
   await openDashboard(6,6);
-  await page.waitForFunction(() => document.querySelector('#globalTokensSummary').textContent.includes('preview-demo'));
-  await page.screenshot({path: path.join(artifacts, 'tokens-summary.png'), fullPage: true});
-  await page.locator('#globalTokensSummary').click();
+  assert.ok(await page.locator('#globalTokensSummary').evaluate(e => e.hidden));
+  await page.locator('#tokensTab').focus();
+  await page.keyboard.press('Enter');
   await page.waitForFunction(() => location.hash === '#tokens');
-  assert.ok(await page.locator('#deviceSelector').evaluate(element => element.hidden));
-  await page.locator('#tokensContent').locator('.tokens-summary-grid').waitFor();
+  await page.locator('#tokensContent .tokens-summary-grid').waitFor();
   for(const range of ['7','30','90']){
     await page.locator('#tokensRange').selectOption(range);
     assert.equal(await page.locator('#tokensRange').inputValue(), range);
@@ -272,58 +272,49 @@ try{
   assert.ok((await page.locator('#tokensContent').innerText()).includes('客户端分布'));
   await page.screenshot({path: path.join(artifacts, 'tokens-full-page.png'), fullPage: true});
   await page.locator('#devicesTab').click();
-  await page.locator('#globalTokensSummary').focus();
-  await page.keyboard.press('Space');
-  await page.waitForFunction(() => location.hash === '#tokens');
-  await page.locator('#devicesTab').click();
   await page.locator('.global-device-card[data-device-id="preview-virtual-01"]').click();
-  assert.ok(await page.locator('#tokensTab').evaluate(element => element.hidden));
   assert.ok(await page.locator('[data-page-target="hardware"]').isVisible());
+  await page.locator('#tokensTab').click();
+  await page.waitForFunction(() => location.hash === '#tokens');
+  assert.ok(await page.locator('#tokensPage').isVisible());
+  await page.locator('#devicesTab').click();
   await page.locator('#allDevicesButton').click();
-  assert.ok(await page.locator('#globalTokensSummary').isVisible());
 
   tokenMode = 'initial';
   await page.reload({waitUntil: 'domcontentloaded'});
-  await page.locator('#globalTokensSummary').waitFor({state: 'visible'});
-  await page.locator('#globalTokensSummary').click();
-  await page.waitForFunction(() => location.hash === '#tokens');
-  assert.ok((await page.locator('#tokensContent').innerText()).includes('等待首次采集'));
+  await page.locator('#tokensTab').click();
+  await page.waitForFunction(() => document.querySelector('#tokensContent').innerText.includes('等待首次采集'));
   assert.doesNotMatch(await page.locator('#tokensContent').innerText(), /累计 Tokens\s*0(?:\s|$)/);
-  await page.locator('#devicesTab').click();
-  assert.ok((await page.locator('#globalTokensSummary').innerText()).includes('等待首次采集'));
 
   tokenMode = 'stale';
   await page.reload({waitUntil: 'domcontentloaded'});
-  await page.locator('#globalTokensSummary').waitFor({state: 'visible'});
-  assert.ok((await page.locator('#globalTokensSummary').innerText()).includes('数据已过期'));
+  await page.waitForFunction(() => document.querySelector('#tokensStatus').innerText.includes('过期') || document.querySelector('#tokensContent').innerText.includes('数据已过期'));
 
   tokenMode = 'error';
   await page.reload({waitUntil: 'domcontentloaded'});
-  await page.locator('#globalTokensSummary').waitFor({state: 'visible'});
-  assert.ok((await page.locator('#globalTokensSummary').innerText()).includes('Tokens 缓存暂不可用'));
-  assert.doesNotMatch(await page.locator('#globalTokensSummary').innerText(), /20,267,500/);
+  await page.waitForFunction(() => document.querySelector('#tokensContent').innerText.includes('Tokens.ci 缓存暂不可用'));
+  assert.doesNotMatch(await page.locator('#tokensContent').innerText(), /20,267,500/);
 
   moduleMode = 'error';
   await page.locator('#refreshButton').click();
-  assert.equal(await page.locator('#tokensTab').evaluate(element => element.hidden), false, 'transient discovery failure must preserve a previously enabled Tokens module');
+  assert.equal(await page.locator('#tokensTab').evaluate(e => e.hidden), false);
   await page.locator('#devicesTab').click();
   assert.ok(await page.locator('#globalModuleStatus').isVisible());
-  assert.ok((await page.locator('#globalTokensSummary').innerText()).includes('模块状态暂不可用'));
   await page.locator('#tokensTab').click();
   await page.waitForFunction(() => document.querySelector('#tokensPage').innerText.includes('无法确认 Tokens.ci 模块状态'));
-  assert.equal(new URL(page.url()).hash, '#tokens', 'discovery failure must not be mistaken for explicit disable');
-  assert.equal(await page.locator('#tokensTab').isVisible(), true);
+  assert.equal(new URL(page.url()).hash, '#tokens');
+  assert.ok(await page.locator('#tokensTab').isVisible());
   assert.doesNotMatch(await page.locator('#tokensContent').innerText(), /20,267,500/);
   await page.screenshot({path: path.join(artifacts, 'tokens-discovery-unavailable.png'), fullPage: true});
 
   moduleMode = 'disabled';
   await page.locator('#refreshButton').click();
   await page.waitForFunction(() => new URL(location.href).hash === '#devices');
-  assert.ok(await page.locator('#tokensTab').evaluate(element => element.hidden));
-  assert.ok(await page.locator('#globalTokensSummary').evaluate(element => element.hidden && element.innerHTML === ''));
+  assert.ok(await page.locator('#tokensTab').evaluate(e => e.hidden));
+  assert.ok(await page.locator('#globalTokensSummary').evaluate(e => e.hidden && e.innerHTML === ''));
   await page.goto(`${origin}/web/index.html?case=${++navigationId}#tokens`, {waitUntil: 'domcontentloaded'});
   await page.waitForFunction(() => new URL(location.href).hash === '#devices');
-  assert.ok(await page.locator('#tokensTab').evaluate(element => element.hidden), 'direct #tokens must fall back only after explicit disabled discovery');
+  assert.ok(await page.locator('#tokensTab').evaluate(e => e.hidden));
   await page.screenshot({path: path.join(artifacts, 'tokens-explicitly-disabled.png'), fullPage: true});
   measurements.push({kind: 'tokens', enabledNavigation: true, initialState: true, staleState: true, cacheFailure: true, discoveryUnknownIsNotDisabled: true, explicitDisabledFallback: true});
 

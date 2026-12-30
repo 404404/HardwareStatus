@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "nodes": [
+    {"id":"internet","type":"internet","display_name":"Internet","order":0},
+    {"id":"site-demo","type":"site","display_name":"Example site","parent":"internet","subnets":["192.0.2.0/24","2001:db8::/64"],"order":1},
+    {"id":"gateway-demo","type":"gateway","display_name":"Example gateway","parent":"site-demo","collector":"unifi","target_id":"gateway-demo","addresses":["192.0.2.1"],"bindings":[{"device_id":"site-collector"}],"order":2},
+    {"id":"host-demo","type":"device","display_name":"Example host","parent":"gateway-demo","addresses":["192.0.2.10"],"bindings":[{"device_id":"host-demo"}],"order":3},
+    {"id":"mesh-demo","type":"service","display_name":"Example mesh","parent":"host-demo","collector":"easytier","target_id":"mesh-demo","bindings":[{"device_id":"site-collector"}],"order":4}
+  ]
+}

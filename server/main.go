@@ -29,6 +29,10 @@ func main() {
 	flag.StringVar(&opts.PersistencePath, "state", envAlias("HARDWARESTATUS_PERSISTENCE_PATH", "PERSISTENCE_PATH", ""), "multi-device state persistence file")
 	flag.StringVar(&opts.TokensConfigPath, "tokens-config", envAlias("HARDWARESTATUS_TOKENS_CONFIG_PATH", "TOKENS_CONFIG_PATH", ""), "optional global Tokens module configuration")
 	flag.StringVar(&opts.TokensStatePath, "tokens-state", envAlias("HARDWARESTATUS_TOKENS_STATE_PATH", "TOKENS_STATE_PATH", ""), "global Tokens module persistence file")
+	flag.StringVar(&opts.KeystoneStatusPath, "keystone-status", envAlias("HARDWARESTATUS_KEYSTONE_STATUS_PATH", "", ""), "optional local Keystone status export")
+	flag.StringVar(&opts.KeystoneAPIURL, "keystone-api-url", "", "optional Keystone read-only status endpoint")
+	flag.StringVar(&opts.KeystoneTargetID, "keystone-target-id", envAlias("HARDWARESTATUS_KEYSTONE_TARGET_ID", "", ""), "topology target ID for the Keystone endpoint")
+	flag.StringVar(&opts.TopologyPath, "topology", envAlias("HARDWARESTATUS_TOPOLOGY_PATH", "", ""), "optional read-only topology configuration")
 	flag.StringVar(&opts.RegistryPath, "device-registry", envAlias("HARDWARESTATUS_DEVICE_REGISTRY_PATH", "DEVICE_REGISTRY_PATH", ""), "read-only device registry")
 	flag.StringVar(&opts.LegacyMappingPath, "legacy-device-mapping", envAlias("HARDWARESTATUS_LEGACY_DEVICE_MAPPING_PATH", "LEGACY_DEVICE_MAPPING_PATH", ""), "read-only legacy username mapping")
 	flag.StringVar(&opts.DeviceCredentialsDir, "device-credentials", envAlias("HARDWARESTATUS_DEVICE_CREDENTIALS_DIR", "HERMESSTATUS_DEVICE_CREDENTIALS_DIR", ""), "read-only device credential directory")
@@ -48,6 +52,9 @@ func main() {
 	flag.BoolVar(&printVersion, "version", false, "print version and exit")
 	flag.BoolVar(&validateDeviceConfig, "validate-device-config", false, "validate read-only multi-device configuration and exit")
 	flag.Parse()
+	if opts.KeystoneAPIURL == "" {
+		opts.KeystoneAPIURL = envAlias("HARDWARESTATUS_KEYSTONE_API_URL", "", "")
+	}
 
 	if printVersion {
 		fmt.Printf("hardwarestatus-server %s commit=%s built=%s\n", version, commit, buildTime)

@@ -1,0 +1,178 @@
+[
+  {
+    "width": 1280,
+    "scrollWidth": 1280,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 15,
+    "scenario": "normal",
+    "renderCheckMs": 14
+  },
+  {
+    "width": 1440,
+    "scrollWidth": 1440,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 15,
+    "scenario": "normal",
+    "renderCheckMs": 9
+  },
+  {
+    "width": 1920,
+    "scrollWidth": 1920,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 15,
+    "scenario": "normal",
+    "renderCheckMs": 7
+  },
+  {
+    "width": 2560,
+    "scrollWidth": 2560,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 15,
+    "scenario": "normal",
+    "renderCheckMs": 7
+  },
+  {
+    "width": 3440,
+    "scrollWidth": 3440,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 15,
+    "scenario": "normal",
+    "renderCheckMs": 6
+  },
+  {
+    "width": 5120,
+    "scrollWidth": 5120,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 15,
+    "scenario": "normal",
+    "renderCheckMs": 9
+  },
+  {
+    "width": 768,
+    "scrollWidth": 768,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 0,
+    "scenario": "normal",
+    "renderCheckMs": 2
+  },
+  {
+    "width": 820,
+    "scrollWidth": 820,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 0,
+    "scenario": "normal",
+    "renderCheckMs": 3
+  },
+  {
+    "width": 1024,
+    "scrollWidth": 1024,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 0,
+    "scenario": "normal",
+    "renderCheckMs": 3
+  },
+  {
+    "width": 360,
+    "scrollWidth": 360,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 0,
+    "scenario": "normal",
+    "renderCheckMs": 3
+  },
+  {
+    "width": 390,
+    "scrollWidth": 390,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 0,
+    "scenario": "normal",
+    "renderCheckMs": 2
+  },
+  {
+    "width": 430,
+    "scrollWidth": 430,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 0,
+    "scenario": "normal",
+    "renderCheckMs": 3
+  },
+  {
+    "width": 1440,
+    "scrollWidth": 1440,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 15,
+    "scenario": "stress",
+    "renderCheckMs": 6
+  },
+  {
+    "width": 1440,
+    "scrollWidth": 1440,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 15,
+    "scenario": "multiwan",
+    "renderCheckMs": 6
+  },
+  {
+    "width": 1440,
+    "scrollWidth": 1440,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 15,
+    "scenario": "degraded",
+    "renderCheckMs": 9
+  },
+  {
+    "width": 1440,
+    "scrollWidth": 1440,
+    "cards": 16,
+    "overlaps": [],
+    "overflow": [],
+    "crossed": [],
+    "lines": 15,
+    "scenario": "virtual-only",
+    "renderCheckMs": 6
+  }
+]

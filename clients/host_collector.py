@@ -735,6 +735,33 @@ def _read_text(path):
         return ""
 
 
+def collect_nvme_hwmon_temperature(disk_id, hwmon_root, sys_block_root):
+    """Read the controller composite temperature when its sysfs mapping is unambiguous."""
+    if not isinstance(disk_id, str) or not re.fullmatch(r"nvme[0-9]+n[0-9]+", disk_id):
+        return None
+    device = os.path.join(sys_block_root, disk_id, "device")
+    if not os.path.isdir(device):
+        return None
+    controller = os.path.realpath(device)
+    values = set()
+    for base in glob.glob(os.path.join(hwmon_root, "hwmon*")):
+        if (_read_text(os.path.join(base, "name")) or "").strip().lower() != "nvme":
+            continue
+        sensor_device = os.path.join(base, "device")
+        if not os.path.isdir(sensor_device) or os.path.realpath(sensor_device) != controller:
+            continue
+        label = (_read_text(os.path.join(base, "temp1_label")) or "").strip().lower()
+        if label and label != "composite":
+            continue
+        try:
+            value = int(_read_text(os.path.join(base, "temp1_input"))) / 1000.0
+        except (TypeError, ValueError):
+            continue
+        if -30 <= value <= 150:
+            values.add(round(value, 1))
+    return next(iter(values)) if len(values) == 1 else None
+
+
 def collect_hwmon_temperatures(root="/sys/class/hwmon"):
     sensors = []
     for base in sorted(glob.glob(os.path.join(root, "hwmon*"))):
@@ -1965,6 +1992,7 @@ def collect_hardware(
         ),
     )
     physical_disks = []
+    nvme_temperatures = {}
     for disk_id in physical_ids:
         smart, record_error = smart_by_id.get(disk_id, (None, None))
         record = _physical_disk_record(
@@ -1972,6 +2000,11 @@ def collect_hardware(
         )
         if smart is None and record_error is None:
             record["collection_status"] = "unsupported"
+        if record.get("temperature_c") is None:
+            temperature = collect_nvme_hwmon_temperature(disk_id, hwmon_root, sys_block_root)
+            if temperature is not None:
+                record["temperature_c"] = temperature
+                nvme_temperatures[disk_id] = temperature
         physical_disks.append(record)
     physical_disks.sort(key=lambda record: record.get("id") or "")
 
@@ -1991,6 +2024,23 @@ def collect_hardware(
     reported_cpu_details = dict(cpu_details) if isinstance(cpu_details, dict) else None
     if reported_cpu_details is not None:
         reported_cpu_details["usage"] = cpu_usage
+    if disk_temperature is None and nvme_temperatures:
+        selected_id = _topology_disk_id(primary_smart_device, block_graph) if primary_smart_device else None
+        if selected_id is None and not primary_smart_device:
+            visible_ids = [
+                record.get("id") for record in physical_disks
+                if record.get("id") and os.path.isdir(os.path.join(sys_block_root, record["id"]))
+            ]
+            if len(visible_ids) == 1:
+                selected_id = visible_ids[0]
+        if selected_id in nvme_temperatures:
+            disk_temperature = {
+                "current": nvme_temperatures[selected_id],
+                "highest": None,
+                "lowest": None,
+                "unit": "C",
+                "source": "nvme_hwmon",
+            }
     return {
         "cpu_model": _nullable_text(cpu_model, MAX_CPU_MODEL_LENGTH),
         "cpu_details": reported_cpu_details,

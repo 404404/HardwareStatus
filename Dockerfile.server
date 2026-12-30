@@ -8,6 +8,7 @@ FROM ${GO_BUILDER_IMAGE} AS builder
 ARG GO_BUILDER_IMAGE
 ARG GO_TOOLCHAIN_VERSION
 ARG GOAMD64
+ARG GOPROXY=https://proxy.golang.org,direct
 
 ARG VERSION=3.0
 ARG VCS_REF=unknown
@@ -78,6 +79,7 @@ COPY --from=builder /out/hardwarestatus-server /usr/local/bin/hardwarestatus-ser
 RUN ln -s /usr/local/bin/hardwarestatus-server /usr/local/bin/serverstatus
 COPY server/config.json /app/config/config.json
 COPY web /app/web/
+COPY licenses/golang-x-image-LICENSE /usr/share/licenses/hardwarestatus/golang-x-image-LICENSE
 
 ENV TZ=Asia/Shanghai
 

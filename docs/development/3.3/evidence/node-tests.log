@@ -1,0 +1,41 @@
+TAP version 13
+# HardwareStatus dashboard tests passed
+# Subtest: web/js/app.test.js
+ok 1 - web/js/app.test.js
+  ---
+  duration_ms: 248.345952
+  ...
+# Subtest: rates distinguish unknown and zero and use decimal bits
+ok 2 - rates distinguish unknown and zero and use decimal bits
+  ---
+  duration_ms: 2.463231
+  ...
+# Subtest: ordered sources prefer fresh matching targets and preserve stale
+ok 3 - ordered sources prefer fresh matching targets and preserve stale
+  ---
+  duration_ms: 1.213494
+  ...
+# Subtest: layout retains independent nodes, handles hidden parents and large branches
+ok 4 - layout retains independent nodes, handles hidden parents and large branches
+  ---
+  duration_ms: 23.191833
+  ...
+# Subtest: untrusted names are escaped and unbound Keystone is unknown
+ok 5 - untrusted names are escaped and unbound Keystone is unknown
+  ---
+  duration_ms: 1.726477
+  ...
+# Subtest: Keystone uses only matching exports and suppresses stale counts
+ok 6 - Keystone uses only matching exports and suppresses stale counts
+  ---
+  duration_ms: 0.943135
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 267.20083

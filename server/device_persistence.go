@@ -127,6 +127,7 @@ func persistedDeviceFromNode(
 		observations["collection_context"] = context
 	}
 	for key, value := range map[string]any{
+		"network_rates_observed":       node.Stats.NetworkRatesObserved,
 		"last_network_in":              node.LastNetworkIn,
 		"last_network_out":             node.LastNetworkOut,
 		"extension_version":            node.Extension.ExtensionVersion,
@@ -396,6 +397,12 @@ func restorePersistedDeviceFields(node *NodeState, persisted contracts.Persisted
 			return err
 		}
 		node.HasUpdate = true
+		if err := decodeOptionalObservation(persisted.RuntimeObservations, "network_rates_observed", &node.Stats.NetworkRatesObserved); err != nil {
+			return err
+		}
+		if node.Stats.NetworkRX < 0 || node.Stats.NetworkTX < 0 || node.Stats.NetworkRX > MaxSafeInteger || node.Stats.NetworkTX > MaxSafeInteger {
+			node.Stats.NetworkRatesObserved = false
+		}
 	}
 	if raw, exists := persisted.RuntimeObservations["collection_context"]; exists {
 		var context contracts.CollectionContext

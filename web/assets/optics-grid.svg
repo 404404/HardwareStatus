@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000">
+  <defs>
+    <linearGradient id="base" x2="1" y2="1">
+      <stop stop-color="#25282b"/>
+      <stop offset=".52" stop-color="#4a5052"/>
+      <stop offset="1" stop-color="#272b2e"/>
+    </linearGradient>
+    <pattern id="small" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0V24" fill="none" stroke="#dce1df" stroke-opacity=".38" stroke-width="1"/>
+    </pattern>
+    <pattern id="large" width="120" height="120" patternUnits="userSpaceOnUse">
+      <path d="M120 0H0V120" fill="none" stroke="#e9ece8" stroke-opacity=".44" stroke-width="1.5"/>
+    </pattern>
+  </defs>
+  <path fill="url(#base)" d="M0 0h1600v1000H0z"/>
+  <path fill="url(#small)" d="M0 0h1600v1000H0z"/>
+  <path fill="url(#large)" d="M0 0h1600v1000H0z"/>
+  <path d="M-80 800Q430 360 920 620T1700 290" fill="none" stroke="#e2dfd5" stroke-opacity=".55" stroke-width="2"/>
+</svg>

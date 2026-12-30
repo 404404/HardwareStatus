@@ -422,7 +422,7 @@ func (a *App) deviceStatusAt(node *NodeState, now time.Time) string {
 	if !node.Enabled {
 		return "disabled"
 	}
-	if node.LastSeen.IsZero() && !node.Restored {
+	if node.LastSeen.IsZero() && (!node.Restored || !node.HasUpdate) {
 		return "never_seen"
 	}
 	if node.IdentityError {

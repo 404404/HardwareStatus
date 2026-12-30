@@ -192,7 +192,9 @@ jobs:
         run: python3 -m pip install --disable-pip-version-check --no-input "jsonschema==4.25.1"
       - run: find web -type f -name '*.js' -print0 | xargs -0 -n1 node --check
       - run: node --check scripts/browser_dashboard_qualification.mjs
-      - run: node --test web/js/app.test.js
+      - run: node --check scripts/browser_topology_qualification.mjs
+      - run: node --check scripts/browser_core_preview.mjs
+      - run: node --test web/js/app.test.js web/js/topology.test.js web/js/background.test.js web/js/multi-device-contract.test.js
       - name: Validate the isolated six-Physical/six-Virtual preview fixture
         run: python3 -m unittest scripts.tests.test_preview_dashboard_fixtures -v
       - name: Install pinned Playwright and Chromium outside the source tree
@@ -210,6 +212,14 @@ jobs:
         run: |
           python3 scripts/preview_dashboard_fixtures.py --output-dir "$PREVIEW_DASHBOARD_ROOT" --revision "$PREVIEW_SOURCE_REVISION"
           node scripts/browser_dashboard_qualification.mjs
+      - name: Qualify topology layouts using synthetic scenarios
+        env:
+          PREVIEW_DASHBOARD_ROOT: ${{ runner.temp }}/hardwarestatus-topology-preview
+          PREVIEW_QA_ARTIFACT_DIR: ${{ runner.temp }}/hardwarestatus-topology-qa
+          PLAYWRIGHT_MODULE: ${{ runner.temp }}/hardwarestatus-playwright/node_modules/playwright/index.mjs
+        run: |
+          python3 scripts/topology_preview_fixtures.py --output-dir "$PREVIEW_DASHBOARD_ROOT" --revision "${{ github.event.pull_request.head.sha || github.sha }}"
+          node scripts/browser_topology_qualification.mjs
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (node24)
         if: always()
         with:
@@ -217,6 +227,7 @@ jobs:
           path: |
             ${{ runner.temp }}/hardwarestatus-dashboard-preview/
             ${{ runner.temp }}/hardwarestatus-dashboard-qa/
+            ${{ runner.temp }}/hardwarestatus-topology-qa/
           if-no-files-found: warn
           retention-days: 14
       - run: python3 scripts/check_release_boundaries.py

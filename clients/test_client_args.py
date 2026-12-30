@@ -245,14 +245,14 @@ class ClientArgumentTests(unittest.TestCase):
 
                 with mock.patch.dict(
                     namespace["_device_v2_extension_collector"].__globals__,
-                    {
-                        "HostExtensionCollector": NeverHostCollector,
-                        "VirtualExtensionCollector": CapturingCollector,
-                        "UniFiDomainCollector": FakeUniFi,
-                        "collect_client_build": lambda protocol: {"protocol": protocol},
-                    },
+                    {"HostExtensionCollector": NeverHostCollector},
+                ), mock.patch.multiple(
+                    "collector_runtime",
+                    VirtualExtensionCollector=CapturingCollector,
+                    UniFiDomainCollector=FakeUniFi,
+                    collect_client_build=lambda protocol: {"protocol": protocol},
                 ), mock.patch(
-                    "client_config_v1.materialize_unified_collectors",
+                    "collector_runtime.materialize_unified_collectors",
                     return_value={
                         "lucky": {"enabled": False},
                         "easytier": {"enabled": False},

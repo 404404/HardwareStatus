@@ -1,5 +1,9 @@
 # HardwareStatus
 
+The unreleased 3.3 Topology Dashboard candidate is documented in the
+[candidate notes](docs/RELEASE_NOTES_3.3.md), [configuration guide](docs/development/3.3/TOPOLOGY_CONFIGURATION.md)
+and [qualification matrix](docs/development/3.3/FINAL_QUALIFICATION.md).
+
 **3.2.2 is released**. It corrects SMART logical-sector parsing while retaining native-status limitations. See the [3.2.2 notes](docs/RELEASE_NOTES_3.2.2.md) and [GitHub Release](https://github.com/404404/HardwareStatus/releases/tag/v3.2.2).
 
 [中文 README](README.md) · [中文 documentation](docs/zh-CN/README.md) · [English docs](docs/README.md) · [GitHub](https://github.com/404404/HardwareStatus)

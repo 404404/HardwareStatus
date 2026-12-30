@@ -979,7 +979,7 @@ def consistent_inventory(
                 "data_consistent": True, "entry_count": len(records),
                 "file_count": len(content), "bytes": sum(map(len, content.values())),
                 "device_count": len(state[1]["devices"]),
-                "orphan_count": len(state[1]["orphaned_devices"])}
+                "orphan_count": len(state[1]["orphaned_devices"] or [])}
 
 
 def _walk_error(error: OSError) -> None:
@@ -1037,11 +1037,7 @@ def _validate_json_file(
     if is_device_v2_state:
         _reject_secrets(value)
     base_name = name.split(".revoked-", 1)[0].split("~", 1)[0]
-    if base_name == "state-v2.json" and (
-        not isinstance(value, dict) or value.get("version") != 2
-        or not isinstance(value.get("devices"), list)
-        or not isinstance(value.get("orphaned_devices"), list)
-    ):
+    if base_name == "state-v2.json" and not is_device_v2_state:
         raise SnapshotError("state-v2.json does not match the supported Device v2 persistence envelope")
     if not (allow_selected_device_v2 and is_device_v2_state):
         if base_name == "stats.json" and (not isinstance(value, dict) or not isinstance(value.get("servers"), list)):
@@ -1139,7 +1135,7 @@ def create_snapshot(
         result = {"mode": "apply" if apply else "dry-run", "entry_count": len(records),
                   "file_count": len(content), "bytes": sum(map(len, content.values())),
                   "device_count": len(state[1]["devices"]),
-                  "orphan_count": len(state[1]["orphaned_devices"])}
+                  "orphan_count": len(state[1]["orphaned_devices"] or [])}
         manifest_bytes = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
         fd, temporary_name = tempfile.mkstemp(prefix=".hardwarestatus-snapshot-", suffix=".tmp", dir=parent)
         try:
@@ -1196,7 +1192,8 @@ def _is_device_v2_state_document(value) -> bool:
         and type(value.get("version")) is int
         and value.get("version") == 2
         and isinstance(value.get("devices"), list)
-        and isinstance(value.get("orphaned_devices"), list)
+        and "orphaned_devices" in value
+        and (value["orphaned_devices"] is None or isinstance(value["orphaned_devices"], list))
     )
 
 
@@ -1280,7 +1277,7 @@ def _device_count(records: list[dict], content: dict[str, bytes], expected_path:
 
 def _orphan_count(records: list[dict], content: dict[str, bytes], expected_path: str | None = None) -> int | None:
     state = _find_device_v2_state(records, content, expected_path)
-    return len(state[1]["orphaned_devices"]) if state is not None else None
+    return len(state[1]["orphaned_devices"] or []) if state is not None else None
 
 
 def verify_snapshot(
@@ -1433,7 +1430,7 @@ def verify_snapshot(
                     )
             return {"archive_sha256": actual, "archive_size": path.stat().st_size,
                     "entry_count": len(entries), "device_count": len(state[1]["devices"]),
-                    "orphan_count": len(state[1]["orphaned_devices"]), "manifest": manifest}, content
+                    "orphan_count": len(state[1]["orphaned_devices"] or []), "manifest": manifest}, content
     except (OSError, tarfile.TarError, json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError) as exc:
         if isinstance(exc, SnapshotError):
             raise

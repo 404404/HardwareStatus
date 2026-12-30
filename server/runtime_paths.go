@@ -93,6 +93,24 @@ func resolveOptionsPaths(opts Options) (Options, error) {
 			return Options{}, errUnsafeRuntimePath
 		}
 	}
+	if opts.KeystoneStatusPath != "" {
+		if containsParentTraversal(opts.KeystoneStatusPath) {
+			return Options{}, errUnsafeRuntimePath
+		}
+		opts.KeystoneStatusPath, err = resolvePathFromDirectory(configDirectory, opts.KeystoneStatusPath)
+		if err != nil {
+			return Options{}, errUnsafeRuntimePath
+		}
+	}
+	if opts.TopologyPath != "" {
+		if containsParentTraversal(opts.TopologyPath) {
+			return Options{}, errUnsafeRuntimePath
+		}
+		opts.TopologyPath, err = resolvePathFromDirectory(configDirectory, opts.TopologyPath)
+		if err != nil {
+			return Options{}, errUnsafeRuntimePath
+		}
+	}
 	return opts, nil
 }
 

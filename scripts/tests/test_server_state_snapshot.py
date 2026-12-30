@@ -897,6 +897,7 @@ class ServerStateSnapshotTests(unittest.TestCase):
     def test_multiple_device_v2_state_files_are_rejected_as_ambiguous(self):
         custom_state_path = self.data / "configured-device-state"
         custom_state_path.write_bytes((self.data / "state-v2.json").read_bytes())
+        custom_state_path.chmod(0o600)
         with self.assertRaisesRegex(MODULE.SnapshotError, "multiple Device v2 persistence files"):
             self.create_snapshot([("data", self.data)], self.archive, True)
 
@@ -984,6 +985,31 @@ class ServerStateSnapshotTests(unittest.TestCase):
         with patch.object(MODULE, "scan_roots", side_effect=mutate_between_scans):
             with self.assertRaisesRegex(MODULE.SnapshotError, "consistency snapshot window"):
                 self.create_snapshot([("data", self.data)], self.archive, True)
+
+
+
+class NilOrphanedDevicesTests(unittest.TestCase):
+    def test_go_nil_orphan_slice_is_valid_but_missing_or_malformed_is_rejected(self):
+        document = state_fixture(device_count=1, orphan_count=0)
+        document["orphaned_devices"] = None
+        self.assertTrue(MODULE._is_device_v2_state_document(document))
+        MODULE._validate_json_file("state-v2.json", json.dumps(document).encode(), allow_selected_device_v2=True)
+        for invalid in ("invalid", {}, 0):
+            document["orphaned_devices"] = invalid
+            self.assertFalse(MODULE._is_device_v2_state_document(document))
+            with self.assertRaises(MODULE.SnapshotError):
+                MODULE._validate_json_file("state-v2.json", json.dumps(document).encode(), allow_selected_device_v2=True)
+        del document["orphaned_devices"]
+        self.assertFalse(MODULE._is_device_v2_state_document(document))
+        with self.assertRaises(MODULE.SnapshotError):
+            MODULE._validate_json_file("state-v2.json", json.dumps(document).encode(), allow_selected_device_v2=True)
+
+    def test_nil_orphans_do_not_bypass_secret_checks(self):
+        document = state_fixture(device_count=1, orphan_count=0)
+        document["orphaned_devices"] = None
+        document["devices"][0]["password"] = "synthetic-test-value"
+        with self.assertRaises(MODULE.SnapshotError):
+            MODULE._validate_json_file("state-v2.json", json.dumps(document).encode(), allow_selected_device_v2=True)
 
 
 if __name__ == "__main__":

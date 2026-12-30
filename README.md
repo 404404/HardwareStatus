@@ -8,6 +8,9 @@ HardwareStatus 是自托管的多设备状态与硬件观测系统。Python Clie
 
 > **版本与资格**：3.2 系列已正式发布。部署须使用对应版本经过资格验证的成对镜像；3.2.2 的正式身份见维护说明。截图使用隔离合成数据，不代表现场资格。
 
+3.3 拓扑面板正在独立开发，尚未发布。见[候选说明](docs/zh-CN/RELEASE_NOTES_3.3.md)、
+[拓扑配置](docs/development/3.3/TOPOLOGY_CONFIGURATION.md)和[资格矩阵](docs/development/3.3/FINAL_QUALIFICATION.md)。
+
 ## 功能概览
 
 - **Physical Client**：在运行 Client 的主机边界采集已启用的主机、文件系统、SMART/RAID、Docker、Hermes，以及配置的 Lucky、EasyTier 和 UniFi 数据。每个活动 Device ID 只允许一个有效 writer。

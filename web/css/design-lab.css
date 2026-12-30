@@ -1,0 +1,92 @@
+/* Classic supplies the layout and typography for every design. */
+.lab-flow,.lab-fullscreen { display:none; }
+.lab-entry { white-space:nowrap; }
+.lab-dialog {
+  color:#edf3fa; background:#202630; border:1px solid #435062; border-radius:16px;
+  width:min(390px,calc(100vw - 24px)); max-height:calc(100dvh - 24px);
+  overflow:auto; padding:18px; box-shadow:0 16px 55px #0007;
+}
+.lab-dialog::backdrop { background:#080d1670; }
+.lab-dialog-head,.lab-dialog-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.lab-dialog-head { margin-bottom:14px; font-size:18px; }
+.lab-dialog button,.lab-dialog select {
+  color:inherit; background:#2b3441; border:1px solid #465466; border-radius:8px;
+  padding:9px 11px; font:inherit; cursor:pointer;
+}
+.lab-dialog button:focus-visible,.lab-dialog select:focus-visible { outline:2px solid #79adff; outline-offset:2px; }
+.lab-designs { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+.lab-designs button[aria-pressed=true],.lab-materials button[aria-pressed=true] { background:#294565; border-color:#6aa6ff; color:#c9e0ff; }
+.lab-dialog label { display:flex; align-items:center; gap:9px; margin:11px 0; }
+.lab-dialog input { accent-color:#69a4ff; width:18px; height:18px; }
+.lab-dialog .lab-scenario-label { flex-direction:column; align-items:stretch; }
+.lab-current,.lab-message { color:#a9b8cb; font-size:13px; }
+.lab-developer { margin-top:12px; border-top:1px solid #435062; padding-top:10px; }
+.lab-developer summary { cursor:pointer; color:#a9b8cb; font-size:13px; }
+.lab-dialog-actions { flex-wrap:wrap; justify-content:flex-start; }
+.lab-dialog-actions a { color:var(--or-accent,#60a5fa); padding:6px; }
+.lab-message:empty,.lab-materials[hidden] { display:none; }
+.lab-materials { margin:12px 0; }
+.lab-material-options { display:flex; gap:6px; margin-top:6px; }
+.lab-material-options button { flex:1; }
+
+/* These values affect only the card surface. All geometry comes from orbit.css. */
+html[data-design="homelab"] body.orbit-ui {
+  --card-fill:#20242b; --card-edge:#363d48; --card-radius:11px;
+  --card-shadow:0 2px 7px rgba(0,0,0,.16); --card-filter:none;
+  --card-inset:inset 0 1px 0 rgba(255,255,255,.05);
+}
+html[data-design="glass"] body.orbit-ui {
+  --card-fill:linear-gradient(145deg,rgba(101,137,184,.17),rgba(24,34,52,.51));
+  --card-edge:rgba(174,201,241,.24); --card-radius:19px;
+  --card-shadow:0 6px 18px rgba(0,0,0,.19); --card-filter:blur(18px) saturate(135%);
+  --card-inset:inset 0 1px 0 rgba(224,239,255,.15);
+}
+html[data-design="fusion"] body.orbit-ui {
+  --card-fill:linear-gradient(155deg,rgba(60,82,112,.24),rgba(25,33,45,.72));
+  --card-edge:rgba(155,180,215,.17); --card-radius:15px;
+  --card-shadow:0 5px 16px rgba(0,0,0,.17); --card-filter:blur(12px) saturate(120%);
+  --card-inset:inset 0 1px 0 rgba(224,239,255,.12);
+}
+html:is([data-design="homelab"],[data-design="glass"],[data-design="fusion"]) body.orbit-ui.light {
+  --card-fill:linear-gradient(145deg,rgba(255,255,255,.81),rgba(220,231,247,.64));
+  --card-edge:rgba(65,91,133,.22); --card-shadow:0 5px 16px rgba(37,62,102,.13);
+  --card-inset:inset 0 1px 0 rgba(255,255,255,.85);
+}
+html:is([data-design="homelab"],[data-design="glass"],[data-design="fusion"]) .orbit-ui .or-card {
+  background:var(--card-fill)!important; border-color:var(--card-edge)!important;
+  border-radius:var(--card-radius)!important; box-shadow:var(--card-shadow),var(--card-inset)!important;
+  -webkit-backdrop-filter:var(--card-filter); backdrop-filter:var(--card-filter);
+}
+html:is([data-design="homelab"],[data-design="glass"],[data-design="fusion"]) .orbit-ui .or-card::before { box-shadow:none; }
+
+/* The optional comparison backdrop applies equally to every design. Shared uploads take priority. */
+html[data-lab-scene="lightfield"]:not(.has-custom-background) body.orbit-ui,
+html[data-lab-scene="lightfield"].lab-default-background body.orbit-ui {
+  background-image:linear-gradient(rgba(9,17,39,.20),rgba(9,17,39,.20)),url('../assets/liquid-glass.webp')!important;
+  background-size:cover!important; background-position:center!important; background-repeat:no-repeat!important;
+  background-attachment:fixed;
+}
+html[data-lab-scene="lightfield"]:not(.has-custom-background) body.orbit-ui.light,
+html[data-lab-scene="lightfield"].lab-default-background body.orbit-ui.light {
+  background-image:linear-gradient(rgba(241,246,255,.67),rgba(241,246,255,.67)),url('../assets/liquid-glass.webp')!important;
+}
+html[data-scenario="wallpaper-dark"] body.orbit-ui { background-image:linear-gradient(135deg,#101924,#26384e 58%,#111820)!important; }
+html[data-scenario="wallpaper-light"] body.orbit-ui { background-image:linear-gradient(135deg,#e6edf5,#f9f5e9 58%,#d5e3ed)!important; }
+html[data-scenario="wallpaper-complex"] body.orbit-ui { background-image:repeating-linear-gradient(135deg,#354d68 0px,#a0b5c5 28px,#516479 52px,#d1a78d 80px)!important; }
+html:not(.lab-motion-off):not(.lab-paused):not(.lab-low-power) .lab-flow {
+  display:block; stroke:var(--or-accent); stroke-width:1.8; stroke-dasharray:4 18;
+  opacity:.48; animation:lab-link-flow 12s linear infinite; pointer-events:none;
+}
+@keyframes lab-link-flow { to { stroke-dashoffset:-88; } }
+.or-canvas.lab-pseudo-fullscreen { position:fixed!important; inset:0!important; width:100vw!important; height:100dvh!important; z-index:10000!important; border-radius:0!important; }
+body:has(.lab-pseudo-fullscreen) { overflow:hidden; }
+.or-canvas:fullscreen,.or-canvas.lab-pseudo-fullscreen { background:#101820 radial-gradient(#344353 1px,transparent 1px) 0 0 / 22px 22px!important; }
+.or-canvas:fullscreen::backdrop { background:#101820; }
+.or-canvas:fullscreen .or-canvas-hint { display:none; }
+@media (prefers-reduced-motion:reduce) { .lab-flow { animation:none!important; opacity:0!important; } }
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more), (update:slow) {
+  html:is([data-design="homelab"],[data-design="glass"],[data-design="fusion"]) .orbit-ui .or-card {
+    background:var(--or-surface)!important; -webkit-backdrop-filter:none; backdrop-filter:none;
+  }
+}
+@media (pointer:coarse) { .lab-dialog button,.lab-dialog select { min-height:42px; } }

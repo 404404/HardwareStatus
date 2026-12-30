@@ -5,8 +5,20 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="description" content="HardwareStatus 多设备云监控面板" />
     <title>HardwareStatus</title>
+    <script>{
+      const params=new URLSearchParams(location.search);
+      if(params.get('orbitDetail')==='1'){
+        document.documentElement.classList.add('orbit-embedded');
+        if(params.get('orbitSection')==='hermes') document.documentElement.classList.add('orbit-embedded-hermes');
+        if(params.get('orbitSection')==='physical') document.documentElement.classList.add('orbit-embedded-physical');
+      }
+    }</script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-    <link rel="stylesheet" href="css/app.css?v=20261207-2" />
+    <link rel="stylesheet" href="css/app.css?v=20261228-2" />
+    <link rel="stylesheet" href="css/orbit.css?v=34" />
+    <link rel="stylesheet" href="css/design-lab.css?v=10" />
+    <link rel="stylesheet" href="css/liquid-glass.css?v=5" />
+    <link rel="stylesheet" href="css/optics.css?v=6" />
 </head>
 <body>
     <header class="topbar">
@@ -20,17 +32,22 @@
         </div>
         <nav class="nav" aria-label="主导航" role="tablist">
             <button id="devicesTab" type="button" class="active" role="tab" aria-selected="true" aria-controls="devicesPage" aria-current="page" data-page-target="devices">设备总览</button>
+            <button id="tokensTab" type="button" role="tab" aria-selected="false" aria-controls="tokensPage" tabindex="-1" data-page-target="tokens" hidden>Tokens</button>
+            <button id="diagnosticsTab" type="button" role="tab" aria-selected="false" aria-controls="diagnosticsPage" tabindex="-1" data-page-target="diagnostics">组件诊断</button>
             <button id="homeTab" type="button" role="tab" aria-selected="false" aria-controls="homePage" tabindex="-1" data-page-target="home">主页</button>
             <button id="hardwareTab" type="button" role="tab" aria-selected="false" aria-controls="hardwarePage" tabindex="-1" data-page-target="hardware">硬件信息</button>
             <button id="unifiTab" type="button" role="tab" aria-selected="false" aria-controls="unifiPage" tabindex="-1" data-page-target="unifi">UniFi</button>
             <button id="dockerTab" type="button" role="tab" aria-selected="false" aria-controls="dockerPage" tabindex="-1" data-page-target="docker">Docker</button>
             <button id="luckyTab" type="button" role="tab" aria-selected="false" aria-controls="luckyPage" tabindex="-1" data-page-target="lucky">Lucky</button>
             <button id="easytierTab" type="button" role="tab" aria-selected="false" aria-controls="easytierPage" tabindex="-1" data-page-target="easytier">EasyTier</button>
-            <button id="diagnosticsTab" type="button" role="tab" aria-selected="false" aria-controls="diagnosticsPage" tabindex="-1" data-page-target="diagnostics">组件诊断</button>
-            <button id="tokensTab" type="button" role="tab" aria-selected="false" aria-controls="tokensPage" tabindex="-1" data-page-target="tokens" hidden>Tokens</button>
         </nav>
         <div class="actions">
             <span id="lastUpdate" class="last-update">上次刷新 -</span>
+            <button id="backgroundButton" type="button" class="tool-button" aria-label="背景设置" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 17 5-5 3 3 3-4 5 6"/></svg>
+                <span>背景</span>
+            </button>
+            <button id="orbitLanguageButton" type="button" class="tool-button" aria-label="切换语言" hidden>English</button>
             <button id="refreshButton" type="button" class="tool-button refresh-button" title="刷新数据" aria-label="刷新数据">
                 <span class="refresh-icon" aria-hidden="true">&#8635;</span>
                 <span class="sr-only">刷新数据</span>
@@ -49,10 +66,10 @@
                 </div>
             </div>
             <div id="deviceGroups" class="device-groups" aria-labelledby="deviceSelectorLabel">
-                <h2 id="deviceSelectorLabel">物理客户端</h2>
-                <div id="physicalDeviceButtons" class="device-buttons" role="group" aria-label="物理客户端"></div>
-                <h2 id="virtualDeviceHeading">虚拟客户端</h2>
-                <div id="virtualDeviceButtons" class="device-buttons" role="group" aria-label="虚拟客户端"></div>
+                <h2 id="deviceSelectorLabel">物理机</h2>
+                <div id="physicalDeviceButtons" class="device-buttons" role="group" aria-label="物理机"></div>
+                <h2 id="virtualDeviceHeading">采集客户端</h2>
+                <div id="virtualDeviceButtons" class="device-buttons" role="group" aria-label="采集客户端"></div>
             </div>
             <div id="deviceButtons" class="sr-only" aria-hidden="true"></div>
             <label class="device-select-label" for="deviceSelect">
@@ -78,16 +95,29 @@
                 <button id="deviceDiagnosticsButton" type="button" class="tool-button device-diagnostics-button" aria-haspopup="dialog">设备信息</button>
             </section>
             <section id="devicesPage" class="page-panel global-devices-page" role="tabpanel" aria-labelledby="devicesTab" data-page="devices">
+                <section id="orbitDashboard" class="orbit-dashboard" hidden></section>
+                <div id="topologyControls" class="topology-controls" hidden>
+                    <button type="button" class="tool-button" data-view-toggle>设备列表</button>
+                    <button type="button" class="tool-button" data-lang-toggle>English</button>
+                </div>
+                <section id="globalTokensSummary" class="tokens-summary-card" role="button" tabindex="0" aria-label="打开 Tokens.ci 详情" hidden></section>
+                <p id="topologyWarning" class="topology-muted" role="status" hidden></p>
+                <section id="topologyView" class="topology-view" aria-labelledby="topologyTitle" hidden>
+                    <h1 id="topologyTitle">基础设施拓扑</h1>
+                    <p id="topologyPreviewNotice" class="topology-preview-notice" role="status" hidden></p>
+                    <div class="topology-canvas"></div>
+                </section>
+                <div id="legacyDeviceOverview">
                 <div id="globalPhysicalDevices" class="global-device-section" hidden>
-                    <h1>物理客户端</h1>
+                    <h1>物理机</h1>
                     <div id="globalPhysicalCards" class="global-device-grid"></div>
                 </div>
                 <div id="globalVirtualDevices" class="global-device-section" hidden>
-                    <h1>虚拟客户端</h1>
+                    <h1>采集客户端</h1>
                     <div id="globalVirtualCards" class="global-device-grid"></div>
                 </div>
+                </div>
                 <p id="globalModuleStatus" class="global-module-status" role="status" aria-live="polite" hidden></p>
-                <section id="globalTokensSummary" class="tokens-summary-card" role="button" tabindex="0" aria-label="打开 Tokens.ci 详情" hidden></section>
                 <p id="globalDevicesEmpty" class="global-empty-state" hidden>暂无已登记设备</p>
             </section>
             <div id="homePage" class="page-panel" role="tabpanel" aria-labelledby="homeTab" data-page="home">
@@ -121,6 +151,7 @@
             </div>
 
             <div id="diagnosticsPage" class="page-panel" role="tabpanel" aria-labelledby="diagnosticsTab" data-page="diagnostics" hidden>
+                <div id="diagnosticsDeviceTabs" class="or-diagnostic-tabs" role="tablist" aria-label="选择诊断设备"></div>
                 <section class="data-section" aria-labelledby="collectionDiagnosticsTitle">
                     <div class="section-head"><h2 id="collectionDiagnosticsTitle">组件采集诊断</h2><span class="section-meta">仅展示服务端收到的采集状态、错误代码和有界原因</span></div>
                     <div id="collectionDiagnostics" class="collection-diagnostics"></div>
@@ -325,10 +356,31 @@
         </section>
     </div>
 
+    <dialog id="backgroundDialog" class="or-background-dialog" aria-labelledby="backgroundTitle">
+        <div class="or-background-heading">
+            <h2 id="backgroundTitle">背景设置</h2>
+            <button id="backgroundClose" type="button" aria-label="关闭背景设置">×</button>
+        </div>
+        <p>选择一张背景图片。支持 JPEG、PNG、WebP 和 AVIF，最大 20 MB。</p>
+        <div id="backgroundPreview" class="or-background-preview" aria-hidden="true"></div>
+        <div class="or-background-actions">
+            <button id="backgroundChoose" type="button">上传图片</button>
+            <button id="backgroundReset" type="button" disabled>恢复默认</button>
+            <input id="backgroundInput" type="file" accept="image/jpeg,image/png,image/webp,image/avif" hidden>
+        </div>
+        <button id="backgroundMigrate" type="button" hidden>共享此设备的旧背景</button>
+        <p id="backgroundStatus" role="status" aria-live="polite">背景保存在服务端，所有设备共享。</p>
+    </dialog>
+
     <footer class="footer">
         <span id="serverBuildFooter">HardwareStatus · 服务端版本未观测</span>
     </footer>
 
-    <script src="js/app.js?v=20261207-2" defer></script>
+    <script src="js/topology.js?v=orbit-3" defer></script>
+    <script src="js/design-lab.js?v=12" defer></script>
+    <script type="module" src="js/liquid-glass.js?v=1"></script>
+    <script src="js/orbit.js?v=36" defer></script>
+    <script src="js/background.js?v=3" defer></script>
+    <script src="js/app.js?v=orbit-11" defer></script>
 </body>
 </html>

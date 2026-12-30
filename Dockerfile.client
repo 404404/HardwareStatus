@@ -62,6 +62,8 @@ COPY clients/client_config_v1.py /app/client_config_v1.py
 COPY clients/secure_file.py /app/secure_file.py
 COPY clients/device_client_config.py /app/device_client_config.py
 COPY clients/device_client_transport.py /app/device_client_transport.py
+COPY clients/collector_runtime.py /app/collector_runtime.py
+COPY clients/collector_client.py /app/collector_client.py
 COPY clients/host_collector.py /app/host_collector.py
 COPY clients/lucky_collector.py /app/lucky_collector.py
 COPY clients/easytier_collector.py /app/easytier_collector.py
@@ -80,6 +82,7 @@ COPY clients/unifi_profiles /app/unifi_profiles
 COPY clients/unifi_catalog /app/unifi_catalog
 COPY unifi-catalog.lock.json /app/unifi-catalog.lock.json
 COPY scripts/export-hermes-status.py /app/export-hermes-status.py
+COPY scripts/collect_keystone_status.py /app/collect_keystone_status.py
 COPY scripts/hermes_config_summary.py /app/hermes_config_summary.py
 COPY hermes-exporter.json /app/hermes-exporter.json
 COPY clients/entrypoint.sh /app/entrypoint.sh

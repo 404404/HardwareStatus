@@ -1,0 +1,9 @@
+{
+  "mode": "legacy",
+  "iterations": 3000,
+  "elapsed_s": 0.08861720797722228,
+  "cpu_s": 0.08860734099999999,
+  "rss_before_kib": 16884,
+  "rss_after_kib": 16884,
+  "max_rss_kib": 16576
+}

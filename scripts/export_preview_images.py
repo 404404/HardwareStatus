@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 
 SOURCE_URL = "https://github.com/404404/HardwareStatus"
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
-ALLOWED_PREVIEW_VERSIONS = ("3.0", "3.2-preview")
+ALLOWED_PREVIEW_VERSIONS = ("3.0", "3.2-preview", "3.3.0-rc.1")
 HEX256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 IMAGE_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 RUNTIME_CONFIG_KEYS = (
@@ -286,10 +286,7 @@ def export_images(
         raise ExportError("Catalog checksum must be a lowercase SHA-256")
     if product_version not in ALLOWED_PREVIEW_VERSIONS:
         raise ExportError("Preview export version is not an explicitly supported local identity")
-    if product_version == "3.2-preview":
-        candidate_tag = f"3.2-preview-{source_sha}"
-    else:
-        candidate_tag = f"3.0-{source_sha}"
+    candidate_tag = f"{product_version}-{source_sha}"
 
     references = {
         component: f"hardwarestatus-{component}:{candidate_tag}"

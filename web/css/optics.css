@@ -1,0 +1,97 @@
+/* The experiment changes surfaces only. All content remains ordinary HTML. */
+/* Keep the footer's bottom margin inside the background painting area. */
+body.orbit-ui { display:flow-root; min-height:100vh; min-height:100dvh; }
+html.has-custom-background:not(.lab-default-background) body.orbit-ui { background-attachment:fixed!important; }
+html[data-lab-scene="optics-grid"]:not(.has-custom-background) body.orbit-ui,
+html[data-lab-scene="optics-grid"].lab-default-background body.orbit-ui {
+  background-image:url('../assets/optics-grid.svg')!important;
+  background-size:cover!important; background-position:center!important;
+  background-repeat:no-repeat!important; background-attachment:fixed!important;
+}
+html:is([data-optics-kind="neutral"],[data-optics-kind="svg"],[data-optics-kind="webgl"]) body.orbit-ui {
+  --opt-fill:rgba(23,25,27,var(--opt-dark-alpha,.43)); --opt-edge:rgba(232,234,233,.16);
+  --opt-shadow:rgba(0,0,0,.19); --opt-blur:12px;
+}
+html:is([data-optics-kind="neutral"],[data-optics-kind="svg"],[data-optics-kind="webgl"]) body.orbit-ui.light {
+  --opt-fill:rgba(249,249,246,var(--opt-light-alpha,.47)); --opt-edge:rgba(255,255,255,.62);
+  --opt-shadow:rgba(32,34,38,.13);
+}
+html:is([data-optics-kind="neutral"],[data-optics-kind="svg"],[data-optics-kind="webgl"]) .orbit-ui :is(.or-card,.or-stat) {
+  --or-muted:#c1c5ca; --or-faint:#a8adb3;
+  position:relative; isolation:isolate; border-color:var(--opt-edge)!important;
+  background:var(--opt-fill)!important;
+  box-shadow:0 5px 16px var(--opt-shadow),inset 0 1px 0 rgba(255,255,255,.10)!important;
+  -webkit-backdrop-filter:blur(var(--opt-blur)); backdrop-filter:blur(var(--opt-blur));
+}
+html:is([data-optics-kind="neutral"],[data-optics-kind="svg"],[data-optics-kind="webgl"]) .orbit-ui.light :is(.or-card,.or-stat) {
+  --or-muted:#485361; --or-faint:#566271;
+}
+html:is([data-optics-kind="neutral"],[data-optics-kind="svg"],[data-optics-kind="webgl"]) .orbit-ui .or-card::before {
+  box-shadow:none!important; background:transparent;
+}
+/* The edge sample is masked to a narrow band. It cannot intercept input. */
+.opt-edge {
+  position:absolute; inset:0; z-index:0; overflow:hidden; border-radius:inherit;
+  pointer-events:none;
+  --edge-mask:linear-gradient(to bottom,#fff,transparent 14px),
+    linear-gradient(to top,#fff,transparent 14px),
+    linear-gradient(to right,#fff,transparent 14px),
+    linear-gradient(to left,#fff,transparent 14px);
+  -webkit-mask:var(--edge-mask); mask:var(--edge-mask);
+}
+.opt-edge::after { content:""; position:absolute; inset:0; background:var(--opt-fill); pointer-events:none; }
+.opt-sample { position:absolute; inset:-16px; pointer-events:none; background-repeat:no-repeat; }
+html[data-optics-kind="svg"] .orbit-ui :is(.or-card,.or-stat) > :not(.opt-edge),
+html[data-optics-kind="webgl"] .orbit-ui :is(.or-card,.or-stat) > :not(.opt-edge) {
+  position:relative; z-index:1;
+}
+html[data-optics-kind="webgl"] .orbit-ui :is(.or-card,.or-stat) {
+  -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--opt-fill)!important;
+}
+html:is([data-optics-kind="neutral"],[data-optics-kind="svg"],[data-optics-kind="webgl"]) .orbit-ui .or-summary {
+  background:transparent!important;
+}
+html[data-optics-kind="webgl"] .orbit-ui .or-canvas {
+  background-image:none!important; background-color:transparent!important;
+}
+.optics-shared-canvas {
+  position:fixed; inset:0; width:100vw; height:100vh; height:100dvh; z-index:0; pointer-events:none;
+}
+.optics-setting { display:grid; gap:5px; margin:12px 0; color:var(--or-muted); font-size:13px; }
+.optics-setting select { padding:7px 9px; border:1px solid var(--or-border); border-radius:8px; background:var(--or-surface); color:var(--or-text); }
+.optics-setting small { font-size:11px; }
+html[data-optics-kind="webgl"] body.orbit-ui > .wrapper {
+  position:relative; z-index:1;
+}
+html[data-optics-kind="webgl"] .or-canvas .or-canvas-stage { z-index:1; }
+html[data-optics-kind="webgl"] .or-canvas .or-canvas-controls { z-index:2; }
+/* Classic and accessibility fallbacks must not retain the glass compositor cost. */
+html:is([data-design="classic"],[data-optics-kind="classic"]) .orbit-ui :is(.or-card,.or-stat) {
+  -webkit-backdrop-filter:none!important; backdrop-filter:none!important;
+}
+html:is([data-design="classic"],[data-optics-kind="classic"]) .orbit-ui .or-card {
+  background:var(--or-surface)!important;
+}
+html:not([data-optics-kind="webgl"]) .optics-shared-canvas { display:none; }
+body:has(#devicesPage[hidden]) .optics-shared-canvas { display:none; }
+html[data-optics-disabled] .opt-edge { display:none!important; }
+@supports not ((mask-composite:exclude) or (-webkit-mask-composite:xor)) {
+  .opt-edge { display:none!important; }
+}
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more), (update:slow) {
+  html:is([data-optics-kind="neutral"],[data-optics-kind="svg"],[data-optics-kind="webgl"]) .orbit-ui :is(.or-card,.or-stat) {
+    background:var(--or-surface)!important; -webkit-backdrop-filter:none!important; backdrop-filter:none!important;
+  }
+  .opt-edge,.optics-shared-canvas { display:none!important; }
+}
+@media (prefers-reduced-motion:reduce) {
+  html[data-optics-kind="webgl"] .orbit-ui :is(.or-card,.or-stat) {
+    -webkit-backdrop-filter:blur(var(--opt-blur)); backdrop-filter:blur(var(--opt-blur));
+  }
+  .optics-shared-canvas { display:none!important; }
+}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  html:is([data-optics-kind="neutral"],[data-optics-kind="svg"],[data-optics-kind="webgl"]) .orbit-ui :is(.or-card,.or-stat) {
+    background:var(--or-surface)!important;
+  }
+}
